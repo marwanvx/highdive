@@ -12,7 +12,7 @@ default-run = "highdive"
 name = "highdive"
 path = "src/main.rs"
 
-# "Start Highdive.exe" in the Windows zip; only packaging builds it.
+# "Start Highdive.exe" in the Windows package; only packaging builds it.
 [[bin]]
 name = "start-highdive"
 path = "src/start.rs"

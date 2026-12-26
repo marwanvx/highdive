@@ -43,9 +43,9 @@ Highdive is an open-source AI desktop assistant and computer use agent for Linux
 
 ## Install
 
-### Ubuntu 24.04 and 26.04
+### Ubuntu 24.04 or later
 
-Download the `.deb` for your Ubuntu version and processor (`amd64` for Intel and AMD, `arm64` for ARM) from the [latest release](https://github.com/marwanvx/highdive/releases/latest), then:
+Download the `.deb` (`amd64` for Intel and AMD processors, `arm64` for ARM) from the [latest release](https://github.com/marwanvx/highdive/releases/latest), then:
 
 ```sh
 sudo apt install ./highdive_*.deb

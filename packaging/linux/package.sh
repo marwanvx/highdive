@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Builds target/package/highdive_<version>_<system>_<arch>.deb and its SHA-256 file, for the Ubuntu
-# version it runs on: Qt ties a program to its exact release. Needs the build packages from the README
-# and dpkg-dev.
+# Builds target/package/highdive_<version>_<arch>.deb and its SHA-256 file. The package carries its own Qt and
+# ICU, whose versions differ between systems, and runs on the Ubuntu it is built on and later ones: build a
+# release on the oldest supported one. Needs the build packages from the README, dpkg-dev, patchelf,
+# qt6-qpa-plugins and the QML modules copied below.
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/../.."
@@ -16,7 +17,6 @@ cargo build --locked --release -p highdive-cli -p highdive-ui
 release=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/release
 version=$("$release/highdive" --version | awk '{print $NF}')
 arch=$(dpkg --print-architecture)
-system=$(. /etc/os-release && echo "$ID$VERSION_ID")
 
 out=$PWD/target/package
 work=$(mktemp -d)
@@ -38,7 +38,7 @@ for file in metadata.json extension.js overlay.js windows.js; do
     install -Dm644 -t "$root/usr/share/gnome-shell/extensions/$uuid" "gnome-extension/$file"
 done
 install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE README.md CHANGELOG.md
-printf 'Copyright 2026 Highdive contributors\nLicensed under Apache-2.0. The full text is in LICENSE in this folder.\n' >"$root/usr/share/doc/highdive/copyright"
+printf 'Copyright 2026 Highdive contributors\nLicensed under Apache-2.0. The full text is in LICENSE in this folder.\nQt and ICU in /usr/lib/highdive/qt come from Ubuntu, unchanged but for their search path. Their licences are in\nlicenses/, and their source is in Ubuntu'"'"'s archive.\n' >"$root/usr/share/doc/highdive/copyright"
 python3 packaging/linux/rust-licenses.py | gzip -9n >"$root/usr/share/doc/highdive/rust-licenses.gz"
 
 if grep -qaF -e "$PWD" -e "$cargo_home" "$root"/usr/lib/highdive/*; then
@@ -46,16 +46,49 @@ if grep -qaF -e "$PWD" -e "$cargo_home" "$root"/usr/lib/highdive/*; then
     exit 1
 fi
 
+# Qt, its plugins and QML modules, and ICU. qt.conf and the run paths make the bar use only these.
+qt=$root/usr/lib/highdive/qt
+qmake=$(command -v qmake6 || echo /usr/lib/qt6/bin/qmake)
+plugins=$("$qmake" -query QT_INSTALL_PLUGINS)
+modules=$("$qmake" -query QT_INSTALL_QML)
+for file in platforms/libqxcb.so xcbglintegrations/libqxcb-egl-integration.so xcbglintegrations/libqxcb-glx-integration.so \
+    platforminputcontexts/libcomposeplatforminputcontextplugin.so platforminputcontexts/libibusplatforminputcontextplugin.so; do
+    install -Dm644 "$plugins/$file" "$qt/plugins/$file"
+done
+for module in QtQml QtQml/Models QtQml/WorkerScript QtQuick QtQuick/Window QtQuick/Shapes; do
+    [[ -e $modules/$module/qmldir ]] || continue
+    install -Dm644 -t "$qt/qml/$module" "$modules/$module"/qmldir "$modules/$module"/*.so
+done
+mapfile -t loaded < <(find "$qt" -name '*.so')
+ldd "$root/usr/lib/highdive/highdive-ui" "${loaded[@]}" | awk '$1 ~ /^lib(Qt6|icu)/ { print $3 }' | sort -u | while read -r library; do
+    install -Dm644 -t "$qt/lib" "$library"
+done
+printf '[Paths]\nPrefix = qt\nLibraries = lib\nPlugins = plugins\nQmlImports = qml\n' >"$root/usr/lib/highdive/qt.conf"
+patchelf --set-rpath '$ORIGIN/qt/lib' "$root/usr/lib/highdive/highdive-ui"
+find "$qt" -name '*.so*' | while read -r library; do
+    patchelf --set-rpath "\$ORIGIN/$(realpath --relative-to="$(dirname "$library")" "$qt/lib")" "$library"
+done
+# Whose they are: LGPL libraries the user may replace, and their licences.
+for library in "$qt"/lib/*; do
+    owner=$(dpkg-query -S "*/$(basename "$library")" | head -1 | cut -d: -f1)
+    install -Dm644 "/usr/share/doc/$owner/copyright" "$root/usr/share/doc/highdive/licenses/$owner"
+done
+
 printf 'Source: highdive\n\nPackage: highdive\nArchitecture: any\n' >"$work/debian/control"
-libraries=$(cd "$work" && dpkg-shlibdeps -O debian/highdive/usr/lib/highdive/highdive{,-ui} | sed 's/^shlibs:Depends=//')
+mapfile -t programs < <(cd "$work" && find debian/highdive/usr/lib/highdive -type f \( -name 'highdive*' -o -name '*.so*' \))
+libraries=$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info -ldebian/highdive/usr/lib/highdive/qt/lib "${programs[@]}" | sed 's/^shlibs:Depends=//')
+if grep -qE 'qt6|libicu' <<<"$libraries"; then
+    echo "the package still needs the system's own Qt or ICU: $libraries" >&2
+    exit 1
+fi
 mkdir "$root/DEBIAN"
 cat >"$root/DEBIAN/control" <<EOF
 Package: highdive
-Version: $version+$system
+Version: $version
 Architecture: $arch
 Maintainer: Highdive contributors <marwanvx@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libraries, xkb-data, qt6-qpa-plugins, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-shapes, qml6-module-qtqml-workerscript, xclip, wl-clipboard
+Depends: $libraries, xkb-data, xclip, wl-clipboard, pkexec
 Recommends: tesseract-ocr, tesseract-ocr-eng
 Section: utils
 Priority: optional
@@ -65,6 +98,6 @@ Description: Desktop assistant that works in any app
  uses the mouse, keyboard and files to do it, planned by the AI provider you
  choose. It asks before risky actions and stops when you press Escape twice.
 EOF
-deb=highdive_${version}_${system}_$arch.deb
+deb=highdive_${version}_$arch.deb
 dpkg-deb --root-owner-group --build "$root" "$out/$deb"
 (cd "$out" && sha256sum "$deb" >"$deb.sha256")
