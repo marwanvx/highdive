@@ -238,6 +238,38 @@ async fn a_stop_between_steps_runs_nothing_more_and_releases_the_pointer() {
 }
 
 #[tokio::test]
+async fn a_group_with_a_step_that_cannot_be_read_says_that_nothing_ran() {
+    let (mut tools, shared) = setup().await;
+    let steps = serde_json::json!([text("a"), {"op": "clik"}]);
+    let steps: Vec<_> = steps
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_object().unwrap().clone())
+        .collect();
+    let result = tools.group("g", &steps).await;
+    assert!(
+        !result.ok && result.text.contains("No step ran"),
+        "{}",
+        result.text
+    );
+    assert!(typed(&shared).is_empty());
+}
+
+#[tokio::test]
+async fn a_window_without_names_says_so_once() {
+    let (mut tools, shared) = crate::fake::tools(true);
+    *shared.elements.lock().unwrap() = Some(vec![]);
+    assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
+    let mut told = [String::new(), String::new()];
+    for text in &mut told {
+        tools.name_controls(text);
+    }
+    assert!(told[0].contains("lists no control names"), "{told:?}");
+    assert!(told[1].is_empty(), "{told:?}");
+}
+
+#[tokio::test]
 async fn a_task_that_changes_nothing_pauses_and_continue_resumes_it() {
     let (tools, shared) = setup().await;
     *shared.inert.lock().unwrap() = true;
@@ -259,6 +291,17 @@ async fn a_task_that_changes_nothing_pauses_and_continue_resumes_it() {
     // Looking again while something loads is not repeating an action.
     let (tools, _) = setup().await;
     let mut script = vec![vec![call(0, "screenshot", "{}")]; 6];
+    script.push(done());
+    let outcome = Agent::new(Rounds::new(script), tools)
+        .run("go")
+        .await
+        .unwrap();
+    assert!(matches!(outcome, Outcome::Done { .. }), "{outcome:?}");
+    // Nor is the same wait on a screen that stays as it is, such as a long installation.
+    let (tools, shared) = setup().await;
+    *shared.inert.lock().unwrap() = true;
+    let wait = act(serde_json::json!([{"op": "wait", "ms": 20}]));
+    let mut script = vec![wait; 6];
     script.push(done());
     let outcome = Agent::new(Rounds::new(script), tools)
         .run("go")

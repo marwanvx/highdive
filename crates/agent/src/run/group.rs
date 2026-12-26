@@ -120,7 +120,7 @@ impl<D: Desktop> Tools<D> {
     ) -> ToolResult {
         let expanded: Vec<_> = match steps.iter().map(step).collect() {
             Ok(steps) => steps,
-            Err(reject) => return ToolResult::failed(id, reject.to_string()),
+            Err(reject) => return ToolResult::failed(id, format!("{reject}. No step ran.")),
         };
         let steps: Vec<(String, Call)> = expanded
             .into_iter()

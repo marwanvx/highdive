@@ -193,13 +193,14 @@ impl Batch {
                 let result = tools.group(id, &steps).await;
                 tools.phase(highdive_core::task::Phase::DispatchFinished);
                 self.refresh = true;
-                self.acted = true;
                 // A launch or focus step needs a look even if the window id stayed.
                 let handoff = steps
                     .iter()
                     .any(|s| s["op"] == "open" || s["op"] == "focus");
                 // A window that only appeared during a wait is not this reply's doing.
                 let waited = steps.iter().all(|s| s["op"] == "wait");
+                // Waiting again for something slow is looking, not repeating an action in vain.
+                self.acted = !waited;
                 // Once a window changed, later aimed calls stay skipped.
                 self.changed_target = self.changed_target.take().or_else(|| {
                     (handoff || before != tools.shown_window())
@@ -249,7 +250,7 @@ impl Batch {
         };
         if result.image.is_some() {
             self.current = true;
-        } else if self.acted || name == "screenshot" {
+        } else if self.acted || matches!(name, "screenshot" | GROUP) {
             self.current = false;
         }
         self.acted |= acted;

@@ -1968,7 +1968,7 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// Tell the model the names of the controls that were not in its last view, so that it can aim
-    /// by name. Nothing when the app exposes none.
+    /// by name, or that a window has none.
     pub(crate) fn name_controls(&mut self, text: &mut String) {
         let window = self.elements.window();
         let now: Vec<String> = self
@@ -2005,6 +2005,9 @@ impl<D: Desktop> Tools<D> {
                 text.push_str(&format!(" and {more} more"));
             }
             text.push('.');
+        }
+        if now.is_empty() && of != window {
+            text.push_str(" This window lists no control names: aim with at, or use the keyboard.");
         }
         self.told = (window, now);
     }
@@ -2746,7 +2749,7 @@ impl<D: Desktop> Tools<D> {
                     .map_err(|e| e.to_string())?;
                 let (source,text)=match text {
                     Some(t) if ocr!=Some(true)&&!t.trim().is_empty()=>("",t),
-                    _=>("OCR ", self.ocr(area).await.filter(|s|!s.trim().is_empty()).ok_or("no text available. Inspect the region with zoom or navigate to another view.")?),
+                    _=>("OCR ", self.ocr(area).await.filter(|s|!s.trim().is_empty()).ok_or("no text found. OCR reads at most 4096 by 256 pixels, and less than the whole window: try smaller strips, or inspect the region with zoom.")?),
                 };
                 let shown: String = text.chars().take(MAX_TEXT).collect();
                 let tail = if shown.len() < text.len() {
