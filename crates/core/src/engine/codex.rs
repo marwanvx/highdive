@@ -54,6 +54,18 @@ fn sees(m: &Value) -> bool {
             .is_none_or(|a| a.iter().any(|i| i == "image"))
 }
 
+/// The ids of the listed models that take audio.
+fn audio(models: &[Value]) -> impl Iterator<Item = &str> {
+    models
+        .iter()
+        .filter(|m| {
+            m["inputModalities"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|i| i == "audio"))
+        })
+        .filter_map(|m| m["id"].as_str())
+}
+
 /// Codex features that run commands, read files, reach MCP servers or browse.
 const DISABLED_FEATURES: &[&str] = &[
     "shell_tool",
@@ -215,6 +227,13 @@ impl Codex<ChildStdout, ChildStdin> {
             .filter(|m| sees(m))
             .filter_map(|m| m["id"].as_str().map(str::to_owned))
             .collect())
+    }
+
+    /// The plan's models that take audio. Runs no model.
+    pub async fn audio_models(consent: &Consent) -> Result<Vec<String>, EngineError> {
+        let mut codex = Self::launch(consent).await?;
+        let models = codex.handshake().await?;
+        Ok(audio(&models).map(str::to_owned).collect())
     }
 
     /// Only the agent's opt-in fixture test may use environment consent.

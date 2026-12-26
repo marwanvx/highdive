@@ -45,7 +45,7 @@ Column {
     // "" is the provider's own choice.
     readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Default"), detail: controller.provider.model || qsTr("the provider chooses") }])
         .concat((cfg.model !== "" && !controller.models.includes(cfg.model) ? [cfg.model] : []).concat(controller.models)
-            .map(id => ({ id: id, label: id })))
+            .map(id => ({ id: id, label: id, audio: controller.hears(cfg.engine, id) })))
 
     function syncFields() {
         const engine = controller.config.engine
@@ -255,7 +255,8 @@ Column {
         NavRow {
             id: modelRow
             title: qsTr("Model")
-            value: root.cfg.model !== "" ? root.cfg.model : root.controller.needsModel ? qsTr("Choose one") : qsTr("Default")
+            value: root.cfg.model === "" ? root.controller.needsModel ? qsTr("Choose one") : qsTr("Default")
+                : root.cfg.model + (root.controller.hears(root.cfg.engine, root.cfg.model) ? qsTr(" · Audio") : "")
             wanting: root.controller.needsModel && root.cfg.model === ""
             onOpened: root.controller.go("model")
         }

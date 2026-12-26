@@ -220,25 +220,15 @@ where
     let signal = hiccup.clone();
     let mut frame = [0.; FRAME_SIZE];
     let mut index = 0;
-    let mut phase = 0;
-    let mut sum = 0.;
-    let mut count = 0;
+    let mut resampler = crate::resample::Resampler::new(rate);
     Ok(device.build_input_stream(
         config.into(),
         move |data: &[T], _| {
-            // Average interleaved channels and samples over each 16 kHz interval.
-            // Keep fractional phase across callbacks for rates such as 44.1 kHz.
+            // Mix the interleaved channels, then filter down to 16 kHz.
             for samples in data.chunks_exact(channels) {
-                for sample in samples {
-                    sum += sample.to_sample::<f32>();
-                }
-                count += channels;
-                phase += 16000;
-                if phase >= rate {
-                    phase -= rate;
-                    frame[index] = sum / count as f32;
-                    sum = 0.;
-                    count = 0;
+                let sum: f32 = samples.iter().map(|s| s.to_sample::<f32>()).sum();
+                if let Some(sample) = resampler.push(sum / channels as f32) {
+                    frame[index] = sample;
                     index += 1;
                     if index == FRAME_SIZE {
                         deliver(&tx, &hiccup, frame);

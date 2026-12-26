@@ -32,6 +32,10 @@ On Windows the listener holds the talk key with the low-level keyboard hook desc
 
 **Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each hold opens a connection when the key goes down, before any audio is sent (and a fresh one if speech starts more than 5 s later), to [Flux v1.5](https://developers.deepgram.com/docs/flux/migrate-to-v1-5), sending 16 kHz audio with model-improvement opt-out; release ends the turn. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
 
+**Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz.
+
+**Most accurate local model:** for English, Moonshine Medium, by [its publisher's figures](https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/) (6.65% word error averaged over the Open ASR Leaderboard's sets, against 12.00% for Tiny); Highdive has not measured it against Whisper. Settings recommends it. Other languages have no Moonshine Medium; there Whisper `large-v3-turbo` is the largest choice and slow on older machines.
+
 ## From text to action
 
 Moonshine returns no probabilities, so a final is checked for plausibility ([`confidence.rs`](../../crates/voice/src/confidence.rs)): enough speech (250 ms), a believable rate of characters per second, no word dominating, few odd characters. A doubtful final does nothing, even if it is a command. The check does not catch a fluent hallucination, and any other plausible sentence goes to the agent. Use push-to-talk or turn the microphone off in noisy or private places.

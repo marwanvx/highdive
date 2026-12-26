@@ -7,6 +7,7 @@ pub mod library;
 mod mic;
 pub mod models;
 mod moonshine;
+mod resample;
 #[cfg(any(target_os = "linux", windows))]
 pub mod speech;
 pub mod whisper;

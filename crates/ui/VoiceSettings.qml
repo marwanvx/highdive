@@ -7,18 +7,21 @@ Column {
     id: root
     property var controller
     readonly property bool flux: cfg.voice_model === "deepgram-flux"
+    // The recording goes to the model that does the task, so that model has to hear.
+    readonly property bool astra: cfg.voice_model === "astra"
+    readonly property bool aiHears: controller.hears(cfg.engine, cfg.model)
+    // The plan's list is still on its way, so nothing is known against the choice.
+    readonly property bool aiUnknown: cfg.engine === "codex" && ["", "checking"].includes(controller.planAudioState)
     property string activeKeyRequest: ""
     property string keyOp: ""
     property string keyStateKind: "idle"
     readonly property bool saved: keyStateKind === "saved"
     property string keyProblem: ""
 
+    function chooseAudioModel() { controller.go(controller.chosen ? "ai" : "providers") }
+
     function selectModel(model) {
-        if (model === cfg.voice_model) return
-        if (model === "deepgram-flux")
-            controller.apply({ voice_model: model, voice_activation: "push-to-talk" })
-        else
-            controller.apply({ voice_model: model })
+        if (model !== cfg.voice_model) controller.apply({ voice_model: model })
     }
 
     // What the system has for each language: `highdive setup voice languages --json`.
@@ -151,7 +154,6 @@ Column {
     spacing: 22
 
     readonly property var cfg: controller.config
-    readonly property bool pushToTalk: cfg.voice_activation === "push-to-talk"
     function syncFields() {
         whisperPath.text = cfg.whisper_model.startsWith("/") ? cfg.whisper_model : ""
     }
@@ -188,11 +190,12 @@ Column {
     // Why the chosen voice cannot hear yet; empty when it can, or when nothing is known against it.
     readonly property string missing: {
         if (flux) return keyStateKind === "missing" ? qsTr("Needs a key") : keyStateKind === "unavailable" ? qsTr("Key could not be read") : ""
+        if (astra) return aiHears || aiUnknown ? "" : qsTr("Needs an Audio model")
         if (!local) return ""
         if (!moonshine && whisper.program.error) return qsTr("Needs the Whisper program")
         return wanted ? qsTr("Needs a download") : !moonshine && ownFile && whisper.error ? qsTr("Needs a model file") : ""
     }
-    readonly property string summary: missing !== "" ? missing : flux ? "Deepgram" : local ? qsTr("On this computer") : qsTr("Off")
+    readonly property string summary: missing !== "" ? missing : flux ? "Deepgram" : astra ? "GPT-6.3 Astra" : local ? qsTr("On this computer") : qsTr("Off")
 
     // What spoken replies still need, apart from a download.
     readonly property string speaker: languageInfo.speaker_missing || ""
@@ -259,15 +262,29 @@ Column {
         }
         OptionRow {
             title: qsTr("On this computer")
-            subtitle: qsTr("Free and private. Works without internet.")
+            subtitle: qsTr("Free. Needs a download; your voice stays on this computer.")
             selected: root.local
             onPicked: if (!root.local) root.selectModel(root.moonshineSizes[0] || "whisper")
         }
         OptionRow {
             title: "Deepgram"
-            subtitle: qsTr("Fast, in the cloud, with your key. English only.")
+            subtitle: qsTr("Needs your Deepgram key; your voice goes to Deepgram. English only.")
             selected: root.flux
             onPicked: root.selectModel("deepgram-flux")
+        }
+        OptionRow {
+            title: qsTr("GPT-6.3 Astra hears you directly")
+            audio: true
+            subtitle: root.aiHears ? qsTr("Your recording is the request: your AI model hears it, with no text step.")
+                : qsTr("Choose a model marked Audio under AI first.")
+            selected: root.astra
+            onPicked: root.aiHears ? root.selectModel("astra") : root.chooseAudioModel()
+        }
+        SettingsButton {
+            x: 16
+            visible: !root.aiHears && !root.aiUnknown
+            label: qsTr("Choose a model under AI")
+            onClicked: root.chooseAudioModel()
         }
     }
 
@@ -307,7 +324,9 @@ Column {
             model: root.sizes
             delegate: OptionRow {
                 required property var modelData
-                title: root.sizeNames[modelData.size]
+                // Moonshine Medium (English only) leads its publisher's accuracy figures.
+                title: root.moonshine && modelData.size === "medium" ? qsTr("Most accurate, recommended")
+                    : root.sizeNames[modelData.size]
                 detail: modelData.installed ? qsTr("Installed") : modelData.bytes > 0 ? root.controller.sizeText(modelData.bytes) : ""
                 selected: modelData.size === root.size
                 onPicked: root.moonshine ? root.selectModel(modelData.size) : root.pickWhisper(modelData.size)
@@ -374,22 +393,8 @@ Column {
         }
         Fetch { visible: root.local && !!root.wanted }
 
-        // The cloud service works with a held key only, so there is nothing to choose.
-        SettingRow {
-            visible: root.local
-            title: qsTr("Listens")
-            hint: root.pushToTalk ? qsTr("Only while you hold the keys.") : qsTr("All the time while the mic is on.")
-
-            Choice {
-                label: qsTr("Listens")
-                value: root.cfg.voice_activation
-                options: [{ id: "hands-free", label: qsTr("Mic on") }, { id: "push-to-talk", label: qsTr("Hold keys") }]
-                onPicked: id => root.controller.apply({ voice_activation: id })
-            }
-        }
-
         ShortcutRow {
-            visible: root.flux || (root.local && root.pushToTalk)
+            visible: root.cfg.voice_model !== ""
             title: qsTr("Hold to talk")
             value: root.cfg.talk_hotkey
             onRecorded: keys => root.controller.apply({ talk_hotkey: keys })
@@ -430,7 +435,9 @@ Column {
             model: root.languageNotes()
             delegate: Note { required property string modelData; text: modelData }
         }
-        Note { visible: root.flux; text: qsTr("While you hold the keys, your voice goes to Deepgram.") }
+        Note { visible: root.astra; text: qsTr("Stop is Escape twice or the Stop button: spoken stop, yes and no do not work here.") }
+        Note { visible: root.astra; text: qsTr("When you speak to it, the recording goes to your AI provider.") }
+        Note { visible: root.flux; text: qsTr("When you speak to it, your voice goes to Deepgram.") }
         Note { visible: root.local; text: qsTr("Your voice does not leave this computer.") }
     }
 }

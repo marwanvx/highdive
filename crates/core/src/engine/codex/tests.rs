@@ -555,3 +555,13 @@ fn the_users_pick_wins_while_codex_offers_it() {
     );
     assert_eq!(super::pick(&models[2..], None), None);
 }
+
+#[test]
+fn only_models_listed_with_audio_hear() {
+    let models = [
+        json!({"id": "hears", "inputModalities": ["text", "image", "audio"]}),
+        json!({"id": "sees", "inputModalities": ["text", "image"]}),
+        json!({"id": "unsaid"}),
+    ];
+    assert_eq!(audio(&models).collect::<Vec<_>>(), ["hears"]);
+}
