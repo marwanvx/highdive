@@ -71,6 +71,7 @@ A keyed engine keeps one conversation across requests. A request that comes more
 The model knows nothing of the moment or the machine beyond the picture, so [facts.rs](../../crates/agent/src/run/facts.rs) ends each request, typed or spoken and on every engine, with short lines of data. They are not rules, and a line with nothing to say is left out.
 
 - `[Now: Saturday 2026-12-26 18:02, UTC+03:00]`: the local date, weekday, time and UTC offset.
+- `[Screens, left to right: 1920x1080, 2560x1440. The window in the picture is on screen 2.]`: only with a picture and more than one screen. Sizes are in the desktop's own units. GNOME counts the screens you share; Windows and X11 count all.
 
 ### Instructions and memories
 

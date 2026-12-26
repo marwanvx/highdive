@@ -10,6 +10,7 @@ Choose it in **Settings → AI**. Codex goes through the signed-in Codex program
 
 - what you typed or said, as text, and the conversation so far;
 - your computer's local date, time and UTC offset;
+- with more than one screen, their number and sizes and which one holds the pictured window;
 - where your Documents and Downloads folders are, with your home folder written as `~` (a folder whose path holds your account name elsewhere is left out);
 - images of the focused window, control labels and text read from the screen;
 - tool results, and the model's notes of facts it found;

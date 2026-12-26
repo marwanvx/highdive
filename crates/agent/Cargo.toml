@@ -61,5 +61,5 @@ highdive-core = { workspace = true, features = ["live-codex-test"] }
 tokio = { workspace = true, features = ["rt", "test-util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-x11rb = { workspace = true, features = ["shape", "xtest"] }
+x11rb = { workspace = true, features = ["randr", "shape", "xtest"] }
 zbus = { workspace = true, features = ["p2p"] }

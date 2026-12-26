@@ -1,7 +1,9 @@
 //! The Windows desktop: pictures of the focused window on a thread of their own, controls through UI
 //! Automation, and input that goes only where the model saw it going.
 use crate::{
-    desktop::{Desktop, FrameTarget, Shown, View, covered, drawing, focus_id, window},
+    desktop::{
+        Desktop, FrameTarget, Screens, Shown, View, covered, drawing, focus_id, pixels, window,
+    },
     image::Image,
     serve::Link,
 };
@@ -325,6 +327,14 @@ impl Desktop for WindowsDesktop {
 
     async fn focused_window(&mut self) -> Option<u64> {
         self.win32.focused()
+    }
+
+    fn screens(&mut self) -> Option<Screens> {
+        self.shown.as_ref()?;
+        // The frame's stream is the part of the window on its monitor.
+        let window = pixels(self.layout.streams().first()?.logical);
+        let monitors = self.win32.monitors().ok()?;
+        Some((monitors.into_iter().map(|m| m.rect).collect(), window))
     }
 
     fn show_frame(&mut self, target: FrameTarget) {

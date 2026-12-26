@@ -1,6 +1,6 @@
 //! A scripted desktop shared by the tool and stream tests.
 use crate::{
-    desktop::{Desktop, View},
+    desktop::{Desktop, Screens, View},
     image::Image,
     run::Tools,
 };
@@ -105,6 +105,8 @@ pub(crate) struct Shared {
     /// The user moves their own mouse during the next input of this kind (false: pointer events).
     pub owner_moves_during: Arc<Mutex<Option<bool>>>,
     pub supervisor: Arc<Mutex<Option<highdive_core::supervisor::Supervisor>>>,
+    /// The monitors and the shown window's place among them.
+    pub screens: Arc<Mutex<Option<Screens>>>,
     /// An accessibility action the element refuses (it changed since the map, or [`UNSUPPORTED`]).
     pub operate_error: Arc<Mutex<Option<String>>>,
 }
@@ -183,6 +185,10 @@ impl Desktop for Fake {
 
     fn clear_frame(&mut self) {
         self.shown = None;
+    }
+
+    fn screens(&mut self) -> Option<Screens> {
+        self.shared.screens.lock().unwrap().clone()
     }
 
     fn show_frame(&mut self, _: Self::FrameTarget) {

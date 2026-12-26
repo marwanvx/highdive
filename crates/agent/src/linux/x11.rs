@@ -1,7 +1,7 @@
 //! Native X11 keeps root coordinates, but only visible focused-window pixels leave the desktop.
 use crate::serve::Link;
 use crate::{
-    desktop::{Desktop, View, covered, drawing, focus_id},
+    desktop::{Desktop, Screens, View, covered, drawing, focus_id, pixels},
     image::Image,
     linux::elements::{field_toplevel, focused_elements, operation, set_value},
 };
@@ -246,6 +246,12 @@ impl Desktop for X11Desktop {
 
     async fn focused_window(&mut self) -> Option<u64> {
         self.x11.focused_id().ok()
+    }
+
+    fn screens(&mut self) -> Option<Screens> {
+        let window = self.shown.as_ref()?.focused;
+        let monitors = self.x11.layout().ok()?.streams();
+        Some((monitors.iter().map(|m| pixels(m.logical)).collect(), window))
     }
 
     fn show_frame(&mut self, target: Self::FrameTarget) {

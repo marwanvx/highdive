@@ -2,6 +2,7 @@
 //! rules, and each is left out when there is nothing to say.
 use super::Tools;
 use crate::desktop::Desktop;
+use highdive_desktop::capture::{filter::Rect, stack};
 use std::{ffi::OsStr, path::Path, path::PathBuf, time::SystemTime};
 
 /// The user's own wall-clock time, as their system converts it.
@@ -101,12 +102,46 @@ fn folder_line(
     format!("\n\n[Save folders{home_is}: {}]", told.join(", "))
 }
 
+/// With more than one screen, the picture of a window does not say which of them it is on.
+fn screen_line(mut screens: Vec<Rect>, window: Rect) -> Option<String> {
+    screens.sort_by_key(|s| (s.x, s.y));
+    // Mirrored screens show the same thing.
+    screens.dedup();
+    if screens.len() < 2 {
+        return None;
+    }
+    let on = stack::monitor(window, &screens)? + 1;
+    let order = if screens.windows(2).all(|p| p[0].x < p[1].x) {
+        ", left to right"
+    } else if screens.windows(2).all(|p| p[0].x == p[1].x) {
+        ", top to bottom"
+    } else {
+        ""
+    };
+    let sizes: Vec<String> = screens
+        .iter()
+        .map(|s| format!("{}x{}", s.width, s.height))
+        .collect();
+    Some(format!(
+        "[Screens{order}: {}. The window in the picture is on screen {on}.]",
+        sizes.join(", ")
+    ))
+}
+
 impl<D: Desktop> Tools<D> {
     /// Adds what is true at `now` to a request that is about to be sent.
     pub(crate) fn add_facts(&mut self, request: &mut String, now: SystemTime) {
         if let Some(now) = local(now) {
             request.push('\n');
             request.push_str(&date_line(&now));
+        }
+        // Only a request that carries a picture has a window to place.
+        if self.last.is_some()
+            && let Some((screens, window)) = self.desktop.screens()
+            && let Some(line) = screen_line(screens, window)
+        {
+            request.push('\n');
+            request.push_str(&line);
         }
     }
 }
@@ -135,6 +170,57 @@ mod tests {
         assert_eq!(
             date_line(&now),
             "[Now: Saturday 2027-01-03 09:05, UTC+05:45]"
+        );
+    }
+
+    fn screen(x: i32, y: i32, width: i32, height: i32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn the_screens_are_told_only_when_there_are_several() {
+        let (main, left) = (screen(0, 0, 2560, 1440), screen(-1920, 0, 1920, 1080));
+        // Most of the window is on the left screen, which is listed first.
+        let window = screen(-500, 100, 600, 400);
+        assert_eq!(
+            screen_line(vec![main, left], window).unwrap(),
+            "[Screens, left to right: 1920x1080, 2560x1440. The window in the picture is on screen 1.]"
+        );
+        let below = screen(0, 1440, 2560, 1440);
+        assert_eq!(
+            screen_line(vec![below, main], screen(10, 1500, 50, 50)).unwrap(),
+            "[Screens, top to bottom: 2560x1440, 2560x1440. The window in the picture is on screen 2.]"
+        );
+        assert_eq!(
+            screen_line(vec![main, left, below], window).unwrap(),
+            "[Screens: 1920x1080, 2560x1440, 2560x1440. The window in the picture is on screen 1.]"
+        );
+        assert_eq!(screen_line(vec![main], window), None);
+        assert_eq!(screen_line(vec![main, main], window), None, "mirrored");
+        let nowhere = screen(9000, 0, 10, 10);
+        assert_eq!(screen_line(vec![main, left], nowhere), None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_with_a_picture_says_which_screen_it_shows() {
+        let (mut tools, shared) = crate::fake::tools(true);
+        let screens = vec![screen(0, 0, 800, 600), screen(800, 0, 1024, 768)];
+        *shared.screens.lock().unwrap() = Some((screens, screen(900, 10, 100, 100)));
+        let mut request = String::new();
+        tools.add_facts(&mut request, SystemTime::now());
+        assert!(!request.contains("Screens"), "no picture: {request}");
+        tools.frame().await.unwrap();
+        tools.add_facts(&mut request, SystemTime::now());
+        assert!(
+            request.ends_with(
+                "\n[Screens, left to right: 800x600, 1024x768. The window in the picture is on screen 2.]"
+            ),
+            "{request}"
         );
     }
 
