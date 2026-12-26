@@ -7,6 +7,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [0.2.2] - 2026-12-26
 
 - The AI model is told your computer's date, time and UTC offset with each request, so "today" or "next Friday" mean what you mean.
+- The AI model is told where your Documents and Downloads folders are, also when their names are translated or you moved them. Your account name is not sent.
 - On GNOME, an update no longer needs you to log out and in. **This one still does, once**, because the extension from 0.2.1 or older cannot replace itself.
 - Drag the bar anywhere on the screen. It stays there after a restart, and near the bottom its text box, replies and questions open upward.
 - **Check** under Settings → Pointer and shortcuts says when GNOME still runs an older extension and a log out is needed. Before, it said all was well.

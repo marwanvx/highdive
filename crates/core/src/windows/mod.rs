@@ -2,4 +2,4 @@
 mod folders;
 pub(crate) mod job;
 pub(crate) mod security;
-pub(crate) use folders::known_folder;
+pub(crate) use folders::{known_folder, save_folders};
