@@ -1,11 +1,13 @@
 //! The Windows half of the services: files, apps, clipboard, volume and media, and the checks
 //! `highdive doctor` adds.
 pub(crate) mod clipboard;
+pub(crate) mod clock;
 pub(crate) mod control;
 pub(crate) mod desktop;
 mod doctor;
 pub(crate) mod files;
 pub(crate) mod open;
+pub(crate) mod os;
 mod trash;
 
 pub use doctor::doctor;
@@ -14,7 +16,7 @@ use ::windows::{
     Wdk::System::SystemServices::RtlGetVersion,
     Win32::System::{
         Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
-        SystemInformation::OSVERSIONINFOW,
+        SystemInformation::OSVERSIONINFOEXW,
     },
 };
 use std::{io, thread};
@@ -43,13 +45,20 @@ fn text(units: &[u16]) -> String {
     String::from_utf16_lossy(&units[..end])
 }
 
-/// Major, minor and build, as they are: not what an old program would be told.
-fn version() -> (u32, u32, u32) {
-    let mut info = OSVERSIONINFOW {
-        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+/// The version as it is: not what an old program would be told.
+fn info() -> OSVERSIONINFOEXW {
+    let mut info = OSVERSIONINFOEXW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOEXW>() as u32,
         ..Default::default()
     };
-    // SAFETY: the structure says its size. The call cannot fail for this one.
-    let _ = unsafe { RtlGetVersion(&mut info) };
+    // SAFETY: the structure says its size, by which the call knows it for the longer form, and
+    // the call cannot fail for this one.
+    let _ = unsafe { RtlGetVersion((&raw mut info).cast()) };
+    info
+}
+
+/// Major, minor and build.
+fn version() -> (u32, u32, u32) {
+    let info = info();
     (info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber)
 }

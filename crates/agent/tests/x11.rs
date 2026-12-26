@@ -484,3 +484,88 @@ async fn points_of_a_shrunk_picture_land_where_the_model_saw_them() {
     );
     c.destroy_window(win).unwrap().check().unwrap();
 }
+
+#[tokio::test]
+#[ignore = "changes the server's monitors, run only inside a dedicated xvfb-run"]
+async fn the_monitors_and_the_shown_windows_place_among_them_are_known() {
+    use highdive_agent::desktop::Desktop;
+    use x11rb::protocol::randr::{self, ConnectionExt as _};
+    let _server = SERVER.lock().await;
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let (root, width, height) = {
+        let screen = &c.setup().roots[screen];
+        (screen.root, screen.width_in_pixels, screen.height_in_pixels)
+    };
+    // Two monitors side by side, the first taking the server's one output with it.
+    let outputs = c
+        .randr_get_screen_resources(root)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .outputs;
+    let half = width / 2;
+    let names = ["HIGHDIVE-LEFT", "HIGHDIVE-RIGHT"];
+    let monitors = names.map(|name| {
+        c.intern_atom(false, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom
+    });
+    for (name, x, outputs) in [(monitors[0], 0, outputs), (monitors[1], half, vec![])] {
+        let monitor = randr::MonitorInfo {
+            name,
+            primary: x == 0,
+            automatic: false,
+            x: x as i16,
+            y: 0,
+            width: half,
+            height,
+            width_in_millimeters: 100,
+            height_in_millimeters: 100,
+            outputs,
+        };
+        c.randr_set_monitor(root, monitor).unwrap().check().unwrap();
+    }
+    let win = c.generate_id().unwrap();
+    let aux = CreateWindowAux::new().background_pixel(0x123456u32);
+    let x = half as i16 + 20;
+    c.create_window(
+        0,
+        win,
+        root,
+        x,
+        30,
+        100,
+        80,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &aux,
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    c.map_window(win).unwrap().check().unwrap();
+    c.set_input_focus(InputFocus::PARENT, win, 0u32)
+        .unwrap()
+        .check()
+        .unwrap();
+
+    let mut desktop = X11Desktop::new(retry(X11::connect));
+    assert!(desktop.screens().is_none(), "no frame yet");
+    desktop.frame(vec![]).await.unwrap();
+    let began = std::time::Instant::now();
+    let (screens, window) = desktop.screens().unwrap();
+    eprintln!("screens took {:?}", began.elapsed());
+    let mut at: Vec<_> = screens.iter().map(|s| (s.x, s.width)).collect();
+    at.sort_unstable();
+    let half = i32::from(half);
+    assert_eq!(at, [(0, half), (half, half)]);
+    assert_eq!((window.x, window.width), (i32::from(x), 100));
+
+    c.destroy_window(win).unwrap().check().unwrap();
+    for name in monitors {
+        c.randr_delete_monitor(root, name).unwrap().check().unwrap();
+    }
+}

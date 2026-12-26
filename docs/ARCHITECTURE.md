@@ -74,6 +74,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, about ten times slower |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
 | `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
+| `libc` | `localtime_r` for the date sent with a request, and the screen buffers' `mmap` | `chrono` or `time`, a crate for one call |
 | `xkbcommon-dl` | Loads libxkbcommon at run time, so builds need no headers | `xkbcommon` |
 | `reis` | Pure-Rust EIS input sender | libei through FFI |
 | `pipewire` (0.3.65 or newer) | Raw ScreenCast buffers and timestamps | GStreamer `pipewiresrc` |

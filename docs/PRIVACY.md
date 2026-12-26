@@ -9,6 +9,10 @@ Otherwise speech recognition (Moonshine or Whisper), reading text on screen and 
 Choose it in **Settings → AI**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen provider's API or your own server. A saved key goes only to the provider or server it was [saved for](CONFIGURATION.md#providers), and redirects are not followed. A request can contain:
 
 - what you typed or said, as text, and the conversation so far;
+- your computer's local date, time and UTC offset;
+- the name and version of your operating system and the name of your desktop (no computer name, user name or hardware);
+- with more than one screen, their number and sizes and which one holds the pictured window;
+- where your Documents and Downloads folders are, with your home folder written as `~` (a folder whose path holds your account name elsewhere is left out);
 - images of the focused window, control labels and text read from the screen;
 - tool results, and the model's notes of facts it found;
 - the names of installed and running apps (not the titles of other windows);

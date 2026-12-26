@@ -98,7 +98,11 @@ impl Engine for Rounds {
     async fn turn(&mut self, _: &'static [ToolSpec], input: Input) -> io::Result<Vec<RawCall>> {
         let mut seen = self.seen.lock().unwrap();
         seen.push(match input {
-            Input::Request(r) => format!("request {r}"),
+            // The clock is real here, so only say that it was told.
+            Input::Request(r) => match r.split_once("\n[Now: ") {
+                Some((r, _)) => format!("request {r} +now"),
+                None => format!("request {r}"),
+            },
             Input::Results(v) => format!(
                 "results {} ok {} image {}",
                 v.len(),
@@ -148,7 +152,7 @@ async fn a_batch_is_cut_at_eight_and_ends_with_a_fresh_frame() {
     assert_eq!(events(&shared).len(), 8, "calls 9 and 10 never ran");
     assert_eq!(
         *seen.lock().unwrap(),
-        ["request go", "results 10 ok 8 image true"]
+        ["request go +now", "results 10 ok 8 image true"]
     );
 }
 
@@ -219,7 +223,7 @@ async fn a_picture_followed_by_a_reading_in_one_reply_still_reaches_the_model() 
     assert_eq!(
         *seen.lock().unwrap(),
         [
-            "request go",
+            "request go +now",
             "results 1 ok 1 image true",
             "results 2 ok 2 image true"
         ]
@@ -457,7 +461,7 @@ async fn progress_alone_never_shares_a_picture_but_an_action_still_does() {
     assert_eq!(
         *seen.lock().unwrap(),
         [
-            "request go",
+            "request go +now",
             "results 1 ok 1 image false",
             "results 2 ok 2 image true"
         ]

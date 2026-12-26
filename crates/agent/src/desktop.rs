@@ -13,6 +13,9 @@ use highdive_desktop::{
 };
 use std::io;
 
+/// The monitors, and a rectangle of the focused window among them, in one coordinate space.
+pub type Screens = (Vec<Rect>, Rect);
+
 pub struct View {
     pub image: Image,
     /// Same capture and masks, without the accessibility marks drawn for the model, to compare with
@@ -160,6 +163,16 @@ impl Shown {
     }
 }
 
+/// A stream's place on the desktop in the whole units the system gave it in.
+pub(crate) fn pixels(r: coords::Rect) -> Rect {
+    Rect {
+        x: r.x as i32,
+        y: r.y as i32,
+        width: r.w as i32,
+        height: r.h as i32,
+    }
+}
+
 /// The focused window as a stream of its own, so model pixels map to logical points by the shared
 /// transform: the part of it on the monitor (the only part the frame holds), turned the way the
 /// monitor's buffer is.
@@ -264,6 +277,11 @@ pub trait Desktop: Send {
     /// A focus read that never tries to restore an older window.
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
         async { self.context(None).await.window.map(|window| window.id) }
+    }
+    /// The window as the last shown frame had it. None before a frame, or where the system does not
+    /// say.
+    fn screens(&mut self) -> Option<Screens> {
+        None
     }
     /// Make future points refer to the frame being returned to the model.
     fn show_frame(&mut self, target: Self::FrameTarget);

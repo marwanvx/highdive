@@ -1,7 +1,7 @@
 //! The Wayland desktop: PipeWire frames cropped to the focused window, and EIS input. Needs the
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
-    desktop::{Desktop, FrameTarget, Shown, View, drawing, focus_id, uncovered, window},
+    desktop::{Desktop, FrameTarget, Screens, Shown, View, drawing, focus_id, pixels, uncovered, window},
     image::Image,
     linux::elements::{field_toplevel, focused_elements, operation, set_value},
 };
@@ -686,6 +686,14 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn focused_window(&mut self) -> Option<u64> {
         self.scenes.focused_id().await.ok()
+    }
+
+    fn screens(&mut self) -> Option<Screens> {
+        self.shown.as_ref()?;
+        let window = pixels(self.layout.streams().first()?.logical);
+        // The monitors the user shares: the others can be neither seen nor clicked.
+        let monitors = self.outputs.iter().filter_map(|o| o.logical).collect();
+        Some((monitors, window))
     }
 
     fn show_frame(

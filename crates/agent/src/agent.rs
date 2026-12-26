@@ -9,7 +9,7 @@ use crate::{
     supervisor::State,
 };
 use highdive_core::task::{Phase, Reply};
-use std::io;
+use std::{io, time::SystemTime};
 
 /// A safety ceiling on actions and on model turns, far above ordinary work: what normally ends a
 /// task that goes nowhere is the progress check.
@@ -146,6 +146,9 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 self.engine
                     .set_view(view)
                     .inspect_err(|_| self.tools.reject_frame())?;
+            }
+            if let Input::Request(text) = &mut input {
+                self.tools.add_facts(text, SystemTime::now());
             }
             let ready = self.tools.desktop_ready().await;
             if let Some(end) = interruption(self.tools.supervisor().state()) {

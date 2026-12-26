@@ -398,6 +398,8 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
             .unwrap()
             .starts_with("open the settings\n[Desktop capture: Image attached (")
     );
+    let sent = r.seen.turn_input[1]["text"].as_str().unwrap();
+    assert!(sent.contains("\n[Now: "), "{sent}");
     let day = r.spend.today();
     assert_eq!((day.plan_turns, day.nano_usd), (1, 0));
 }

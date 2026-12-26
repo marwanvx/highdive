@@ -19,6 +19,7 @@ highdive-voice = { version = "0.2.2", path = "crates/voice" }
 cc = "1.14.0"
 futures-util = "0.3.34"
 hound = "3.5.1"
+libc = "0.2.191"
 png = "0.18.1"
 rustix = "1.1.6"
 # ring, not the default aws-lc-rs: no C++/cmake build and cheaper to compile.

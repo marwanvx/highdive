@@ -66,9 +66,16 @@ There is no small action budget, because long tasks are legitimate. [Progress](.
 
 A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
 
+### Facts sent with a request
+
+The model knows nothing of the moment or the machine beyond the picture, so [facts.rs](../../crates/agent/src/run/facts.rs) ends each request, typed or spoken and on every engine, with short lines of data. They are not rules, and a line with nothing to say is left out.
+
+- `[Now: Saturday 2026-12-26 18:02, UTC+03:00]`: the local date, weekday, time and UTC offset.
+- `[Screens, left to right: 1920x1080, 2560x1440. The window in the picture is on screen 2.]`: only with a picture and more than one screen. Sizes are in the desktop's own units. GNOME counts the screens you share; Windows and X11 count all.
+
 ### Instructions and memories
 
-[`instructions`](../../crates/agent/src/host.rs) builds one system prompt per conversation: the app's own, then the user's custom instructions and the [memories](../../crates/core/src/memory.rs), each in a delimited block. It is Codex's `baseInstructions` and the keyed engines' system prompt, so it does not change between the steps of a request and provider caches keep working. A session is replaced when the instructions, the memory setting or the file no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.
+[`instructions`](../../crates/agent/src/host.rs) builds one system prompt per conversation: the app's own, then the user's custom instructions and the [memories](../../crates/core/src/memory.rs), each in a delimited block. Two lines of data about the machine follow them, the same for the whole conversation. The first names the system and desktop, from `os-release` and `XDG_CURRENT_DESKTOP` on Linux and the build number on Windows, as in `[System: Ubuntu 26.04, GNOME]` or `[System: Windows 11]`. The second is the save folders: Documents and Downloads where the system has them (`user-dirs.dirs` on Linux, Known Folders on Windows), with the home folder written as `~` and no folder that would name the account, as in `[Save folders: Documents ~/Dokumente, Downloads ~/Downloads]`. It is Codex's `baseInstructions` and the keyed engines' system prompt, so it does not change between the steps of a request and provider caches keep working. A session is replaced when the instructions, the memory setting or the file no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.
 
 Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor as an effect that is always asked about. Nothing is sent and the tool is not offered while memory is off. The reply's end text carries what was remembered or forgotten.
 
