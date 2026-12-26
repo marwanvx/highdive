@@ -20,7 +20,7 @@ The screen-sharing session can stay open between tasks, so your desktop's sharin
 
 ## Speaking to the AI model directly
 
-With "GPT-6.3 Astra hears you directly" under Voice, your recording is the request: each held talk key, or each turn with the microphone on, goes to your AI provider with the same data as a typed request, and nothing is transcribed first. Sending starts only after speech is detected on your computer, and the recording includes a short lead-in, pauses and background voices. It is at most five minutes long. It stays in memory and is never written to disk, but the provider receives it again with each later step and request of the same conversation. An API key's daily spending cap counts it as far as the provider's reported usage does.
+With "GPT-6.3 Astra hears you directly" under Voice, your recording is the request: each held talk key, or each turn with the microphone on, goes to your AI provider with the same data as a typed request, and nothing is transcribed first. Sending starts only after speech is detected on your computer, and the recording includes a short lead-in, pauses and background voices. It is at most five minutes long. It stays in memory and is never written to disk, but the provider receives it again with each later step and request of the same conversation, the oldest ones dropping out before the total would exceed the provider's limit. An API key's daily spending cap counts it as far as the provider's reported usage does.
 
 ## Deepgram Flux (cloud speech)
 

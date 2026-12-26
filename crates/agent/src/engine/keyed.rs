@@ -208,6 +208,10 @@ fn listed(listing: &Value) -> Models {
 // a model's context.
 const MAX_HISTORY: usize = 160;
 
+/// The most audio a request replays, in base64 characters: 60 MiB decoded. OpenAI refuses more than
+/// 64 MiB of it in one request, earlier turns included (its audio guide, read 2026-12-26).
+const MAX_AUDIO: usize = 80 << 20;
+
 /// After this long, a request starts a new conversation if the task before it was finished.
 const FRESH: Duration = Duration::from_secs(15 * 60);
 
@@ -428,6 +432,26 @@ impl State {
         last.is_some_and(|m| m.calls.is_empty() || m.calls.iter().any(|c| c.name == "done"))
     }
 
+    /// Forget whole older requests until their recordings and the new ones fit.
+    // shortcut: one task with over half an hour of spoken corrections is still refused by the API.
+    fn shed_audio(&mut self) {
+        let chars = |urls: &[String]| urls.iter().map(String::len).sum::<usize>();
+        loop {
+            let kept = self.history.iter().map(|m| match m {
+                Msg::Audio(urls) => chars(urls),
+                _ => 0,
+            });
+            if kept.sum::<usize>() + chars(&self.heard) <= MAX_AUDIO || self.history.is_empty() {
+                return;
+            }
+            let next = self.history[1..]
+                .iter()
+                .position(|m| matches!(m, Msg::User(t, _) if !t.starts_with(STEERED)));
+            self.history
+                .drain(..next.map_or(self.history.len(), |at| at + 1));
+        }
+    }
+
     fn attach_heard(&mut self) {
         if !self.heard.is_empty() {
             self.history
@@ -465,6 +489,7 @@ impl State {
                 {
                     self.history.drain(..start);
                 }
+                self.shed_audio();
                 // Cancellation can leave open calls with no receipts. Their effects are unknown.
                 if let Some(Msg::Model(m)) = self.history.last() {
                     let answers = m
