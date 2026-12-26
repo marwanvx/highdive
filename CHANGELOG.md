@@ -4,6 +4,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Tasks finish sooner: an action and its closing answer now come in one reply of the AI model.
+- On Linux, buttons and fields on a page with many links are found by name.
+- On X11, the picture sent to the AI model is only the window, without the black area around it.
 - Highdive is told which field you are in when you ask, so "write it here" needs no hunting.
 - Highdive is told which text you have selected when you ask, so "translate this" or "shorten this" means the selection.
 
