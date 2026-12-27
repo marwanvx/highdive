@@ -151,9 +151,9 @@ impl<D: Desktop> Session for CodexSession<D> {
         codex_after(error)
     }
 
-    // A stopped turn is interrupted, which Codex has to confirm.
+    // A stopped turn is interrupted, which Codex has to confirm. Still within the stop budget.
     fn wind_down(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(1)
+        std::time::Duration::from_millis(150)
     }
 }
 

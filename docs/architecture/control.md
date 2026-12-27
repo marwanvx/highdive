@@ -73,7 +73,7 @@ A task also stops when its client disconnects or the provider changes, and pause
 
 A stop covers the requests already queued: each records the stop count when queued and does not start if it has moved. A stop with nothing running does not carry over to the next request. A hang-up leaves the count alone, so queued requests survive it.
 
-Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, Codex gets `turn/interrupt`, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop (1 s with Codex, which has to confirm the interrupt) is dropped and its session rebuilt ([what is kept](agent.md#the-conversation)). The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
+Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, Codex gets `turn/interrupt`, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop (150 ms with Codex, which has to confirm the interrupt) is dropped and its session rebuilt ([what is kept](agent.md#the-conversation)). The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
 
 ## Bar events
 
