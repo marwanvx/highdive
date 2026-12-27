@@ -76,6 +76,19 @@ Only setup commands and Settings buttons download; the daemon and recognizer nev
 
 The model Highdive suggests is Parakeet TDT 0.6B v3 by NVIDIA, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to GGUF by [handy-computer](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf), when the spoken language is one of its 25; otherwise Whisper small on a CPU with AVX2 and Whisper base without. Highdive has not measured the accuracy or speed of these models.
 
+## Live conversation
+
+`crates/voice/src/live/`. The microphone goes to a model that answers aloud: Gemini Live, GPT-Live or Gemini Live Duplex, chosen by `live_model`.
+
+- `gemini.rs` and `openai.rs` are each maker's wire format and do no I/O; `socket.rs` carries them (time limits, three reconnects, closing); `session.rs` acts on what they say; `devices.rs` is the microphone, speaker and jitter buffer.
+- Echo removal (`echo.rs`) takes what is played out of what is heard, so a model does not answer itself.
+- Audio leaves in 20 ms chunks with no speech gate, and waits (up to 10 s) while the session connects, so first words are kept.
+- When the user starts speaking over the model, playback is held at once, resumed after a short sound and discarded after 0.6 s of speech.
+- The models get four tools: `act` (up to five `do` steps, aimed by name), `task` (hand work to the chosen AI), `stop` and `look`. GPT-Live takes no tools: it delegates, and the request is the transcript of what the user said.
+- `act` runs the same checks as a model's `do`, takes no screenshot for keys, media, volume, open or focus, and answers as soon as its last input is sent.
+- A session ends on the mic button, Stop, two quiet minutes, 30 s with no answer, the daily limit or a failure, always with one sentence.
+- The wire formats follow the makers' documents and SDKs and are tested only against local servers that speak their examples. No real session has been run.
+
 ## Spoken replies
 
 The daemon speaks with Piper through `aplay`, so both programs must be on its `PATH`, along with a voice for the language. A voice reads only its own script; Latin text under a non-Latin voice uses the English voice if installed. Otherwise the reply stays on screen. A new request, the talk key, Stop or pause cuts playback off. Piper is one process per reply, started when the request begins so its voice is loaded by the time the text arrives; it is killed if the request ends without a spoken reply, and replaced if the reply needs another voice.

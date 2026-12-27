@@ -4,27 +4,31 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
-- Speech on your computer no longer uses Moonshine, which got most words wrong. If you used it, choose a speech model again in **Settings → Voice and microphone**; the files it downloaded stay where they are.
-- Highdive uses the speech models other apps already downloaded (Handy, Buzz, Vibe and others), and suggests one to download if you have none: Parakeet by NVIDIA, or Whisper. A choice is tried on your computer before it is saved.
-- Text no longer appears while you speak with a model on your computer; live captions now need Deepgram.
-- Settings are easier to find your way in: **Model** is on the first page and opens the list, with **Change provider** at its end; **Keyboard shortcuts**, **Highdive's pointer**, **Reply text**, **Voice and microphone** and, on Linux, **Permissions** are rows of their own; the daily limit is under **Safety**.
-- On GNOME, turning the extension off no longer leaves a timer behind or runs a call that was still on its way.
-- A debug log for testers, off by default: **Record problems** in Settings, or `highdive debug log on`, writes what happened, never what was said, typed or on screen, to a small daily file you can send.
-- With the microphone on, stopping to think no longer sends half a sentence: one that ends in "and", "to" or a comma waits up to 2.5 seconds for the rest, and Deepgram no longer ends a request at a pause shorter than the local engines allow.
-- Highdive shows where it acts with an orange pointer of its own, which replaces the circle around a control. Your pointer stays as it is. On GNOME Wayland it needs the updated extension.
-- Drawings on a scaled screen on X11 and Windows are now where they should be.
-- The "Teach me" switch is gone. Ask to be shown how to do something and Highdive points it out; an old `teach_me` line in your settings file is ignored.
-- Ask a question while a task runs: the answer appears at once and the task goes on.
-- The conversation is no longer forgotten after a stop, a lost connection, a busy provider or a change of model (where the provider allows it), and lasts two hours of quiet instead of 15 minutes. When a new one has to start, Highdive says so.
-- The model list says how many models it leaves out and why, no longer offers Gemini's live models, and a model that cannot work says to choose another.
-- On Windows, a task held up by an administrator window, a permission prompt or the lock screen says so instead of looking stuck.
-- Replies no longer go missing: an answer overtaken by your next message is shown first, an empty one is asked for again, one that was cut off or refused is shown, and a long one in any script reaches the bar.
-- The bar is lower: 44 pixels instead of 52.
-- The bar no longer stretches to fit what you wrote, and gives back room it no longer uses.
-- A request can have up to 8000 characters: the text box grows to six lines, keeps line breaks (Shift+Enter) and says when it cuts.
-- What Highdive tells you while a task runs stays on screen, and the bar says **Waiting for you** when only you can go on.
-- Asking for Settings again brings a minimized window back.
-- A moment of load, such as a game, no longer leaves the bar plain until restart.
+## [0.2.3] - 2026-12-27
+
+- Talk to Highdive live with Gemini Live or GPT-Live, and interrupt it whenever you want. Off until you turn it on, and paid per minute with your own key.
+- Live can do small things right away, and works on long tasks while you keep talking.
+- Live conversation is new and not yet tested with real accounts, so tell us what breaks.
+- Moonshine is gone, as it got too many words wrong. If you used it, choose a speech model again in **Settings → Voice and microphone**.
+- Highdive uses the speech models other apps already put on your computer, such as Handy, Buzz or Vibe.
+- No speech model yet? It suggests one to download and tries it on your computer first.
+- Words now appear while you speak only with Deepgram.
+- Ask a question while a task is running and get the answer without stopping it.
+- Highdive has its own orange pointer, so you can see where it is working. GNOME on Wayland needs the updated extension.
+- The "Teach me" switch is gone. Ask to be shown how to do something and Highdive points it out.
+- Settings are easier to find your way in, and you can change the model from the first page.
+- Highdive remembers the conversation for 2 hours, up from 15 minutes, also after a stop or a lost connection.
+- Stopping to think no longer sends half a sentence.
+- Replies no longer go missing.
+- Your messages can be longer, up to 8000 characters, and keep their line breaks.
+- The bar is smaller, no longer stretches, and says **Waiting for you** when only you can go on.
+- On Windows, Highdive tells you when a permission window, an administrator window or the lock screen is blocking it.
+- Turn on **Record problems** in Settings to make a file you can send us when something goes wrong. It never holds what you said, typed or had on screen.
+- Drawings are in the right place on scaled screens on X11 and Windows.
+- The model list says which models it leaves out and why.
+- Opening Settings again brings back a minimized window.
+- The bar no longer stays plain until a restart after a moment of heavy load.
+- Turning off the GNOME extension no longer leaves anything running.
 
 ## [0.2.2] - 2026-12-26
 

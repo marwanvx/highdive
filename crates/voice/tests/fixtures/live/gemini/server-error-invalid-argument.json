@@ -1,0 +1,4 @@
+{
+    "event_type": "error",
+    "error": {"code": "invalid_argument", "message": "bad input"}
+}

@@ -68,6 +68,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 
 | Choice | Reason | Rejected |
 |---|---|---|
+| `sonora` for echo removal | A Rust port of WebRTC's canceller: no C++ to build, AVX2 only if the CPU has it, BSD-3 | WebRTC's C++ processing module (needs a C++ toolchain); `aec3`; asking users to wear headphones |
 | `toml_edit` for saving settings | Keeps the user's comments, order and spacing | `toml`, which rewrites the file |
 | `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
 | `base64` | Encodes a picture for every request, far faster in a dev build than a loop of our own. `ureq` already brings it in | A loop of our own |

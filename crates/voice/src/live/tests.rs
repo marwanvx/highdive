@@ -1,0 +1,495 @@
+//! The session loop against a scripted model and a real daemon whose worker is a stand-in.
+use super::{
+    Call, Command, Event, Failure,
+    session::{Link, Session, Speaker},
+};
+use highdive_core::{
+    commands::Phrases,
+    run_in,
+    task::{EndKind, Ended, JobKind, Jobs, TaskEvent},
+};
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    sync::mpsc,
+    task::JoinHandle,
+    time::{Instant, sleep, timeout},
+};
+
+#[derive(Default)]
+pub(super) struct Heard {
+    pub queued: usize,
+    pub held: bool,
+    pub cuts: u32,
+    pub lost: bool,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Fake(pub Arc<Mutex<Heard>>);
+
+impl Speaker for Fake {
+    fn play(&mut self, pcm: &[i16], _: u32) {
+        self.0.lock().unwrap().queued += pcm.len();
+    }
+    fn hold(&mut self, on: bool) {
+        self.0.lock().unwrap().held = on;
+    }
+    fn cut(&mut self) {
+        let mut heard = self.0.lock().unwrap();
+        heard.queued = 0;
+        heard.cuts += 1;
+    }
+    fn playing(&self) -> bool {
+        self.0.lock().unwrap().queued > 0
+    }
+    fn lost(&self) -> bool {
+        self.0.lock().unwrap().lost
+    }
+}
+
+struct Rig {
+    mic: mpsc::Sender<Result<Vec<f32>, String>>,
+    events: mpsc::Sender<Event>,
+    audio: mpsc::Receiver<Vec<i16>>,
+    commands: mpsc::UnboundedReceiver<Command>,
+    speaker: Fake,
+    spent: Arc<Mutex<u64>>,
+    session: JoinHandle<String>,
+}
+
+struct Opts {
+    daemon: PathBuf,
+    takes_news: bool,
+    budget: u64,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Self {
+            daemon: "/nonexistent/control.sock".into(),
+            takes_news: true,
+            budget: u64::MAX,
+        }
+    }
+}
+
+fn start(opts: Opts) -> Rig {
+    let (mic, heard) = mpsc::channel(64);
+    let (audio, audio_out) = mpsc::channel(500);
+    let (commands, commands_out) = mpsc::unbounded_channel();
+    let (events, events_in) = mpsc::channel(64);
+    let speaker = Fake::default();
+    let spent = Arc::new(Mutex::new(0));
+    let total = spent.clone();
+    let budget = opts.budget;
+    let session = Session {
+        model: highdive_core::live::model("gemini-live-1").unwrap(),
+        screen: false,
+        daemon: opts.daemon,
+        mic: heard,
+        speaker: Box::new(speaker.clone()),
+        charge: Box::new(move |nano| {
+            let mut total = total.lock().unwrap();
+            if *total >= budget {
+                return Err("The daily limit is reached.".into());
+            }
+            *total += nano;
+            Ok(())
+        }),
+        status: Box::new(|_, _| {}),
+        phrases: Phrases::english(),
+    };
+    let link = Link {
+        maker: "Google",
+        output_rate: 24000,
+        calls_tools: true,
+        takes_news: opts.takes_news,
+        audio,
+        commands,
+        events: events_in,
+        // The script decides when the connection ends: by dropping `events`.
+        done: tokio::spawn(async { Err(Failure::Network) }),
+    };
+    Rig {
+        mic,
+        events,
+        audio: audio_out,
+        commands: commands_out,
+        speaker,
+        spent,
+        session: tokio::spawn(session.run(link)),
+    }
+}
+
+impl Rig {
+    async fn send(&self, event: Event) {
+        self.events.send(event).await.unwrap();
+    }
+
+    async fn call(&self, name: &str, args: Value) {
+        let call = Call {
+            id: "1".into(),
+            name: name.into(),
+            args,
+        };
+        self.send(Event::Call(call)).await;
+    }
+
+    async fn told(&mut self) -> Command {
+        timeout(Duration::from_secs(20), self.commands.recv())
+            .await
+            .expect("the model is told something")
+            .unwrap()
+    }
+
+    async fn result(&mut self) -> (bool, String) {
+        match self.told().await {
+            Command::Result { ok, text, .. } => (ok, text),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// News that is spoken; silent progress is passed over.
+    async fn news(&mut self) -> String {
+        loop {
+            match self.told().await {
+                Command::News {
+                    text, speak: true, ..
+                } => return text,
+                Command::News { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// The user hangs up; the script closes when told to, as a server does.
+    async fn end(self) -> String {
+        drop(self.mic);
+        closed(self.commands, self.events).await;
+        self.session.await.unwrap()
+    }
+}
+
+async fn closed(mut commands: mpsc::UnboundedReceiver<Command>, events: mpsc::Sender<Event>) {
+    while !matches!(commands.recv().await, Some(Command::End) | None) {}
+    drop(events);
+}
+
+/// A daemon whose worker does as the words say.
+pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) {
+    fn worker(mut jobs: Jobs, seen: Arc<Mutex<Vec<String>>>) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let supervisor = jobs.supervisor();
+        runtime.block_on(async move {
+            while let Some(mut job) = jobs.next().await {
+                let words = match &job.kind {
+                    JobKind::Steps(args) => args.clone(),
+                    _ => job.request.clone(),
+                };
+                seen.lock().unwrap().push(words.clone());
+                supervisor.reset();
+                let mut ok = true;
+                if words.contains("Send") {
+                    let _ = job.events.send(TaskEvent::Approve {
+                        text: "Click Send".into(),
+                        id: 7,
+                    });
+                    // Nobody in the session can answer; the user never does here.
+                    tokio::select! {
+                        answer = job.answers.recv() => ok = answer.is_some_and(|a| a.yes),
+                        () = supervisor.stopped() => ok = false,
+                        () = sleep(Duration::from_millis(400)) => ok = false,
+                    }
+                }
+                if words.contains("forever") {
+                    supervisor.stopped().await;
+                    ok = false;
+                }
+                let _ = job.events.send(TaskEvent::Result {
+                    ok,
+                    text: if ok {
+                        "1 key: pressed"
+                    } else {
+                        "1 click: not approved"
+                    }
+                    .into(),
+                });
+                let _ = job.events.send(TaskEvent::End(Ended {
+                    kind: if ok { EndKind::Done } else { EndKind::Failed },
+                    text: if ok { "All done." } else { "Stopped." }.into(),
+                    success: ok,
+                }));
+            }
+        });
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (root, path) = (dir.path().to_owned(), dir.path().join("control.sock"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let theirs = seen.clone();
+    std::thread::spawn(move || run_in(&root, move |jobs| worker(jobs, theirs)).unwrap());
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while !path.exists() {
+        assert!(std::time::Instant::now() < until, "no daemon");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (dir, path, seen)
+}
+
+fn speech() -> Vec<f32> {
+    let wav = include_bytes!("../../tests/fixtures/en0.wav");
+    (wav[44..].as_chunks::<2>().0.iter())
+        .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.)
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_words_go_out_before_the_session_is_ready_and_ungated() {
+    let mut rig = start(Opts::default());
+    let began = Instant::now();
+    rig.mic.send(Ok(vec![0.001; 320])).await.unwrap();
+    let chunk = rig.audio.recv().await.unwrap();
+    assert_eq!(chunk.len(), 320);
+    assert_eq!(began.elapsed(), Duration::ZERO);
+    assert_eq!(rig.end().await, "Live conversation ended.");
+}
+
+#[tokio::test(start_paused = true)]
+async fn speech_over_the_voice_holds_it_at_once_and_takes_the_floor_if_it_goes_on() {
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    rig.send(Event::Audio(vec![9000; 240_000])).await;
+    sleep(Duration::from_millis(10)).await;
+    let speech = speech();
+    // Where the words begin in the recording.
+    let onset = speech.iter().position(|s| s.abs() > 0.05).unwrap();
+    let mut held_after = None;
+    for (i, block) in speech[onset..].chunks(160).enumerate() {
+        rig.mic.send(Ok(block.to_vec())).await.unwrap();
+        sleep(Duration::from_millis(10)).await;
+        let heard = rig.speaker.0.lock().unwrap();
+        if heard.held && held_after.is_none() {
+            held_after = Some((i + 1) * 10);
+        }
+        if heard.cuts > 0 {
+            break;
+        }
+    }
+    let held_after = held_after.expect("the voice is held");
+    println!("speech to silence: {held_after} ms of audio");
+    assert!(held_after < 200, "{held_after}");
+    assert_eq!(rig.speaker.0.lock().unwrap().cuts, 1);
+    // The rest of the old reply is dropped, a later one is played.
+    rig.send(Event::Audio(vec![9000; 100])).await;
+    sleep(Duration::from_millis(700)).await;
+    rig.send(Event::Audio(vec![9000; 50])).await;
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(rig.speaker.0.lock().unwrap().queued, 50);
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_short_sound_holds_the_voice_and_it_goes_on() {
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    rig.send(Event::Audio(vec![9000; 240_000])).await;
+    sleep(Duration::from_millis(10)).await;
+    let speech = speech();
+    let onset = speech.iter().position(|s| s.abs() > 0.05).unwrap();
+    let burst = speech[onset..onset + 4800].to_vec();
+    rig.mic.send(Ok(burst)).await.unwrap();
+    rig.mic.send(Ok(vec![0.; 16000])).await.unwrap();
+    sleep(Duration::from_millis(10)).await;
+    {
+        let heard = rig.speaker.0.lock().unwrap();
+        assert_eq!((heard.cuts, heard.held), (0, false));
+        assert_eq!(heard.queued, 240_000);
+    }
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn half_an_hour_is_billed_once_a_second_and_queues_do_not_grow() {
+    let mut rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    for second in 0..1800 {
+        rig.send(Event::Heard("hello ".into())).await;
+        rig.send(Event::Said("hi".into())).await;
+        rig.mic.send(Ok(vec![0.; 1600])).await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+        let mut chunks = 0;
+        while rig.audio.try_recv().is_ok() {
+            chunks += 1;
+        }
+        assert!(chunks <= 5, "second {second}: {chunks}");
+        assert!(rig.commands.try_recv().is_err());
+    }
+    let minute = highdive_core::live::model("gemini-live-1").unwrap().minute;
+    let spent = *rig.spent.lock().unwrap();
+    assert!(spent.abs_diff(30 * minute) <= minute / 30, "{spent}");
+    assert!(!rig.session.is_finished());
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_way_it_cannot_go_on_is_one_sentence() {
+    // The limit.
+    let mut rig = start(Opts {
+        budget: 1,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    assert_eq!(
+        (&mut rig.session).await.unwrap(),
+        "The daily limit is reached."
+    );
+    assert!(matches!(rig.commands.recv().await, Some(Command::End)));
+
+    // Spent before it starts: nothing is sent.
+    let rig = start(Opts {
+        budget: 0,
+        ..Opts::default()
+    });
+    assert_eq!(rig.session.await.unwrap(), "The daily limit is reached.");
+
+    // The connection fails.
+    let rig = start(Opts::default());
+    drop(rig.events);
+    assert_eq!(
+        rig.session.await.unwrap(),
+        "No connection to Google. Check your network."
+    );
+
+    // Nobody says anything.
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    let began = Instant::now();
+    assert!(rig.session.await.unwrap().contains("quiet"));
+    assert!(
+        began.elapsed() < Duration::from_secs(126),
+        "{:?}",
+        began.elapsed()
+    );
+
+    // The user speaks and nothing ever comes back.
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    sleep(Duration::from_millis(10)).await;
+    rig.mic.send(Ok(speech())).await.unwrap();
+    let began = Instant::now();
+    assert_eq!(rig.session.await.unwrap(), "Google stopped answering.");
+    assert!(began.elapsed() < Duration::from_secs(36));
+
+    // The speaker goes, and the microphone's own words.
+    let rig = start(Opts::default());
+    rig.speaker.0.lock().unwrap().lost = true;
+    assert!(
+        rig.session
+            .await
+            .unwrap()
+            .starts_with("The speaker is gone")
+    );
+    let rig = start(Opts::default());
+    rig.mic.send(Err("No microphone.".into())).await.unwrap();
+    assert_eq!(rig.session.await.unwrap(), "No microphone.");
+}
+
+#[tokio::test]
+async fn act_is_done_and_answered_and_a_risky_step_waits_for_a_click() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    let began = std::time::Instant::now();
+    rig.call("act", json!({"steps":[{"op":"key","keys":["Down"]}]}))
+        .await;
+    assert_eq!(rig.result().await, (true, "1 key: pressed".into()));
+    println!("act to result through the door: {:?}", began.elapsed());
+    rig.call("act", json!({"steps":[{"op":"click","element":"Send"}]}))
+        .await;
+    let (ok, text) = rig.result().await;
+    assert!(
+        ok && text.starts_with("Waiting for the user's click"),
+        "{text}"
+    );
+    // Nothing the model or the session says answers it: it ends unapproved.
+    assert!(rig.news().await.starts_with("Not done"));
+    // What the door refuses reaches no worker.
+    let before = seen.lock().unwrap().len();
+    rig.call("act", json!({"steps":[{"op":"click","x":1,"y":2}]}))
+        .await;
+    assert!(!rig.result().await.0);
+    rig.call("approve", json!({})).await;
+    assert_eq!(rig.result().await, (false, "There is no such tool.".into()));
+    assert_eq!(seen.lock().unwrap().len(), before);
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_task_is_answered_at_once_and_stop_ends_it_but_not_the_session() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path.clone(),
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    sleep(Duration::from_millis(400)).await;
+    rig.call("task", json!({"request":"count forever"})).await;
+    let (ok, text) = rig.result().await;
+    assert!(ok && text.starts_with("Started"), "{text}");
+    sleep(Duration::from_millis(200)).await;
+    // Said over the task, the word is enough.
+    rig.send(Event::Heard("stop".into())).await;
+    assert!(rig.news().await.starts_with("Not done"));
+    sleep(Duration::from_millis(600)).await;
+    assert!(!rig.session.is_finished(), "our own stop is not the user's");
+    // The Stop button is.
+    highdive_core::halt_at(&path, false).await.unwrap();
+    let why = timeout(Duration::from_secs(5), async {
+        closed(rig.commands, rig.events).await;
+        rig.session.await.unwrap()
+    });
+    assert_eq!(why.await.unwrap(), "Stopped.");
+    assert_eq!(seen.lock().unwrap().as_slice(), ["count forever"]);
+}
+
+#[tokio::test]
+async fn delegated_work_is_what_the_user_said_and_a_model_without_news_gets_a_result() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path.clone(),
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.send(Event::Delegated("d1".into())).await;
+    rig.send(Event::Heard("open the ".into())).await;
+    rig.send(Event::Heard("calculator".into())).await;
+    match rig.told().await {
+        Command::News {
+            text,
+            delegation: Some(id),
+            ..
+        } => assert_eq!((id.as_str(), text.as_str()), ("d1", "Finished: All done.")),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(seen.lock().unwrap().as_slice(), ["open the calculator"]);
+    rig.end().await;
+
+    let mut rig = start(Opts {
+        daemon: path,
+        takes_news: false,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.call("task", json!({"request":"tidy up"})).await;
+    assert_eq!(rig.result().await, (true, "All done.".into()));
+    rig.end().await;
+}

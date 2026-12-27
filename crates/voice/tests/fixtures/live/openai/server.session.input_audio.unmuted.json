@@ -1,0 +1,5 @@
+{
+  "type": "session.input_audio.unmuted",
+  "event_id": "evt_unmuted_001",
+  "client_event_id": "evt_unmute_001"
+}

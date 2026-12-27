@@ -236,7 +236,7 @@ impl Feedback {
 /// Both ways to talk feed one stream. The key is bound beside the button: the desktop may ask the
 /// user first or refuse, and the button must work either way. With no button to wait for (a terminal),
 /// the mic is on from the start.
-fn controls(
+pub(crate) fn controls(
     bind: impl FnOnce() -> Result<Option<Receiver<Option<bool>>>> + Send + 'static,
     button: Option<impl BufRead + Send + 'static>,
     refused: impl FnOnce(String) + Send + 'static,
@@ -271,6 +271,9 @@ fn controls(
 
 /// `bar`: the mic button's "open" and "close" arrive on stdin, and its end is the bar's.
 pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
+    if path.is_none() && highdive_core::live_settings()?.is_some() {
+        return crate::live::listen(bar);
+    }
     let (mut engine, hotkey, warm) = super::recognizer(path.is_none())?;
     let voice = Arc::new(Feedback::default());
     let session = voice.clone();

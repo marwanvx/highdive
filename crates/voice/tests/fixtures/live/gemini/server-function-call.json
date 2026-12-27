@@ -1,0 +1,6 @@
+{
+    "event_type": "function_call",
+    "call_id": "call_1",
+    "name": "lookup_weather",
+    "arguments": {"city": "Mountain View"}
+}

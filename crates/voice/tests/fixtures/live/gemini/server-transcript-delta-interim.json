@@ -1,0 +1,6 @@
+{
+    "event_type": "output.transcript.delta",
+    "transcript_id": "tr_0",
+    "text": "whether",
+    "transcription_type": "interim"
+}

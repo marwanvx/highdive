@@ -64,6 +64,10 @@ impl Image {
         bgr_to_png(self.width, self.height, &self.bgr)
     }
 
+    pub(crate) fn to_jpeg(&self) -> std::io::Result<Vec<u8>> {
+        bgr_to_jpeg(self.width, self.height, &self.bgr)
+    }
+
     /// One flat colour: nothing has been drawn.
     pub(crate) fn is_blank(&self) -> bool {
         // Every pixel equals the one before it. One slice comparison is fast in a dev build too.

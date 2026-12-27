@@ -31,6 +31,11 @@ const ALLOWED: &[&str] = &[
     "crates/voice/Cargo.toml",
     "crates/agent/src/engine/keyed/http.rs",
     "crates/agent/Cargo.toml",
+    // Opt-in live conversation: audio and, if chosen, masked screen pictures to Google or OpenAI
+    // at fixed hosts, no redirects. Every field sent is checked against the makers' examples in
+    // wire_tests.rs, which serves them on 127.0.0.1.
+    "crates/voice/src/live/socket.rs",
+    "crates/voice/src/live/wire_tests.rs",
     // An ignored test: a stand-in model provider that listens on 127.0.0.1 only.
     "crates/core/src/engine/codex/tests/installed.rs",
     // The same, ignored too: the scripted model of the whole-task test on Windows.
