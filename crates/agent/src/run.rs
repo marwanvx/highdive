@@ -1783,13 +1783,6 @@ impl<D: Desktop> Tools<D> {
 
     /// A frame of whatever is focused. Looking never refuses over which window that is.
     async fn capture(&mut self) -> Result<View, String> {
-        self.hide_own_pointer(true).await;
-        let view = self.picture().await;
-        self.hide_own_pointer(false).await;
-        view
-    }
-
-    async fn picture(&mut self) -> Result<View, String> {
         self.observe().await?;
         // Stage times only, for `highdive doctor`; the frame's own stages are recorded with it.
         let started = std::time::Instant::now();
@@ -1808,7 +1801,11 @@ impl<D: Desktop> Tools<D> {
             };
             let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
             self.desktop.clear_frame();
-            let (view, target) = self.desktop.capture(marks).await.map_err(deny)?;
+            // Hidden for the grab alone: any longer and the user sees it blink.
+            self.hide_own_pointer(true).await;
+            let taken = self.desktop.capture(marks).await;
+            self.hide_own_pointer(false).await;
+            let (view, target) = taken.map_err(deny)?;
             self.check_frame(&view)?;
             self.show(target);
             // A window that opened after the map was read has the numbers of the one before it.
