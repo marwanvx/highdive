@@ -1432,6 +1432,7 @@ impl<D: Desktop> Tools<D> {
         self.show(target);
         let image = view.image.clone();
         self.last = Some(view);
+        self.publish();
         self.looked = self.inputs;
         self.watch.saw(self.shown_window, &image);
         Ok((format!("changed {}", stamp(self)), Some(image)))
@@ -1772,7 +1773,19 @@ impl<D: Desktop> Tools<D> {
         });
         let view = result.inspect_err(|_| self.invalidate_view())?;
         self.looked = self.inputs;
-        Ok(&self.last.insert(view).image)
+        self.last = Some(view);
+        self.publish();
+        Ok(&self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image)
+    }
+
+    /// Give a live session the view a provider would get, while it wants one.
+    fn publish(&self) {
+        if let Some(view) = &self.last
+            && self.supervisor.view_wanted()
+            && let Ok(jpeg) = view.image.to_jpeg()
+        {
+            self.supervisor.viewed(jpeg);
+        }
     }
 
     fn check_frame(&mut self, view: &View) -> Result<(), String> {

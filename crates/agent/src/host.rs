@@ -170,6 +170,10 @@ impl<D: Desktop> Host<D> {
         self.tools.supervisor()
     }
 
+    pub(crate) fn tools(&mut self) -> &mut Tools<D> {
+        &mut self.tools
+    }
+
     pub fn set_approvals(&mut self, mode: highdive_core::Approvals) {
         self.tools.set_approvals(mode);
     }

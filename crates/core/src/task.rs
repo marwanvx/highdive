@@ -242,11 +242,23 @@ pub struct Answer {
     pub yes: bool,
 }
 
+/// What the worker is to do with a [`Job`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobKind {
+    /// Run the request on the chosen provider.
+    Ask,
+    /// Run these `do` arguments with no model.
+    Steps(String),
+    /// Take a filtered view of the desktop for [`Supervisor::view`].
+    View,
+}
+
 /// One request for the worker. Dropping `events` without an `End` fails the task.
 pub struct Job {
     pub request: String,
     /// What the user said, when the model is to hear it itself. `request` is then only a label.
     pub recording: Option<crate::recording::Recording>,
+    pub kind: JobKind,
     pub events: UnboundedSender<TaskEvent>,
     /// The answers to `Approve` events, from the asking client or the bar. Closed when the client is gone.
     pub answers: UnboundedReceiver<Answer>,

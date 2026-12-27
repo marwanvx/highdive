@@ -611,6 +611,26 @@ fn operated(s: &Shared) -> Vec<InputEvent> {
     std::mem::take(&mut *s.operated.lock().unwrap())
 }
 
+#[tokio::test]
+async fn a_live_models_steps_ask_like_a_models_and_keep_the_do_schema() {
+    use crate::agent::Outcome;
+    let (mut t, s) = tools(false);
+    offer(&s, vec![named("button", "Send", 100)]);
+    let send = r#"{"steps":[{"op":"click","element":"Send"}]}"#;
+    let refused = crate::replay::steps(&mut t, send).await.unwrap();
+    assert!(
+        matches!(&refused, Outcome::Done { success: false, summary } if summary.contains("not approved")),
+        "{refused:?}"
+    );
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+    assert!(!events(&s).iter().any(|e| matches!(e, InputEvent::Click(_))));
+    // What the schema refuses runs nothing.
+    let bad = r#"{"steps":[{"op":"click","element":"Send","handle":"x","bogus":1}]}"#;
+    let refused = crate::replay::steps(&mut t, bad).await.unwrap();
+    assert!(matches!(refused, Outcome::Done { success: false, .. }));
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+}
+
 #[test]
 fn clicking_a_send_element_asks_and_other_elements_do_not() {
     for send in ["Send", "Send message", "送信"] {

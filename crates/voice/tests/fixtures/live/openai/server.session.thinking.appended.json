@@ -1,0 +1,7 @@
+{
+  "type": "session.thinking.appended",
+  "event_id": "evt_thinking_002",
+  "client_event_id": "evt_thinking_001",
+  "start_ms": 4600,
+  "end_ms": 4800
+}

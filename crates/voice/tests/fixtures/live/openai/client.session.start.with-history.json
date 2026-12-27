@@ -1,0 +1,20 @@
+{
+  "type": "session.start",
+  "session": {
+    "model": "gpt-live-1.1",
+    "instructions": "Help the user review completed work and delegate follow-up tasks.",
+    "input": [
+      {
+        "type": "message",
+        "role": "developer",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Saved task: add CSV export. Result: code is ready for review."
+          }
+        ]
+      }
+    ],
+    "delegation": { "type": "client" }
+  }
+}

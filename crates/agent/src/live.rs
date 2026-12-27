@@ -109,6 +109,14 @@ impl<D: Desktop> CodexSession<D> {
 }
 
 impl<D: Desktop> Session for CodexSession<D> {
+    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
+        crate::replay::replay(self.host.tools(), args).await
+    }
+
+    async fn view(&mut self) -> io::Result<()> {
+        crate::replay::view(self.host.tools()).await
+    }
+
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         let settings = highdive_core::request_settings()?;
         self.host.set_approvals(settings.approvals);
@@ -190,6 +198,14 @@ impl<D: Desktop> KeySession<D> {
 }
 
 impl<D: Desktop> Session for KeySession<D> {
+    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
+        crate::replay::replay(&mut self.agent.tools, args).await
+    }
+
+    async fn view(&mut self) -> io::Result<()> {
+        crate::replay::view(&mut self.agent.tools).await
+    }
+
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         let settings = highdive_core::request_settings()?;
         self.agent.engine.set_speed(settings.speed);
@@ -300,6 +316,20 @@ enum One<D> {
 }
 
 impl<D: Desktop> Session for One<D> {
+    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
+        match self {
+            Self::Codex(s) => s.replay(args).await,
+            Self::Key(s) => s.replay(args).await,
+        }
+    }
+
+    async fn view(&mut self) -> io::Result<()> {
+        match self {
+            Self::Codex(s) => s.view().await,
+            Self::Key(s) => s.view().await,
+        }
+    }
+
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         match self {
             Self::Codex(s) => s.ask(request).await,
@@ -403,6 +433,20 @@ enum Live {
 
 #[cfg(target_os = "linux")]
 impl Session for Live {
+    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
+        match self {
+            Self::X11(s) => s.replay(args).await,
+            Self::Portal(s, health) => health.during(s.replay(args)).await,
+        }
+    }
+
+    async fn view(&mut self) -> io::Result<()> {
+        match self {
+            Self::X11(s) => s.view().await,
+            Self::Portal(s, health) => health.during(s.view()).await,
+        }
+    }
+
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         match self {
             Self::X11(s) => s.ask(request).await,
