@@ -16,7 +16,7 @@ cargo build --locked -p highdive-cli -p highdive-ui
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-node --test crates/ui/tests/settings-readiness.test.cjs
+node --test crates/ui/tests/settings-readiness.test.cjs crates/ui/tests/pill.test.cjs
 gjs -m gnome-extension/test.js
 ```
 

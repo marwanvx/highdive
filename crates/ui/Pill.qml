@@ -153,13 +153,43 @@ Item {
     property real rest: 0
     readonly property bool lively: working || voiced || phase === "Waiting"
     readonly property bool awake: lively || rest < 2.2
+    onBusyChanged: if (busy) retry(Date.now())
     onPhaseChanged: { unhint(hinted); rest = 0; if (phase === "Waiting") menu = false; if (phase === "Done" && !reduced) flash = 1 }
     onWantWChanged: rest = 0
     onWantHChanged: rest = 0
-    // A computer that cannot keep up gets the same bar without its light.
+    // A computer that cannot keep up gets the same bar without its light, drawn 30 times a second at most. It
+    // may only be busy with a game for a while, so a later task tries the light again: after 30 s at first, then
+    // each time twice as long, up to 10 minutes, so that a computer that is simply slow rarely sees it change.
+    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
+    property bool slow: false
+    readonly property bool plain: contrast || software || slow
     property real pace: 0.016
-    property bool slow: GraphicsInfo.api === GraphicsInfo.Software
-    readonly property bool plain: contrast || slow
+    property real struggle: 0
+    property real fine: 0
+    property real patience: 30000
+    property real retryAt: 0
+    // One frame took `dt` seconds; `now` in milliseconds.
+    function paced(dt, now) {
+        // A longer gap is a locked, hidden or suspended screen, not a slow frame.
+        if (slow || dt > 1) return
+        pace += (Math.min(0.2, dt) - pace) * 0.04
+        const behind = pace > 0.045
+        struggle = behind ? struggle + Math.min(0.1, dt) : 0
+        fine = behind ? 0 : fine + dt
+        if (fine > 10) patience = 30000
+        // A moment of load is not a slow computer.
+        if (struggle < 2) return
+        slow = true
+        retryAt = now + patience
+        patience = Math.min(600000, patience * 2)
+    }
+    function retry(now) {
+        if (!slow || now < retryAt) return
+        slow = false
+        pace = 0.016
+        struggle = 0
+        fine = 0
+    }
 
     // Work can take minutes: once settled, 30 frames a second are enough for its light. A timer, because a
     // running animation makes Qt draw every frame of the screen.
@@ -167,10 +197,7 @@ Item {
     FrameAnimation {
         running: pill.awake && pill.visible && !pill.calm
         onTriggered: {
-            if (currentFrame > 5) {
-                pill.pace += (Math.min(0.2, frameTime) - pill.pace) * 0.04
-                if (pill.pace > 0.045) pill.slow = true
-            }
+            if (currentFrame > 5) pill.paced(frameTime, Date.now())
             pill.advance(Math.min(0.033, frameTime))
         }
     }
@@ -182,7 +209,7 @@ Item {
     }
 
     function advance(dt) {
-        calm = (working || phase === "Waiting") && Math.abs(w - wantW) + Math.abs(h - wantH) + Math.abs(d - 1) < 0.3
+        calm = slow || (working || phase === "Waiting") && Math.abs(w - wantW) + Math.abs(h - wantH) + Math.abs(d - 1) < 0.3
         pill.rest = pill.lively ? 0 : pill.rest + dt
         if (pill.reduced) {
             pill.w = pill.wantW; pill.h = pill.wantH; pill.d = pill.busy ? 1 : 0

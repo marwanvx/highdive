@@ -92,9 +92,9 @@ jobs:
           # An older build saves most of the work after a dependency change.
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
-      - name: Test Settings readiness
+      - name: Test Settings readiness and bar rules
         if: needs.changes.outputs.docs_only != 'true'
-        run: node --test crates/ui/tests/settings-readiness.test.cjs
+        run: node --test crates/ui/tests/settings-readiness.test.cjs crates/ui/tests/pill.test.cjs
 
       - name: Test GNOME extension logic
         if: needs.changes.outputs.docs_only != 'true'
