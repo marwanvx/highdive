@@ -236,12 +236,18 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
     let (root, path) = (dir.path().to_owned(), dir.path().join("control.sock"));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let theirs = seen.clone();
-    std::thread::spawn(move || run_in(&root, move |jobs| worker(jobs, theirs)).unwrap());
-    let until = std::time::Instant::now() + Duration::from_secs(10);
-    while !path.exists() {
-        assert!(std::time::Instant::now() < until, "no daemon");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    // A socket path exists on Unix, while Windows only has a named pipe with no file.
+    let (ready, listening) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        run_in(&root, move |jobs| {
+            let _ = ready.send(());
+            worker(jobs, theirs)
+        })
+        .unwrap()
+    });
+    listening
+        .recv_timeout(Duration::from_secs(10))
+        .expect("no daemon");
     (dir, path, seen)
 }
 
