@@ -19,11 +19,20 @@ Window {
     // Whether the user is typing here now: the running task waits meanwhile.
     signal composing(bool open)
     property double renewed: 0
+    // The longest request, in characters.
+    // shortcut: a copy of highdive-core's limit on a typed request; use its shared constant once it exports one.
+    readonly property int longest: 8000
+    // Text was cut to that length, which is said rather than done silently.
+    property bool cut: false
+    // One line is 50 high; up to six lines it grows with its words, then they scroll.
+    readonly property real oneLine: Math.ceil(metrics.height)
+    readonly property int tallest: Math.round(50 * unit) + 5 * oneLine + (cut ? notice.height : 0)
+    FontMetrics { id: metrics; font: field.font }
 
     title: "Highdive input"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | (Qt.platform.os === "windows" ? Qt.Tool : 0)
     color: "transparent"
-    height: Math.round(50 * unit)
+    height: Math.round(50 * unit + area.height - oneLine + (cut ? notice.height : 0))
 
     onVisibleChanged: {
         if (visible) {
@@ -45,17 +54,35 @@ Window {
         submitted(text)
     }
 
+    // What does not fit is cut where it was put in, before the cursor, so that nothing older is lost.
+    function fit() {
+        let over = field.length - longest
+        if (over <= 0) {
+            if (field.length < longest) cut = false
+            return
+        }
+        const end = Math.max(over, field.cursorPosition)
+        // Not half of an emoji.
+        const first = field.text.charCodeAt(end - over)
+        if (first >= 0xdc00 && first <= 0xdfff) over++
+        cut = true
+        field.remove(end - over, end)
+    }
+
     Rectangle {
         anchors.fill: parent
-        radius: height / 2
+        // Round ends while it is one line.
+        radius: 25 * box.unit
         color: box.background
         border.color: box.contrast ? "#ffffff" : "#4a6f9c"
         border.width: box.contrast ? 2 : 1
 
         BarButton {
+            id: go
             anchors.right: parent.right
             anchors.rightMargin: 8 * box.unit
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 8 * box.unit
             glyph: "send"
             strong: true
             ready: field.text.trim().length > 0 && !field.inputMethodComposing
@@ -66,44 +93,104 @@ Window {
             onClicked: box.send()
         }
 
-        TextInput {
-            id: field
-            anchors {
-                left: parent.left
-                leftMargin: Math.round(20 * box.unit)
-                right: parent.right
-                rightMargin: Math.round(54 * box.unit)
-                verticalCenter: parent.verticalCenter
-            }
-            // Short enough for one control-socket line with room to spare.
-            maximumLength: 1000
+        // Not flicked by dragging, which selects text.
+        Flickable {
+            id: area
+            x: Math.round(20 * box.unit)
+            y: Math.round((50 * box.unit - box.oneLine) / 2)
+            width: parent.width - x - Math.round(54 * box.unit)
+            height: Math.max(box.oneLine, Math.min(6 * box.oneLine, Math.ceil(field.contentHeight)))
+            contentWidth: width
+            contentHeight: field.height
+            interactive: false
             clip: true
-            font.pixelSize: Math.round(16 * box.unit)
-            color: box.textColor
-            selectionColor: box.accent
-            selectedTextColor: box.background
-            activeFocusOnPress: true
-            Accessible.role: Accessible.EditableText
-            Accessible.name: box.placeholder
-            // The daemon lets go of a silent box after a minute.
-            onTextEdited: {
-                if (Date.now() - box.renewed < 20000) return
-                box.renewed = Date.now()
-                box.composing(true)
-            }
-            Keys.onReturnPressed: box.send()
-            Keys.onEnterPressed: box.send()
-            Keys.onEscapePressed: { field.clear(); box.dismissed() }
 
-            Text {
-                // Hidden once a letter is typed, and while an input method is composing one.
-                visible: field.text === "" && !field.inputMethodComposing
-                anchors.left: parent.left
-                text: box.placeholder
-                color: Qt.rgba(box.textColor.r, box.textColor.g, box.textColor.b, 0.55)
-                font: field.font
-                textFormat: Text.PlainText
+            function follow(line) {
+                if (line.y < contentY) contentY = line.y
+                else if (line.y + line.height > contentY + height) contentY = line.y + line.height - height
             }
+            // Shorter text must not stay scrolled past its end.
+            onContentHeightChanged: contentY = Math.max(0, Math.min(contentY, contentHeight - height))
+            onHeightChanged: follow(field.cursorRectangle)
+
+            TextEdit {
+                id: field
+                width: area.width
+                height: Math.max(Math.ceil(contentHeight), area.height)
+                wrapMode: TextEdit.Wrap
+                textFormat: TextEdit.PlainText
+                font.pixelSize: Math.round(16 * box.unit)
+                color: box.textColor
+                selectionColor: box.accent
+                selectedTextColor: box.background
+                selectByMouse: true
+                activeFocusOnPress: true
+                activeFocusOnTab: true
+                Accessible.role: Accessible.EditableText
+                Accessible.name: box.placeholder
+                Accessible.multiLine: true
+                onCursorRectangleChanged: area.follow(cursorRectangle)
+                // The daemon lets go of a silent box after a minute.
+                onTextChanged: {
+                    box.fit()
+                    if (text === "" || Date.now() - box.renewed < 20000) return
+                    box.renewed = Date.now()
+                    box.composing(true)
+                }
+                Keys.onPressed: function(event) {
+                    if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) return
+                    event.accepted = true
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        // Qt would put in a line separator of its own kind.
+                        remove(selectionStart, selectionEnd)
+                        insert(cursorPosition, "\n")
+                    } else box.send()
+                }
+                Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus()
+                Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus()
+                Keys.onEscapePressed: { field.clear(); box.dismissed() }
+
+                Text {
+                    // Hidden once a letter is typed, and while an input method is composing one.
+                    visible: field.text === "" && !field.inputMethodComposing
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: box.placeholder
+                    color: Qt.rgba(box.textColor.r, box.textColor.g, box.textColor.b, 0.55)
+                    font: field.font
+                    textFormat: Text.PlainText
+                }
+            }
+
+            WheelHandler {
+                enabled: area.contentHeight > area.height
+                onWheel: event => area.contentY = Math.max(0, Math.min(area.contentHeight - area.height,
+                    area.contentY - event.angleDelta.y / 2))
+            }
+        }
+
+        SettingsScrollBar {
+            x: area.x + area.width
+            y: area.y
+            height: area.height
+            target: area
+        }
+
+        Text {
+            id: notice
+            visible: box.cut
+            x: area.x
+            y: area.y + area.height
+            width: area.width
+            height: Math.round(24 * box.unit)
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            text: qsTr("Too long: cut to %1 characters.").arg(box.longest)
+            textFormat: Text.PlainText
+            color: box.contrast ? "#ffe34d" : "#ffb04f"
+            font.pixelSize: Math.round(13 * box.unit)
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
     }
 }

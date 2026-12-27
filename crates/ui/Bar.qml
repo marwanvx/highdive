@@ -362,7 +362,8 @@ Window {
         width: Math.round(Math.min(bar.work.width - 32, 440 * bar.textScale))
         x: Math.round(Math.max(bar.work.x + 16, Math.min(bar.work.x + bar.work.width - 16 - width, bar.middle.x - width / 2)))
         readonly property real below: bar.y + Math.round(pill.needH * bar.textScale)
-        readonly property bool above: below + height > bar.work.y + bar.work.height
+        // By its tallest, so that it does not change sides while the user types.
+        readonly property bool above: below + tallest > bar.work.y + bar.work.height
         y: above ? bar.y - height : below
         onSubmitted: function(text) {
             sent = true

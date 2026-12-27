@@ -642,7 +642,7 @@ fn text_keys(text: &str) -> Vec<u32> {
 const RETURN: u32 = 0xff0d;
 const ESCAPE: u32 = 0xff1b;
 
-fn shift_tab(c: &RustConnection) {
+fn shift_code(c: &RustConnection) -> u8 {
     let setup = c.setup();
     let map = c
         .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)
@@ -654,7 +654,11 @@ fn shift_tab(c: &RustConnection) {
         .chunks(usize::from(map.keysyms_per_keycode))
         .position(|k| k[0] == 0xffe1)
         .expect("a Shift key");
-    let shift = setup.min_keycode + shift as u8;
+    setup.min_keycode + u8::try_from(shift).unwrap()
+}
+
+fn shift_tab(c: &RustConnection) {
+    let shift = shift_code(c);
     c.xtest_fake_input(KEY_PRESS_EVENT, shift, 0, 0, 0, 0, 0)
         .unwrap();
     type_keys(c, &[TAB]);
@@ -2614,4 +2618,128 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
     });
     pause(900);
     assert_eq!(width(&c), idle, "heard words widened the bar");
+}
+
+/// The top of the screen, as `shoot` keeps it.
+fn shoot_all(c: &RustConnection, root: Window, name: &str) {
+    let g = geometry(c, root);
+    shoot(
+        c,
+        root,
+        (i16::try_from(g.2 / 2).unwrap() - 320, 0, 640, 420),
+        name,
+    );
+}
+
+fn clipboard(text: &str) {
+    let mut xclip = Command::new("xclip")
+        .args(["-selection", "clipboard"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("xclip");
+    xclip
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    assert!(xclip.wait().unwrap().success());
+}
+
+/// Control and a letter.
+fn press_control(c: &RustConnection, letter: u32) {
+    let (first, last) = (c.setup().min_keycode, c.setup().max_keycode);
+    let keys = c
+        .get_keyboard_mapping(first, last - first + 1)
+        .unwrap()
+        .reply()
+        .unwrap();
+    let code = |sym: u32| {
+        let at = keys
+            .keysyms
+            .chunks(usize::from(keys.keysyms_per_keycode))
+            .position(|k| k.contains(&sym))
+            .unwrap();
+        first + u8::try_from(at).unwrap()
+    };
+    // Control_L.
+    let (control, v) = (code(0xffe3), code(letter));
+    for (kind, key) in [
+        (KEY_PRESS_EVENT, control),
+        (KEY_PRESS_EVENT, v),
+        (KEY_RELEASE_EVENT, v),
+        (KEY_RELEASE_EVENT, control),
+    ] {
+        c.xtest_fake_input(kind, key, 0, 0, 0, 0, 0).unwrap();
+    }
+    c.flush().unwrap();
+    pause(400);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_text_box_grows_to_six_lines_keeps_line_breaks_and_says_when_it_cuts() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(400);
+    let g = geometry(&c, input);
+    let one = g.3;
+    assert_eq!(one, 50);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("first line"));
+    let shift = shift_code(&c);
+    c.xtest_fake_input(KEY_PRESS_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    type_keys(&c, &[RETURN]);
+    c.xtest_fake_input(KEY_RELEASE_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    type_keys(&c, &text_keys("second"));
+    pause(400);
+    let two = geometry(&c, input).3;
+    assert!(two > one + 15, "{one} {two}");
+    shoot_all(&c, root, "en/16-typing-two-lines");
+    type_keys(&c, &[RETURN]);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"first line\nsecond"}"#
+    );
+
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(400);
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+    clipboard(&lines);
+    press_control(&c, u32::from(b'v'));
+    let six = geometry(&c, input).3;
+    assert!(
+        six > two + 60 && six < 200,
+        "six lines, then it scrolls: {six}"
+    );
+    shoot_all(&c, root, "en/17-typing-six-lines");
+    // Far too much: the end is cut, and the box says so.
+    let long = "word ".repeat(2000);
+    clipboard(&long);
+    press_control(&c, u32::from(b'v'));
+    let cut = geometry(&c, input).3;
+    assert!(cut > six, "no word about the cut: {cut} {six}");
+    shoot_all(&c, root, "en/18-typing-cut");
+    // What the box holds, by copying all of it.
+    press_control(&c, u32::from(b'a'));
+    press_control(&c, u32::from(b'c'));
+    let held = Command::new("xclip")
+        .args(["-selection", "clipboard", "-o"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(held.stdout).unwrap();
+    assert!(
+        text.starts_with("line 1\nline 2\n"),
+        "nothing older is lost"
+    );
+    assert_eq!(text.chars().count(), 8000);
 }
