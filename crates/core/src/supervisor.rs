@@ -28,7 +28,18 @@ pub struct Supervisor(
     Arc<AtomicU64>,
     Arc<Mutex<Typed>>,
     Arc<Notify>,
+    Arc<Mutex<Look>>,
 );
+
+/// The newest filtered view of the desktop, kept only while a live session asks for one.
+#[derive(Debug, Default)]
+struct Look {
+    wanted: Option<Instant>,
+    picture: Option<(Instant, Arc<Vec<u8>>)>,
+}
+
+/// How long after a request a view is still wanted, and how old a given one may be.
+const LOOKING: Duration = Duration::from_secs(10);
 
 /// What the user types while a task runs.
 #[derive(Debug, Default)]
@@ -45,6 +56,32 @@ struct Typed {
 impl Supervisor {
     pub fn state(&self) -> State {
         *self.0.borrow()
+    }
+
+    fn look(&self) -> MutexGuard<'_, Look> {
+        self.4.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn want_view(&self) {
+        self.look().wanted = Some(Instant::now());
+    }
+
+    pub fn view_wanted(&self) -> bool {
+        self.look().wanted.is_some_and(|at| at.elapsed() < LOOKING)
+    }
+
+    /// A JPEG of what a provider would be shown: already filtered.
+    pub fn viewed(&self, jpeg: Vec<u8>) {
+        self.look().picture = Some((Instant::now(), Arc::new(jpeg)));
+    }
+
+    pub fn view(&self) -> Option<Arc<Vec<u8>>> {
+        let look = self.look();
+        let fresh = look
+            .picture
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < LOOKING);
+        fresh.map(|(_, jpeg)| jpeg.clone())
     }
 
     fn change(&self, from: State, to: State) {

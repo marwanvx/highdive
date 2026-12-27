@@ -1,0 +1,6 @@
+{
+    "event_type": "output.transcript.start",
+    "transcript_id": "tr_0",
+    "stream_id": "mic",
+    "source": "user"
+}

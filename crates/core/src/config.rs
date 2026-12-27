@@ -223,6 +223,10 @@ pub(crate) struct Config {
     update_automatically: bool,
     /// Writes what happened, without any content, to a file in the state folder (see `debuglog`).
     debug_log: bool,
+    /// The model of live conversation (see `live::MODELS`); empty: off, the normal way to talk.
+    live_model: String,
+    /// Whether a live model that takes pictures also sees the focused window.
+    live_screen: bool,
 }
 
 pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
@@ -273,6 +277,8 @@ impl Default for Config {
             show_guide: false,
             update_automatically: true,
             debug_log: false,
+            live_model: String::new(),
+            live_screen: false,
         }
     }
 }
@@ -317,6 +323,11 @@ impl Config {
         ) {
             return Err(io::Error::other(
                 "choose a supported speech model in Settings → Voice and microphone",
+            ));
+        }
+        if !config.live_model.is_empty() && crate::live::model(&config.live_model).is_none() {
+            return Err(io::Error::other(
+                "live_model must be empty or gemini-live-1, gpt-live-1.2 or gemini-live-duplex-1",
             ));
         }
         if !config.voice_language.is_empty()
@@ -666,6 +677,15 @@ fn settings_value(
     shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
         "max_instructions": MAX_INSTRUCTIONS,
+        // Whether each model's key is saved is asked of the keyring by `highdive live models`.
+        "live_models": crate::live::MODELS.iter().map(|m| serde_json::json!({
+            "id": m.id,
+            "name": m.name,
+            "maker": m.maker,
+            "provider": m.provider,
+            "price": m.price,
+            "screen": m.screen,
+        })).collect::<Vec<_>>(),
         "max_request": crate::task::MAX_REQUEST_CHARS,
         "config": shown,
         "providers": listed,
@@ -709,6 +729,23 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
         ));
     }
     write_values(home, values).map(|_| ())
+}
+
+/// The live conversation the user turned on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveSettings {
+    pub model: &'static crate::live::Model,
+    pub screen: bool,
+}
+
+pub fn live_settings() -> io::Result<Option<LiveSettings>> {
+    let config = load()?;
+    Ok(
+        crate::live::model(&config.live_model).map(|model| LiveSettings {
+            model,
+            screen: config.live_screen && model.screen,
+        }),
+    )
 }
 
 /// The chosen key-based engine: where requests go, which the user agreed to by choosing it.

@@ -1,0 +1,11 @@
+{
+  "model": "gemini-live-1",
+  "store": false,
+  "system_instruction": "You are a helpful, concise voice assistant.",
+  "generation_config": {
+    "thinking_level": "low",
+    "speech_config": [
+      { "voice": "Fola", "language": "en-US" }
+    ]
+  }
+}

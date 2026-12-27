@@ -15,7 +15,9 @@ use highdive_core::{
         Open, Preview, Text, Window,
     },
     engine::EngineError,
-    task::{Answer, EndKind, Ended, Job, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip, clip_to},
+    task::{
+        Answer, EndKind, Ended, Job, JobKind, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip, clip_to,
+    },
 };
 use std::{
     io,
@@ -96,6 +98,14 @@ pub(crate) const CANNOT_HEAR: &str = "Nothing was sent: this AI model cannot hea
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
+    /// Run `do` arguments with no model, as a live model's `act` asks.
+    fn replay(&mut self, _args: &str) -> impl Future<Output = io::Result<Outcome>> {
+        async { Err(io::Error::other("this session cannot act by itself")) }
+    }
+    /// Take a filtered view, which the desktop publishes while one is wanted.
+    fn view(&mut self) -> impl Future<Output = io::Result<()>> {
+        async { Err(io::Error::other("this session cannot look")) }
+    }
     /// Whether the session still matches the config (engine, consent, key) and its desktop is still
     /// there: one that does not is dropped before the next request, which then starts a new one or
     /// says why it cannot. Async, so that a stop does not wait for the desktop's keyring.
@@ -147,6 +157,14 @@ pub trait Session {
 impl<E: Engine, D: Desktop> Session for Agent<E, D> {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>> {
         self.run_admitted(request)
+    }
+
+    fn replay(&mut self, args: &str) -> impl Future<Output = io::Result<Outcome>> {
+        crate::replay::replay(&mut self.tools, args)
+    }
+
+    fn view(&mut self) -> impl Future<Output = io::Result<()>> {
+        crate::replay::view(&mut self.tools)
     }
 
     fn steerable(&self) -> bool {
@@ -799,6 +817,7 @@ async fn serve_with_startup_sharing<S, F>(
         let Some(Job {
             request,
             recording,
+            kind,
             events,
             answers,
             mut cancel,
@@ -857,6 +876,41 @@ async fn serve_with_startup_sharing<S, F>(
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ) {
             *link.active.lock().unwrap() = None;
+            continue;
+        }
+        if kind == JobKind::View {
+            let live = session.as_mut().expect("just made");
+            let seen = tokio::select! {
+                biased;
+                () = supervisor.stopped() => false,
+                seen = live.view() => seen.is_ok(),
+            };
+            let kind = if seen { EndKind::Done } else { EndKind::Failed };
+            let _ = events.send(TaskEvent::End(ended(kind, "", seen)));
+            *link.active.lock().unwrap() = None;
+            continue;
+        }
+        if let JobKind::Steps(args) = kind {
+            let live = session.as_mut().expect("just made");
+            let grace = live.wind_down();
+            let (outcome, _) = {
+                let task = live.replay(&args);
+                tokio::pin!(task);
+                tokio::select! {
+                    biased;
+                    () = supervisor.stopped() => wind_down(task.as_mut(), grace).await,
+                    _ = &mut cancel => {
+                        supervisor.stop_current();
+                        wind_down(task.as_mut(), grace).await
+                    }
+                    outcome = &mut task => task_result(outcome),
+                }
+            };
+            // No model took part, so whatever happened the conversation stands.
+            if !matches!(outcome, Ok(Outcome::Done { .. })) {
+                live.interrupted().await;
+            }
+            let _ = events.send(TaskEvent::End(link.finish(outcome)));
             continue;
         }
         let (outcome, left) = {

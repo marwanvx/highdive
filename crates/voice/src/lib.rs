@@ -5,6 +5,7 @@ mod confidence;
 mod flux;
 pub mod found;
 mod keyterms;
+pub mod live;
 mod mic;
 pub mod models;
 mod record;

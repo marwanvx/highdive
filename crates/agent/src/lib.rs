@@ -13,6 +13,7 @@ pub mod image;
 pub mod live;
 pub mod ocr;
 pub mod open;
+mod replay;
 pub mod run;
 pub mod serve;
 pub mod spend;

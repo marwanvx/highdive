@@ -363,6 +363,9 @@ pub struct Tools<D> {
     pub(crate) handed_back: bool,
     /// A step of a group that is not its last: settle only briefly.
     quiet: bool,
+    /// A live model's `act` is answered as soon as its last input is sent: nothing here depends
+    /// on what that paints, and the next view shows it.
+    pub(crate) unwaited: bool,
     /// The next step is another key press, so nothing waits for this one's animation to end.
     typing_on: bool,
     asked: bool,
@@ -459,6 +462,7 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             handed_back: false,
             quiet: false,
+            unwaited: false,
             typing_on: false,
             asked: false,
             chord_keys: String::new(),
@@ -602,6 +606,20 @@ impl<D: Desktop> Tools<D> {
         Ok(image)
     }
 
+    /// The window the input must still find focused, when no frame says which.
+    pub(crate) async fn expect_focused(&mut self) -> io::Result<()> {
+        self.shown_window = self.focused_window_id().await.map_err(io::Error::other)?;
+        Ok(())
+    }
+
+    /// The sample a settle compares with; none when nothing will wait for it.
+    async fn before_input(&mut self) -> Option<Image> {
+        if self.unwaited && !self.quiet {
+            return None;
+        }
+        self.baseline().await
+    }
+
     pub(crate) fn desktop_available(&self) -> io::Result<()> {
         self.desktop.check_available()
     }
@@ -636,6 +654,7 @@ impl<D: Desktop> Tools<D> {
         self.stuck = false;
         self.handed_back = false;
         self.quiet = false;
+        self.unwaited = false;
         self.typing_on = false;
         self.answering = false;
         self.answered = false;
@@ -714,6 +733,8 @@ impl<D: Desktop> Tools<D> {
         }
         let typing = matches!(call, Call::TypeText { .. });
         let input = typing || matches!(call, Call::Click { .. } | Call::PressKeys { .. });
+        // Typed text is still read back; a click or a key is not waited on for a live model.
+        let input = input && (typing || !self.unwaited || self.quiet);
         if input {
             self.desktop.listen().await;
         }
@@ -1432,6 +1453,7 @@ impl<D: Desktop> Tools<D> {
         self.show(target);
         let image = view.image.clone();
         self.last = Some(view);
+        self.publish();
         self.looked = self.inputs;
         self.watch.saw(self.shown_window, &image);
         Ok((format!("changed {}", stamp(self)), Some(image)))
@@ -1772,7 +1794,19 @@ impl<D: Desktop> Tools<D> {
         });
         let view = result.inspect_err(|_| self.invalidate_view())?;
         self.looked = self.inputs;
-        Ok(&self.last.insert(view).image)
+        self.last = Some(view);
+        self.publish();
+        Ok(&self.last.as_ref().ok_or(UNKNOWN_FOCUS)?.image)
+    }
+
+    /// Give a live session the view a provider would get, while it wants one.
+    fn publish(&self) {
+        if let Some(view) = &self.last
+            && self.supervisor.view_wanted()
+            && let Ok(jpeg) = view.image.to_jpeg()
+        {
+            self.supervisor.viewed(jpeg);
+        }
     }
 
     fn check_frame(&mut self, view: &View) -> Result<(), String> {
@@ -1925,7 +1959,7 @@ impl<D: Desktop> Tools<D> {
         dispatched: VerificationTime,
     ) -> Result<bool, String> {
         self.under_only = false;
-        let Some(before) = before.as_ref() else {
+        let Some(before) = before.as_ref().filter(|_| !self.unwaited || self.quiet) else {
             return Ok(true);
         };
         self.phase(Phase::Verify);
@@ -2074,7 +2108,12 @@ impl<D: Desktop> Tools<D> {
             }
             if last {
                 return Err(if alike.is_empty() {
-                    format!("no control named {element:?} appeared")
+                    let mut why = format!("no control named {element:?} appeared");
+                    // A live model has no fresh picture to pick from: say what there is.
+                    if self.unwaited {
+                        why.push_str(&self.some_names());
+                    }
+                    why
                 } else {
                     Self::several(element, &alike)
                 });
@@ -2085,6 +2124,18 @@ impl<D: Desktop> Tools<D> {
                 _ = tokio::time::sleep(POLL) => {}
             }
         }
+    }
+
+    fn some_names(&self) -> String {
+        let names: Vec<String> = (self.elements.items().iter())
+            .map(|e| e.name.trim().chars().take(TOLD_NAME).collect::<String>())
+            .filter(|name| !name.is_empty())
+            .take(20)
+            .collect();
+        if names.is_empty() {
+            return String::new();
+        }
+        format!(". Controls here: {}", names.join("; "))
     }
 
     /// Whether typed text may have gone nowhere since this was last asked.
@@ -2833,7 +2884,7 @@ impl<D: Desktop> Tools<D> {
                     Direction::Right => (n, 0),
                 };
                 let held = self.hold_keys(keys).await?;
-                let before = self.baseline().await;
+                let before = self.before_input().await;
                 self.input(Target::Pointer, InputEvent::Scroll { dx, dy }, None)
                     .await?;
                 keys::let_go(held)?;
@@ -2845,6 +2896,8 @@ impl<D: Desktop> Tools<D> {
                     said(
                         "scroll sent; only the spot under the pointer changed (a highlight, or a small value there): look before scrolling again",
                     )
+                } else if self.unwaited {
+                    said("scroll sent")
                 } else if moved || self.quiet {
                     said("scrolled")
                 } else {

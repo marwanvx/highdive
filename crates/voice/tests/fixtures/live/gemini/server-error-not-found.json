@@ -1,0 +1,7 @@
+{
+  "event_type": "error",
+  "error": {
+    "code": "not_found",
+    "message": "Failed to get completed interaction: Result not found."
+  }
+}
