@@ -1,7 +1,9 @@
 # The licence texts of every Rust library linked into the Windows programs, from the sources Cargo
-# built them from. A library without a licence file must offer Apache-2.0, whose text is then given.
+# built them from. A library without a licence file must offer Apache-2.0, whose text is then given;
+# the ones below ship no file but are not Apache-2.0, so their text is kept beside this script.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
+$keptTexts = @{ 'sonora-aec3' = '..\licenses\sonora-aec3-BSD-3-Clause.txt' }
 $meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -Depth 64
 $packages = @{}
 $meta.packages | ForEach-Object { $packages[$_.id] = $_ }
@@ -30,8 +32,14 @@ $list = foreach ($library in $libraries) {
         @(Get-ChildItem (Join-Path $folder 'LICENSES') -File -ErrorAction SilentlyContinue)
     $contents = @($files | Sort-Object Name | ForEach-Object { (Get-Content $_.FullName -Raw).Replace("`r", '').Trim() })
     if (-not $contents) {
-        if ($library.license -notmatch 'Apache-2\.0') { throw "$label ships no licence file and is $($library.license): add its text by hand" }
-        $contents = @((Get-Content "$PSScriptRoot\..\..\LICENSE" -Raw).Replace("`r", '').Trim())
+        $name = $library.name
+        if ($keptTexts.ContainsKey($name)) {
+            $contents = @((Get-Content (Join-Path $PSScriptRoot $keptTexts[$name]) -Raw).Replace("`r", '').Trim())
+        } elseif ($library.license -notmatch 'Apache-2\.0') {
+            throw "$label ships no licence file and is $($library.license): add its text by hand"
+        } else {
+            $contents = @((Get-Content "$PSScriptRoot\..\..\LICENSE" -Raw).Replace("`r", '').Trim())
+        }
     }
     foreach ($text in $contents) { $texts[$text] = @($texts[$text]) + $label }
     "$label | $($library.license) | $($library.authors -join ', ') | $($library.repository)"
