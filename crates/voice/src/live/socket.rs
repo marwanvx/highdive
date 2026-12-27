@@ -1,6 +1,6 @@
 //! Carries one [`Protocol`] over its WebSocket: opening, audio, keep-alive, reconnecting, closing.
 //! Every wait has a limit, and nothing but audio is ever sent twice or queued without bound.
-use super::{Command, Decoded, Event, Failure, Protocol};
+use super::{Command, Decoded, Event, Failure, Protocol, session::Link};
 use futures_util::{SinkExt, StreamExt};
 use highdive_core::debuglog::{self, Entry};
 use serde_json::Value;
@@ -40,6 +40,31 @@ pub struct Wire {
     pub audio: mpsc::Receiver<Vec<i16>>,
     pub commands: mpsc::UnboundedReceiver<Command>,
     pub events: mpsc::Sender<Event>,
+}
+
+/// Connect in the background. Audio sent before the model is ready waits, ten seconds at most,
+/// so the first words are not lost.
+pub fn open(protocol: Box<dyn Protocol>) -> Link {
+    let (audio, heard) = mpsc::channel(500);
+    let (commands, told) = mpsc::unbounded_channel();
+    let (events, said) = mpsc::channel(256);
+    Link {
+        maker: protocol.maker(),
+        output_rate: protocol.output_rate(),
+        calls_tools: protocol.calls_tools(),
+        takes_news: protocol.takes_news(),
+        audio,
+        commands,
+        events: said,
+        done: tokio::spawn(run(
+            protocol,
+            Wire {
+                audio: heard,
+                commands: told,
+                events,
+            },
+        )),
+    }
 }
 
 /// Runs the session until [`Command::End`] (or a dropped sender) or a failure.

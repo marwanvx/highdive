@@ -176,6 +176,15 @@ pub async fn task_at(
     run_at(path, Request::Live { request }, on_event).await
 }
 
+/// What a client compares to learn that Stop was pressed since it last asked.
+pub async fn context_at(path: &Path) -> io::Result<super::InputContext> {
+    let reply = timeout(
+        Duration::from_millis(500),
+        super::exchange(path, Request::Context {}),
+    );
+    Ok(serde_json::from_slice(&reply.await??)?)
+}
+
 /// The filtered view of the focused window as JPEG, or None: not now, or none to be had.
 pub async fn picture_at(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let mut stream = ipc::connect(path).await?;

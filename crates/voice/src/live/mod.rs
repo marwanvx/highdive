@@ -6,7 +6,11 @@ use serde_json::Value;
 pub mod echo;
 pub mod gemini;
 pub mod openai;
+pub mod prompt;
+pub mod session;
 pub mod socket;
+#[cfg(test)]
+mod tests;
 
 /// A tool call as the model wrote it.
 #[derive(Clone, Debug, PartialEq)]

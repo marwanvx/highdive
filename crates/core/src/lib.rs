@@ -54,8 +54,9 @@ mod windows;
 #[cfg(any(target_os = "linux", windows))]
 pub use control::{
     Channel, Feedback, InputContext, Page, Said, VoiceEvent, act_at, answer, answer_at, ask,
-    ask_at, composing, connect, halt_at, input_context, is_client, open, pause, picture_at,
-    publish, say_at, say_from, say_recording, say_recording_at, stop, subscribe, task_at, timing,
+    ask_at, composing, connect, context_at, halt_at, input_context, is_client, open, pause,
+    picture_at, publish, say_at, say_from, say_recording, say_recording_at, stop, subscribe,
+    task_at, timing,
 };
 #[cfg(windows)]
 pub use windows::{job::end_with_highdive, security::elevated};

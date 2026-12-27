@@ -19,7 +19,7 @@ use std::{
 };
 
 mod door;
-pub use door::{act_at, picture_at, task_at};
+pub use door::{act_at, context_at, picture_at, task_at};
 
 use std::{io, path::Path, time::Duration};
 use tokio::{
