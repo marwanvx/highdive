@@ -16,13 +16,13 @@ layout(std140, binding = 0) uniform buf {
     float apart;
     vec2 area;
     vec4 body;    // x y w h
-    vec4 drop;    // x y r -
+    vec4 drop;    // x y r, and the body's corner radius
     vec4 tone;
     vec4 under;   // colour of the app below
 };
 float box(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
 float melt(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * h * k / 6.0; }
-float R() { return min(body.w * 0.5, 26.0); }
+float R() { return min(body.w * 0.5, drop.w); }
 float shape(vec2 p) {
     float d = box(p - body.xy - body.zw * 0.5, body.zw * 0.5, R());
     if (apart > 0.01) d = melt(d, length(p - drop.xy) - drop.z, mix(30.0, 1.0, smoothstep(0.45, 0.95, apart)));
@@ -92,7 +92,7 @@ void main() {
     float top = pow(max(0.0, dot(n, normalize(vec2(-0.45, -1.0)))), 1.6), low_ = pow(max(0.0, dot(n, normalize(vec2(0.5, 1.0)))), 3.0);
     c += vec3(0.80, 0.88, 1.0) * (0.05 + 0.36 * top + 0.13 * low_) * exp(-pow((d + 0.7) / 0.75, 2.0));
     c += vec3(0.75, 0.85, 1.0) * 0.06 * top * exp(-pow((d + 4.2) / 1.7, 2.0));
-    c += vec3(1.0) * 0.030 * smoothstep(0.55, 0.0, (p.y - body.y) / 52.0);
+    c += vec3(1.0) * 0.030 * smoothstep(0.55, 0.0, (p.y - body.y) / (drop.w * 2.0));
 
     // Done, or Allow: one wave of light across.
     float wave = exp(-pow((uv.x - (1.0 - flash) * 1.35) * body.z / 90.0, 2.0));

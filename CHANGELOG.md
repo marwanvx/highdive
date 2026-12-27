@@ -9,10 +9,15 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - The "Teach me" switch is gone. Ask to be shown how to do something and Highdive points it out; an old `teach_me` line in your settings file is ignored.
 - Ask a question while a task runs: the answer appears at once and the task goes on.
 - The conversation is no longer forgotten after a stop, a lost connection, a busy provider or a change of model (where the provider allows it), and lasts two hours of quiet instead of 15 minutes. When a new one has to start, Highdive says so.
-- A request or correction can have up to 8000 characters.
 - The model list says how many models it leaves out and why, no longer offers Gemini's live models, and a model that cannot work says to choose another.
 - On Windows, a task held up by an administrator window, a permission prompt or the lock screen says so instead of looking stuck.
 - Replies no longer go missing: an answer overtaken by your next message is shown first, an empty one is asked for again, one that was cut off or refused is shown, and a long one in any script reaches the bar.
+- The bar is lower: 44 pixels instead of 52.
+- The bar no longer stretches to fit what you wrote, and gives back room it no longer uses.
+- A request can have up to 8000 characters: the text box grows to six lines, keeps line breaks (Shift+Enter) and says when it cuts.
+- What Highdive tells you while a task runs stays on screen, and the bar says **Waiting for you** when only you can go on.
+- Asking for Settings again brings a minimized window back.
+- A moment of load, such as a game, no longer leaves the bar plain until restart.
 
 ## [0.2.2] - 2026-12-26
 

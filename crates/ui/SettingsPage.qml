@@ -130,6 +130,7 @@ Window {
     })
     property var tiers: []
     property int maxInstructions: 4000
+    property int maxRequest: 8000
     // Why the last change was refused, or a field validation message.
     property string problem: ""
 
@@ -323,13 +324,21 @@ Window {
         keyProblem = ""
         keyCheckedFor = ""
         listedFor = ""
-        visible = true
+        // A minimized window is still "visible": bring it back as it was.
+        if (visibility === Window.Minimized) visibility = shownAs
+        else visible = true
         reload()
         // Closed before it ended, the guide is where it was.
         if (afresh && !section && problem === "" && (guide !== "" || config.show_guide)) goStep(guide || "ai")
         raise()
         requestActivate()
+        brought()
     }
+    // Normal or maximized, as the user last had it.
+    property int shownAs: Window.Windowed
+    onVisibilityChanged: if (visibility === Window.Windowed || visibility === Window.Maximized) shownAs = visibility
+    // Windows keeps another program's window in front unless asked the way the text box asks.
+    signal brought
 
     function reload() {
         const snapshot = JSON.parse(prefs.snapshot())
@@ -344,6 +353,7 @@ Window {
         environmentKeyInBar = snapshot.environment_key_available
         tiers = snapshot.tiers
         maxInstructions = snapshot.max_instructions
+        maxRequest = snapshot.max_request
         // Hidden, it asks neither the keyring nor the provider for anything.
         if (visible) {
             syncKeyState()

@@ -641,6 +641,7 @@ fn settings_value(
     shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
         "max_instructions": MAX_INSTRUCTIONS,
+        "max_request": crate::task::MAX_REQUEST_CHARS,
         "config": shown,
         "providers": listed,
         "tiers": tiers(&config.engine),

@@ -748,7 +748,7 @@ fn text_keys(text: &str) -> Vec<u32> {
 const RETURN: u32 = 0xff0d;
 const ESCAPE: u32 = 0xff1b;
 
-fn shift_tab(c: &RustConnection) {
+fn shift_code(c: &RustConnection) -> u8 {
     let setup = c.setup();
     let map = c
         .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)
@@ -760,7 +760,11 @@ fn shift_tab(c: &RustConnection) {
         .chunks(usize::from(map.keysyms_per_keycode))
         .position(|k| k[0] == 0xffe1)
         .expect("a Shift key");
-    let shift = setup.min_keycode + shift as u8;
+    setup.min_keycode + u8::try_from(shift).unwrap()
+}
+
+fn shift_tab(c: &RustConnection) {
+    let shift = shift_code(c);
     c.xtest_fake_input(KEY_PRESS_EVENT, shift, 0, 0, 0, 0, 0)
         .unwrap();
     type_keys(c, &[TAB]);
@@ -1003,7 +1007,7 @@ const MIC: i16 = 142;
 const SETTINGS: i16 = 74;
 const CLOSE: i16 = 40;
 /// How much room the drop with Stop takes beside the body while something runs.
-const DROP: i16 = 57;
+const DROP: i16 = 49;
 
 /// Onto the body of a busy bar, which grows for its buttons.
 fn enter(c: &RustConnection, root: Window, bar: Window) {
@@ -1107,11 +1111,11 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
         (geometry(&c, bar).3 < idle.3 + 10).then_some(())
     });
     right_click();
-    click(&c, root, words, idle.1 + 6 + 52 + 19);
+    click(&c, root, words, idle.1 + 6 + 44 + 19);
     until("Settings", || window(&c, root, "Highdive settings"));
     // With Settings open, which refuses to close while Highdive runs.
     right_click();
-    click(&c, root, words, idle.1 + 6 + 52 + 42 + 19);
+    click(&c, root, words, idle.1 + 6 + 44 + 42 + 19);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
     assert!(left.success());
 }
@@ -1455,7 +1459,7 @@ fn stop_shown(c: &RustConnection, bar: Window) -> bool {
 
 fn plan_shown(c: &RustConnection, bar: Window) -> bool {
     let g = geometry(c, bar);
-    painted(c, bar, (60, 28, g.2.saturating_sub(130), 8), AHEAD) >= 8
+    painted(c, bar, (60, 24, g.2.saturating_sub(130), 8), AHEAD) >= 8
 }
 
 fn pause(ms: u64) {
@@ -1469,10 +1473,10 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
     let bar = until("idle bar", || window(&c, root, "Highdive"));
-    // Idle is one small body with its buttons (52 high, with room for its light), below the panel and centred.
+    // Idle is one small body with its buttons (44 high, with room for its light), below the panel and centred.
     pause(700);
     let g = geometry(&c, bar);
-    assert!(g.2 < 360 && g.3 == 76, "idle bar {g:?}");
+    assert!(g.2 < 360 && g.3 == 68, "idle bar {g:?}");
     assert!(
         g.1 >= PANEL as i16 + 8,
         "the bar sits below the panel, not on it: y = {}",
@@ -1632,7 +1636,7 @@ fn bar_layout_follows_desktop_text_size_and_high_contrast() {
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
     until("a taller bar", || {
-        (geometry(&c, bar).3 >= 110).then_some(())
+        (geometry(&c, bar).3 >= 100).then_some(())
     });
     pause(500);
     assert!(painted(&c, bar, (0, 0, 200, 60), [0, 0, 0]) > 2000, "black");
@@ -1886,7 +1890,7 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
-    until("larger text", || (geometry(&c, bar).3 >= 110).then_some(()));
+    until("larger text", || (geometry(&c, bar).3 >= 100).then_some(()));
     ui.send(&VoiceEvent::Approval {
         id: 1,
         text: confirmation.into(),
@@ -2658,4 +2662,256 @@ fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
     let _ = own.kill();
     let _ = own.wait();
     assert!(left.success());
+}
+
+fn status(ui: &mut Ui, state: &str, text: &str) {
+    ui.send(&VoiceEvent::Status {
+        state: state.into(),
+        text: text.into(),
+    });
+}
+
+const LONG: &str = "no, not that one: open the spreadsheet with last month's numbers, fix the total in the third column, then save it and send it to Sam";
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_users_words_and_the_pointer_leave_no_room_behind() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(900);
+    let width = |c: &RustConnection| geometry(c, bar).2;
+    let busy = width(&c);
+    // A correction is confirmed inside the bar as it is.
+    status(&mut ui, "steer", LONG);
+    pause(900);
+    assert_eq!(width(&c), busy, "a message widened the bar");
+    // The pointer's buttons take room only while it is there.
+    enter(&c, root, bar);
+    assert!(width(&c) > busy);
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+        .unwrap();
+    c.flush().unwrap();
+    until("the buttons' room to go", || {
+        (width(&c) == busy).then_some(())
+    });
+    // A long step widens it, short ones keep it still for a while, and it settles back later.
+    status(
+        &mut ui,
+        "working",
+        r#"open_app {"name":"An application with a very long name indeed"}"#,
+    );
+    pause(900);
+    let wide = width(&c);
+    assert!(wide > busy + 100, "{wide} {busy}");
+    status(&mut ui, "working", "click {}");
+    pause(1500);
+    assert_eq!(width(&c), wide, "it moved with every step");
+    let end = Instant::now() + Duration::from_secs(20);
+    while width(&c) == wide {
+        assert!(Instant::now() < end, "the unused room stayed");
+        pause(200);
+    }
+    assert!(width(&c) <= busy, "{} {busy}", width(&c));
+    // Words that were heard and needed no task, on the idle bar.
+    status(&mut ui, "stopped", "");
+    pause(900);
+    let idle = width(&c);
+    ui.send(&VoiceEvent::Heard {
+        text: LONG.into(),
+        done: true,
+    });
+    pause(900);
+    assert_eq!(width(&c), idle, "heard words widened the bar");
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_answer_stays_while_the_task_goes_on_and_a_wait_for_the_user_is_shown() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let reply = |c: &RustConnection| window(c, root, "Highdive reply");
+    status(
+        &mut ui,
+        "answer",
+        "The total is 42. I am still saving the file.",
+    );
+    until("the answer", || reply(&c));
+    for state in ["checking", "capturing", "model", "working"] {
+        status(&mut ui, state, "");
+    }
+    pause(900);
+    assert!(reply(&c).is_some(), "the next step took the answer away");
+    assert!(stop_shown(&c, bar), "the task goes on");
+    // A task that ends without a last word leaves it too; Stop does not.
+    status(&mut ui, "stopped", "");
+    until("the answer to go", || reply(&c).is_none().then_some(()));
+
+    status(&mut ui, "working", "click {}");
+    status(&mut ui, "waiting", "Enter your password in the window.");
+    until("amber", || {
+        (painted(&c, bar, (0, 0, 400, 60), AMBER) > 100).then_some(())
+    });
+    until("what to do", || reply(&c));
+    pause(5000);
+    assert!(reply(&c).is_some() && stop_shown(&c, bar), "it stays");
+    shoot_all(&c, root, "en/15-waiting");
+    status(&mut ui, "waiting", "");
+    until("the text to go", || reply(&c).is_none().then_some(()));
+    until("work again", || {
+        (painted(&c, bar, (0, 0, 400, 60), AMBER) < 50).then_some(())
+    });
+    assert!(stop_shown(&c, bar));
+}
+
+/// The top of the screen, as `shoot` keeps it.
+fn shoot_all(c: &RustConnection, root: Window, name: &str) {
+    let g = geometry(c, root);
+    shoot(
+        c,
+        root,
+        (i16::try_from(g.2 / 2).unwrap() - 320, 0, 640, 420),
+        name,
+    );
+}
+
+fn clipboard(text: &str) {
+    let mut xclip = Command::new("xclip")
+        .args(["-selection", "clipboard"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("xclip");
+    xclip
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    assert!(xclip.wait().unwrap().success());
+}
+
+/// Control and a letter.
+fn press_control(c: &RustConnection, letter: u32) {
+    let (first, last) = (c.setup().min_keycode, c.setup().max_keycode);
+    let keys = c
+        .get_keyboard_mapping(first, last - first + 1)
+        .unwrap()
+        .reply()
+        .unwrap();
+    let code = |sym: u32| {
+        let at = keys
+            .keysyms
+            .chunks(usize::from(keys.keysyms_per_keycode))
+            .position(|k| k.contains(&sym))
+            .unwrap();
+        first + u8::try_from(at).unwrap()
+    };
+    // Control_L.
+    let (control, v) = (code(0xffe3), code(letter));
+    for (kind, key) in [
+        (KEY_PRESS_EVENT, control),
+        (KEY_PRESS_EVENT, v),
+        (KEY_RELEASE_EVENT, v),
+        (KEY_RELEASE_EVENT, control),
+    ] {
+        c.xtest_fake_input(kind, key, 0, 0, 0, 0, 0).unwrap();
+    }
+    c.flush().unwrap();
+    pause(400);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_text_box_grows_to_six_lines_keeps_line_breaks_and_says_when_it_cuts() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(400);
+    let g = geometry(&c, input);
+    let one = g.3;
+    assert_eq!(one, 50);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("first line"));
+    let shift = shift_code(&c);
+    c.xtest_fake_input(KEY_PRESS_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    type_keys(&c, &[RETURN]);
+    c.xtest_fake_input(KEY_RELEASE_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    type_keys(&c, &text_keys("second"));
+    pause(400);
+    let two = geometry(&c, input).3;
+    assert!(two > one + 15, "{one} {two}");
+    shoot_all(&c, root, "en/16-typing-two-lines");
+    type_keys(&c, &[RETURN]);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"first line\nsecond"}"#
+    );
+
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(400);
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+    clipboard(&lines);
+    press_control(&c, u32::from(b'v'));
+    let six = geometry(&c, input).3;
+    assert!(
+        six > two + 60 && six < 200,
+        "six lines, then it scrolls: {six}"
+    );
+    shoot_all(&c, root, "en/17-typing-six-lines");
+    // Far too much: the end is cut, and the box says so.
+    let long = "word ".repeat(2000);
+    clipboard(&long);
+    press_control(&c, u32::from(b'v'));
+    let cut = geometry(&c, input).3;
+    assert!(cut > six, "no word about the cut: {cut} {six}");
+    shoot_all(&c, root, "en/18-typing-cut");
+    // What the box holds, by copying all of it.
+    press_control(&c, u32::from(b'a'));
+    press_control(&c, u32::from(b'c'));
+    let held = Command::new("xclip")
+        .args(["-selection", "clipboard", "-o"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(held.stdout).unwrap();
+    assert!(
+        text.starts_with("line 1\nline 2\n"),
+        "nothing older is lost"
+    );
+    assert_eq!(text.chars().count(), 8000);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn asking_for_settings_again_brings_back_a_minimized_window() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // There is no window manager: do what one does to minimize a window.
+    let state = c
+        .intern_atom(false, b"WM_STATE")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    c.change_property32(PropMode::REPLACE, page, state, state, &[3, 0])
+        .unwrap();
+    c.unmap_window(page).unwrap();
+    c.flush().unwrap();
+    pause(600);
+    assert!(window(&c, root, "Highdive settings").is_none());
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    until("the page back", || window(&c, root, "Highdive settings"));
 }
