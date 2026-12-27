@@ -4,6 +4,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- The bar is lower: 44 pixels instead of 52.
+- The bar no longer stretches to fit what you wrote, and gives back room it no longer uses.
+
 ## [0.2.2] - 2026-12-26
 
 - Tasks finish sooner: an action and its closing answer now come in one reply of the AI model.

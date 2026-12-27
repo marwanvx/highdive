@@ -52,21 +52,25 @@ Item {
     // The right-click menu, in the body grown taller like a question. A question takes its place.
     property bool menu: false
 
-    readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting"].includes(phase)
+    // "Held": the task goes on, but only once the user has done something.
+    readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held"].includes(phase)
     readonly property bool voiced: phase === "Listening" || phase === "Speaking"
     readonly property bool working: phase === "Thinking" || phase === "Acting"
     readonly property bool planned: current > 0 && current <= milestones.length
     property color tone: contrast ? "#ffe34d"
-        : phase === "Waiting" || phase === "Paused" || phase === "Partial" ? "#ffb04f"
+        : phase === "Waiting" || phase === "Held" || phase === "Paused" || phase === "Partial" ? "#ffb04f"
         : phase === "Error" ? "#ff5a5f" : phase === "Done" ? "#74f7c0" : "#78c0ff"
     Behavior on tone { enabled: !pill.reduced; ColorAnimation { duration: 260 } }
 
-    // The space around the body for its light, and where the drop goes. In pixels of a 100 % desktop:
-    // everything inside is scaled by `unit`.
+    // The body's height, the space around it for its light, and the drop. In pixels of a 100 % desktop:
+    // everything inside is scaled by `unit`. Everything that stands in the body follows `tall`.
+    readonly property real tall: 44
     readonly property real side: 14
     readonly property real brim: 6
     readonly property real foot: 18
-    readonly property real drop: 57
+    // The drop's radius (its button is twice that), and how far its middle moves out of the body.
+    readonly property real bead: tall / 2 - 3
+    readonly property real drop: tall + 5
 
     // Closing is always the last button, so it is in the same place in every state.
     readonly property var tools: (phase === "Listening" || phase === "Speaking" || phase === "Paused"
@@ -79,26 +83,36 @@ Item {
     readonly property real most: Math.min(560, maxWidth / unit - 2 * side - drop)
     function wide(tooled) {
         return Math.min(most, phase === "Waiting" ? 420
-            : phase === "Speaking" ? 52
-            : phase === "Listening" ? Math.max(170, spoken.implicitWidth + 82) + (tooled ? tools.length * 34 : 0)
-            : Math.max(busy ? 150 : 140, label.wanted + 82
-                + (marks.visible ? marks.implicitWidth + 10 : 0)
+            : phase === "Speaking" ? tall
+            : phase === "Listening" ? Math.max(170, spoken.implicitWidth + tall + 30) + (tooled ? tools.length * 34 : 0)
+            : Math.max(busy ? 150 : 140, unnoted.implicitWidth + tall + 30
+                + (!tooled && phase === "Acting" && planned ? 9 * milestones.length + 15 : 0)
                 + (phase === "Paused" ? carry.implicitWidth + 4 : 0)
                 + (tooled ? tools.length * 34 : 0)))
     }
     readonly property real natural: wide(tooled)
-    // While a task runs the body only grows: words that come and go must not keep it moving.
+    // While a task runs the body keeps the room of its recent words, so that steps which come and go do not
+    // keep it moving. The pointer's buttons are not words: their room goes when the pointer does. Only now and
+    // then, and only for a clear gain, it lets go of what nothing has used since the last time: each change of
+    // room makes the agent take its picture of the screen again.
+    readonly property real needs: wide(false)
     property real floor: 0
-    onNaturalChanged: if (working) floor = Math.max(floor, natural)
-    onWorkingChanged: floor = working ? natural : 0
+    property real recent: 0
+    onNeedsChanged: if (working) { floor = Math.max(floor, needs); recent = Math.max(recent, needs) }
+    onWorkingChanged: floor = recent = working ? needs : 0
+    function settleBack() {
+        if (floor - recent > 24) floor = recent
+        recent = needs
+    }
+    Timer { interval: 8000; repeat: true; running: pill.working; onTriggered: pill.settleBack() }
     readonly property real wantW: Math.max(natural, Math.min(most, floor), menu ? 200 : 0)
-    readonly property real wantH: phase === "Waiting" ? 60 + ask.implicitHeight + 18 : menu ? 52 + choices.implicitHeight + 10 : 52
+    readonly property real wantH: phase === "Waiting" ? tall + 8 + ask.implicitHeight + 18 : menu ? tall + choices.implicitHeight + 10 : tall
 
     readonly property real needW: wantW + (busy ? drop : 0) + 2 * side
     // A hint needs room below the body: it must be inside `room`, like everything the bar draws.
     readonly property real needH: brim + wantH + (hint !== "" ? 36 : foot)
     property real roomW: 168
-    property real roomH: 76
+    property real roomH: 68
     function fit() {
         roomW = Math.max(roomW, needW)
         roomH = Math.max(roomH, needH)
@@ -128,7 +142,7 @@ Item {
     // Springs, so an interrupted change carries its speed into the next one.
     property real clock: 0
     property real w: 140
-    property real h: 52
+    property real h: tall
     property real d: 0
     property var v: ({ w: 0, h: 0, d: 0 })
     property real lift: 0
@@ -216,8 +230,8 @@ Item {
         transformOrigin: Item.TopLeft
         readonly property real apart: Math.max(0, Math.min(1.1, pill.d))
         readonly property real bx: Math.round((width - pill.w - Math.min(1, apart) * pill.drop) / 2 * 4) / 4
-        readonly property real dropX: bx + pill.w - 25 + apart * pill.drop
-        readonly property real dropY: pill.brim + 26
+        readonly property real dropX: bx + pill.w - pill.bead - 2 + apart * pill.drop
+        readonly property real dropY: pill.brim + pill.tall / 2
 
         ShaderEffect {
             id: skin
@@ -236,7 +250,8 @@ Item {
             property real apart: canvas.apart
             property size area: Qt.size(width, height)
             property vector4d body: Qt.vector4d(canvas.bx - x, pill.brim, pill.w, pill.h)
-            property vector4d drop: Qt.vector4d(canvas.dropX - x, canvas.dropY, 23, 0)
+            // The last number is the body's corner radius: half its height.
+            property vector4d drop: Qt.vector4d(canvas.dropX - x, canvas.dropY, pill.bead, pill.tall / 2)
             property color tone: pill.tone
             property color under: "#000000"
             fragmentShader: "shaders/skin.frag.qsb"
@@ -252,14 +267,14 @@ Item {
         Rectangle {
             visible: pill.plain
             x: canvas.bx; y: pill.brim; width: pill.w; height: pill.h
-            radius: 26
+            radius: pill.tall / 2
             color: pill.contrast ? "#000000" : "#08090c"
             border.color: pill.contrast ? "#ffffff" : pill.phase === "Idle" ? "#3a4150" : pill.tone
             border.width: pill.contrast ? 2 : 1
         }
         Rectangle {
             visible: pill.plain && canvas.apart > 0.3
-            x: canvas.dropX - 23; y: canvas.dropY - 23; width: 46; height: 46; radius: 23
+            x: canvas.dropX - pill.bead; y: canvas.dropY - pill.bead; width: 2 * pill.bead; height: width; radius: pill.bead
             color: pill.contrast ? "#000000" : "#08090c"
             border.color: pill.contrast ? "#ffffff" : "#3a4150"
             border.width: pill.contrast ? 2 : 1
@@ -303,7 +318,7 @@ Item {
             MouseArea {
                 id: halt
                 anchors.centerIn: parent
-                width: 46; height: 46
+                width: 2 * pill.bead; height: width
                 hoverEnabled: true
                 enabled: pill.busy
                 cursorShape: Qt.PointingHandCursor
@@ -342,14 +357,14 @@ Item {
             // The words of the idle bar open the text box.
             MouseArea {
                 width: parent.width
-                height: 52
+                height: pill.tall
                 enabled: !pill.busy
                 cursorShape: Qt.PointingHandCursor
                 onClicked: pill.type()
             }
 
             Mind {
-                x: 4; y: 4; width: 44; height: 44
+                x: 4; y: 4; width: pill.tall - 8; height: width
                 driven: true
                 clock: pill.clock
                 busy: pill.lively
@@ -361,7 +376,7 @@ Item {
                 shape: pill.voiced ? "listen"
                     : pill.phase === "Thinking" ? "think"
                     : pill.phase === "Acting" ? pill.doing
-                    : pill.phase === "Waiting" || pill.phase === "Paused" || pill.phase === "Question" ? "ask"
+                    : pill.phase === "Waiting" || pill.phase === "Held" || pill.phase === "Paused" || pill.phase === "Question" ? "ask"
                     : pill.phase === "Done" || pill.phase === "Partial" ? "done"
                     : pill.phase === "Error" ? "wrong"
                     : pill.voice && pill.voiceReady ? "listen" : "idle"
@@ -369,9 +384,9 @@ Item {
 
             // What you say, word by word. It is cut where the words would run over what stands beside them.
             Item {
-                x: 56
+                x: pill.tall + 4
                 width: Math.max(0, spoken.rightEdge - x)
-                height: 52
+                height: pill.tall
                 clip: true
                 Bidi { id: bidi }
                 Row {
@@ -382,7 +397,7 @@ Item {
                     readonly property var words: pill.transcript === "" ? [] : pill.transcript.split(/\s+/).slice(-60)
                     LayoutMirroring.enabled: rtl
                     x: rtl ? 0 : Math.min(0, parent.width - implicitWidth)
-                    height: 52
+                    height: pill.tall
                     spacing: 4.5
                     opacity: pill.phase === "Listening" ? 1 : 0
                     visible: opacity > 0
@@ -420,37 +435,49 @@ Item {
 
             Line {
                 id: label
-                x: 56; y: 26 - height / 2
-                width: Math.max(0, inside.span - 56
-                    - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
-                    : pill.tooled ? pill.tools.length * 34 + 14
-                    : marks.visible ? marks.implicitWidth + 26 : 16))
-                text: pill.phase === "Waiting" ? pill.labels.allowTitle
+                // The words without what the user said a moment ago, which never changes the bar's size.
+                readonly property string own: pill.phase === "Waiting" ? pill.labels.allowTitle
+                    : pill.phase === "Held" ? pill.labels.held
                     : pill.phase === "Thinking" ? pill.labels.thinking
-                    : pill.phase === "Acting" ? (pill.note !== "" ? pill.note : pill.planned ? pill.milestones[pill.current - 1] : pill.step || pill.labels.working)
+                    : pill.phase === "Acting" ? (pill.planned ? pill.milestones[pill.current - 1] : pill.step || pill.labels.working)
                         + (pill.queued ? "  ·  " + pill.labels.queued : "")
                     : pill.phase === "Paused" ? pill.labels.paused
                     : pill.phase === "Error" ? pill.labels.error
                     : pill.phase === "Partial" ? pill.labels.partialResult
                     : pill.phase === "Done" ? pill.labels.done
                     : pill.phase === "Question" ? pill.labels.answer
-                    : pill.note !== "" ? pill.note
                     : pill.voice ? (pill.voiceReady ? pill.labels.micOn : pill.labels.micStarting)
                     : pill.voiceFailed ? pill.labels.micError
                     : "Highdive"
+                readonly property bool noted: pill.note !== "" && ["Idle", "Thinking", "Acting", "Held"].includes(pill.phase)
+                x: pill.tall + 4; y: pill.tall / 2 - height / 2
+                width: Math.max(0, inside.span - pill.tall - 4
+                    - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
+                    : pill.tooled ? pill.tools.length * 34 + 14
+                    : marks.visible ? marks.implicitWidth + 26 : 16))
+                // Only its first line, so that a long message with line breaks still fits.
+                text: noted ? pill.note.replace(/\s+/g, " ").slice(0, 200) : own
                 color: pill.contrast || pill.phase !== "Idle" || pill.note !== "" ? "#ffffff" : "#b6bdca"
-                shimmer: pill.phase === "Thinking" && !pill.reduced
+                shimmer: pill.phase === "Thinking" && !noted && !pill.reduced
                 reduced: pill.reduced
                 clock: pill.clock
                 opacity: pill.voiced ? 0 : 1
                 Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
             }
 
+            Text {
+                id: unnoted
+                visible: false
+                text: label.own
+                textFormat: Text.PlainText
+                font { pixelSize: label.size; weight: Font.Medium; letterSpacing: -0.1 }
+            }
+
             // How far along it is: short marks of light, not a list.
             Row {
                 id: marks
                 x: inside.span - 20 - width
-                y: 24.5
+                y: pill.tall / 2 - 1.5
                 spacing: 4
                 visible: pill.phase === "Acting" && pill.planned && !pill.tooled
                 Accessible.role: Accessible.StaticText
@@ -471,7 +498,7 @@ Item {
             BarButton {
                 id: carry
                 x: inside.span - 9 - width - (pill.tooled ? pill.tools.length * 34 + 6 : 0)
-                y: 9
+                y: (pill.tall - height) / 2
                 visible: pill.phase === "Paused"
                 label: pill.labels.carryOn
                 strong: true
@@ -481,7 +508,7 @@ Item {
 
             Row {
                 x: Math.max(pill.wide(true), pill.wantW) - 9 - width
-                y: 9
+                y: (pill.tall - height) / 2
                 spacing: 0
                 opacity: pill.tooled ? 1 : 0
                 visible: opacity > 0
@@ -511,10 +538,10 @@ Item {
 
             Column {
                 id: choices
-                x: 10; y: 52
+                x: 10; y: pill.tall
                 width: pill.wantW - 20
                 spacing: 4
-                opacity: Math.max(0, Math.min(1, (pill.h - 80) / 40))
+                opacity: Math.max(0, Math.min(1, (pill.h - pill.tall - 28) / 40))
                 visible: pill.menu
                 BarButton {
                     width: parent.width; height: 38
@@ -535,10 +562,10 @@ Item {
             // The question, inside the same body grown taller: what is about to happen, the way out first.
             Column {
                 id: ask
-                x: 20; y: 56
+                x: 20; y: pill.tall + 4
                 width: 380
                 spacing: 14
-                opacity: pill.phase === "Waiting" ? Math.max(0, Math.min(1, (pill.h - 90) / 40)) : 0
+                opacity: pill.phase === "Waiting" ? Math.max(0, Math.min(1, (pill.h - pill.tall - 38) / 40)) : 0
                 visible: pill.phase === "Waiting"
                 // Whatever is on screen is untrusted: plain text, never markup.
                 Text {

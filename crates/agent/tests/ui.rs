@@ -897,7 +897,7 @@ const MIC: i16 = 142;
 const SETTINGS: i16 = 74;
 const CLOSE: i16 = 40;
 /// How much room the drop with Stop takes beside the body while something runs.
-const DROP: i16 = 57;
+const DROP: i16 = 49;
 
 /// Onto the body of a busy bar, which grows for its buttons.
 fn enter(c: &RustConnection, root: Window, bar: Window) {
@@ -1001,11 +1001,11 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
         (geometry(&c, bar).3 < idle.3 + 10).then_some(())
     });
     right_click();
-    click(&c, root, words, idle.1 + 6 + 52 + 19);
+    click(&c, root, words, idle.1 + 6 + 44 + 19);
     until("Settings", || window(&c, root, "Highdive settings"));
     // With Settings open, which refuses to close while Highdive runs.
     right_click();
-    click(&c, root, words, idle.1 + 6 + 52 + 42 + 19);
+    click(&c, root, words, idle.1 + 6 + 44 + 42 + 19);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
     assert!(left.success());
 }
@@ -1349,7 +1349,7 @@ fn stop_shown(c: &RustConnection, bar: Window) -> bool {
 
 fn plan_shown(c: &RustConnection, bar: Window) -> bool {
     let g = geometry(c, bar);
-    painted(c, bar, (60, 28, g.2.saturating_sub(130), 8), AHEAD) >= 8
+    painted(c, bar, (60, 24, g.2.saturating_sub(130), 8), AHEAD) >= 8
 }
 
 fn pause(ms: u64) {
@@ -1363,10 +1363,10 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
     let bar = until("idle bar", || window(&c, root, "Highdive"));
-    // Idle is one small body with its buttons (52 high, with room for its light), below the panel and centred.
+    // Idle is one small body with its buttons (44 high, with room for its light), below the panel and centred.
     pause(700);
     let g = geometry(&c, bar);
-    assert!(g.2 < 360 && g.3 == 76, "idle bar {g:?}");
+    assert!(g.2 < 360 && g.3 == 68, "idle bar {g:?}");
     assert!(
         g.1 >= PANEL as i16 + 8,
         "the bar sits below the panel, not on it: y = {}",
@@ -1526,7 +1526,7 @@ fn bar_layout_follows_desktop_text_size_and_high_contrast() {
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
     until("a taller bar", || {
-        (geometry(&c, bar).3 >= 110).then_some(())
+        (geometry(&c, bar).3 >= 100).then_some(())
     });
     pause(500);
     assert!(painted(&c, bar, (0, 0, 200, 60), [0, 0, 0]) > 2000, "black");
@@ -1780,7 +1780,7 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
-    until("larger text", || (geometry(&c, bar).3 >= 110).then_some(()));
+    until("larger text", || (geometry(&c, bar).3 >= 100).then_some(()));
     ui.send(&VoiceEvent::Approval {
         id: 1,
         text: confirmation.into(),
@@ -2552,4 +2552,66 @@ fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
     let _ = own.kill();
     let _ = own.wait();
     assert!(left.success());
+}
+
+fn status(ui: &mut Ui, state: &str, text: &str) {
+    ui.send(&VoiceEvent::Status {
+        state: state.into(),
+        text: text.into(),
+    });
+}
+
+const LONG: &str = "no, not that one: open the spreadsheet with last month's numbers, fix the total in the third column, then save it and send it to Sam";
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_users_words_and_the_pointer_leave_no_room_behind() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(900);
+    let width = |c: &RustConnection| geometry(c, bar).2;
+    let busy = width(&c);
+    // A correction is confirmed inside the bar as it is.
+    status(&mut ui, "steer", LONG);
+    pause(900);
+    assert_eq!(width(&c), busy, "a message widened the bar");
+    // The pointer's buttons take room only while it is there.
+    enter(&c, root, bar);
+    assert!(width(&c) > busy);
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+        .unwrap();
+    c.flush().unwrap();
+    until("the buttons' room to go", || {
+        (width(&c) == busy).then_some(())
+    });
+    // A long step widens it, short ones keep it still for a while, and it settles back later.
+    status(
+        &mut ui,
+        "working",
+        r#"open_app {"name":"An application with a very long name indeed"}"#,
+    );
+    pause(900);
+    let wide = width(&c);
+    assert!(wide > busy + 100, "{wide} {busy}");
+    status(&mut ui, "working", "click {}");
+    pause(1500);
+    assert_eq!(width(&c), wide, "it moved with every step");
+    let end = Instant::now() + Duration::from_secs(20);
+    while width(&c) == wide {
+        assert!(Instant::now() < end, "the unused room stayed");
+        pause(200);
+    }
+    assert!(width(&c) <= busy, "{} {busy}", width(&c));
+    // Words that were heard and needed no task, on the idle bar.
+    status(&mut ui, "stopped", "");
+    pause(900);
+    let idle = width(&c);
+    ui.send(&VoiceEvent::Heard {
+        text: LONG.into(),
+        done: true,
+    });
+    pause(900);
+    assert_eq!(width(&c), idle, "heard words widened the bar");
 }
