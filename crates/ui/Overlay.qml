@@ -55,7 +55,10 @@ Window {
 
     // The daemon speaks in the screen's own pixels. Qt keeps each screen's corner there and scales from it.
     function toScreen(x, y) {
-        for (const s of Qt.application.screens) {
+        // Indexed, as older Qt (Ubuntu 24.04 ships 6.4) does not iterate this list in for..of.
+        const screens = Qt.application.screens
+        for (let i = 0; i < screens.length; i++) {
+            const s = screens[i]
             const f = s.devicePixelRatio
             if (x >= s.virtualX && x < s.virtualX + s.width * f && y >= s.virtualY && y < s.virtualY + s.height * f)
                 return { x: Math.round(s.virtualX + (x - s.virtualX) / f), y: Math.round(s.virtualY + (y - s.virtualY) / f), f: f }
