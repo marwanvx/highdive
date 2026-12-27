@@ -600,8 +600,40 @@ Window {
             focus: true
         }
 
+        // Qt's software renderer (no graphics card) does not clip icons to the list. The first covers the ones over
+        // the title. The second clears what stays behind after a page changes: as in Pill.qml, it is too faint to see,
+        // but each change of it draws the whole window again.
+        Rectangle {
+            z: 1
+            width: parent.width
+            height: scroller.y
+            color: page.color
+        }
+        Rectangle {
+            z: 1
+            y: scroller.y + scroller.height
+            width: parent.width
+            height: parent.height - y
+            color: page.color
+        }
+        Rectangle {
+            // Above the covers, which would otherwise keep what is behind it from being drawn again.
+            z: 3
+            visible: GraphicsInfo.api === GraphicsInfo.Software
+            anchors.fill: parent
+            color: Qt.rgba(0.05 * ((Math.round(scroller.contentY) + page.view.length) % 8), 0, 0, 0.005)
+        }
+
+        // Sees every press and takes none.
+        Item {
+            anchors.fill: parent
+            z: 9
+            PointHandler { onActiveChanged: { page.pressed = Date.now(); if (active) page.byKeys = false } }
+        }
+
         Item {
             id: header
+            z: 2
             x: 20
             y: 16
             width: parent.width - 40
@@ -681,6 +713,7 @@ Window {
 
         Notice {
             id: refusal
+            z: 2
             visible: page.problem !== ""
             x: 20
             y: header.y + header.height + 12
@@ -963,6 +996,7 @@ Window {
 
         Item {
             id: footer
+            z: 2
             visible: page.guide !== ""
             x: 20
             y: parent.height - height - 16

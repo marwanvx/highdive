@@ -3007,6 +3007,19 @@ fn every_settings_page_is_drawn() {
             }
             continue;
         }
+        // Above the title there is only the page's own colour: the software renderer once left icons of
+        // rows scrolled out of the list there.
+        let bare_top = |what: &str| {
+            let g = geometry(&c, page);
+            let (_, _, w, h) = geometry(&c, root);
+            let pixels = screen(&c, root, w, h);
+            let stray = count_if(&pixels, w, (g.0, g.1, g.2, 14), |p| p != [0x07, 0x08, 0x0b]);
+            assert_eq!(
+                stray, 0,
+                "{}-{what}: something is drawn above the title",
+                it.name
+            );
+        };
         let rows = [
             "model",
             "provider",
@@ -3021,6 +3034,7 @@ fn every_settings_page_is_drawn() {
         for row in rows {
             keys(&[TAB, RETURN]);
             shot(row);
+            bare_top(row);
             if row == "provider" {
                 keys(&[TAB, RETURN]);
                 shot("choose-a-provider");
