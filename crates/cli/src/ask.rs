@@ -33,6 +33,7 @@ fn show(event: &TaskEvent) {
         | TaskEvent::Progress { .. }
         | TaskEvent::Approve { .. }
         | TaskEvent::Annotate { .. }
+        | TaskEvent::Pointer { .. }
         | TaskEvent::End(_) => {}
     }
 }

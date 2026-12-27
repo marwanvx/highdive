@@ -500,6 +500,11 @@ impl ffi::Status {
                         let json = serde_json::to_string(&shapes).unwrap_or_else(|_| "[]".into());
                         status.annotate(json.as_str().into(), seconds)
                     }
+                    // The overlay takes both: an object is the pointer, a list is the drawing.
+                    VoiceEvent::Pointer { cue } => {
+                        let json = serde_json::to_string(&cue).unwrap_or_else(|_| "{}".into());
+                        status.annotate(json.as_str().into(), 0)
+                    }
                     VoiceEvent::Open { page } => status.opened(
                         match page {
                             highdive_core::Page::Settings => "settings",

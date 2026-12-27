@@ -296,7 +296,6 @@ impl Link {
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
             .with_text_dispatch(move || attempted.store(true, Ordering::Relaxed))
-            .with_marker()
             .with_answer(move |text| answer.event(TaskEvent::Answer { text: clip(text) }))
             .with_memory_notice(move |line| remembered.lock().unwrap().push(line))
             .with_supervisor(self.supervisor.clone())
@@ -401,6 +400,7 @@ fn question(effect: &Effect, context: &Context, keys: &str) -> String {
             Control::Previous => "go to the previous track".into(),
         },
         Effect::Display(Display::Annotate { .. }) => "draw on the screen".into(),
+        Effect::Display(Display::Pointer { .. }) => "show Highdive's pointer".into(),
         Effect::Display(Display::Subtitles(_)) => "change how subtitles look".into(),
         Effect::Network(path) => format!(
             "reach {} over the network, which signs you in to that computer",

@@ -1,13 +1,13 @@
 //! Native X11 keeps root coordinates, but only visible focused-window pixels leave the desktop.
 use crate::serve::Link;
 use crate::{
-    desktop::{Desktop, Screens, View, drawing, focus_id, pixels, uncovered},
+    desktop::{Desktop, Screens, Trail, View, drawing, focus_id, pixels, pointing, uncovered},
     image::Image,
     linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
 };
 use highdive_core::{
     action::{Authorized, Context},
-    overlay,
+    overlay::{self, Cue},
     task::TaskEvent,
 };
 use highdive_desktop::{
@@ -37,6 +37,7 @@ pub struct X11Desktop {
     x11: X11,
     /// Where drawings go: the daemon shows them on the bar's Qt overlay.
     overlay: Option<Link>,
+    pointer: Trail,
     shown: Option<FrameTarget>,
     values: Values,
     pub limit: Option<Limit>,
@@ -47,6 +48,7 @@ impl X11Desktop {
         Self {
             x11,
             overlay: None,
+            pointer: Trail::default(),
             shown: None,
             values: Values::default(),
             limit: None,
@@ -60,7 +62,17 @@ impl X11Desktop {
         self
     }
 
+    fn cue(&mut self, cue: Cue) {
+        self.pointer.cue(cue);
+        if let Some(link) = &self.overlay {
+            link.event(TaskEvent::Pointer { cue });
+        }
+    }
+
     async fn grab(&mut self, model_target: bool) -> io::Result<(FrameTarget, Image)> {
+        if model_target {
+            self.pointer.settle().await;
+        }
         let generation = self.x11.layout()?.generation();
         let mut scene = self.x11.model_scene(generation)?;
         // The focused window is the frame, so that no part of the picture is spent on black.
@@ -70,8 +82,11 @@ impl X11Desktop {
         let mut retries = 2;
         let frame = loop {
             let frame = self.x11.capture().await?;
-            let after = self.x11.model_scene(generation)?;
+            let mut after = self.x11.model_scene(generation)?;
+            // Ours may move while the frame is taken, as our pointer does: both places are masked.
+            let now = std::mem::replace(&mut after.overlays, scene.overlays.clone());
             if scene == after {
+                scene.overlays.extend(now);
                 break frame;
             }
             if retries == 0 || scene.window != after.window || scene.focused != after.focused {
@@ -131,6 +146,9 @@ impl X11Desktop {
                 .collect()
         };
         let overlays = scene.overlays.clone();
+        if !model_target {
+            scene.overlays.extend(self.pointer.masks());
+        }
         for masks in [
             scene.overlays,
             scene.occluders,
@@ -200,7 +218,7 @@ impl Desktop for X11Desktop {
             Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
             other => other,
         };
-        let (target, image) = self.grab(false).await.ok()?;
+        let (target, image) = self.grab(true).await.ok()?;
         let area = area.on_buffer(&target.stream);
         let logical = target.stream.logical;
         if !self.x11.toplevels().ok()?.contains(&top) {
@@ -222,6 +240,20 @@ impl Desktop for X11Desktop {
         let (view, target) = self.capture(marks).await?;
         self.show_frame(target);
         Ok(view)
+    }
+
+    async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
+        let cue = pointing(authorized)?;
+        self.cue(cue);
+        Ok(())
+    }
+
+    async fn hide_pointer(&mut self, hidden: bool) {
+        self.cue(Cue::Hide { on: hidden });
+    }
+
+    async fn remove_pointer(&mut self) {
+        self.cue(Cue::Gone);
     }
 
     async fn peek(&mut self) -> io::Result<Image> {

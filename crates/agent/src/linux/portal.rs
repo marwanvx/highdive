@@ -2,14 +2,15 @@
 //! one granted portal session; nothing here opens a session of its own.
 use crate::{
     desktop::{
-        Desktop, FrameTarget, Screens, Shown, View, drawing, focus_id, pixels, uncovered, window,
+        Desktop, FrameTarget, Screens, Shown, Trail, View, drawing, focus_id, pixels, pointing,
+        uncovered, window,
     },
     image::Image,
     linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},
-    overlay::{self, Shape},
+    overlay::{self, Cue, Shape},
 };
 use highdive_desktop::{
     adapters::Input,
@@ -85,6 +86,10 @@ pub trait SceneSource: Send + Sync + 'static {
     fn clear_annotations(&self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
+    /// Highdive's own pointer; a source that draws none ignores it.
+    fn show_pointer(&self, _cue: Cue) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
+    }
     /// The agent's input is about to move the pointer to this point. A source that can put the
     /// user's pointer back notes where it was and watches for the user's own motion.
     fn pointer_at(&self, _x: f64, _y: f64) -> impl Future<Output = io::Result<()>> + Send {
@@ -114,6 +119,7 @@ pub struct PortalDesktop<S> {
     refocus_window: Option<u64>,
     focus_handoff: bool,
     values: Values,
+    pointer: Trail,
     pub(crate) limit: Option<Limit>,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
@@ -231,6 +237,7 @@ impl<S: SceneSource> PortalDesktop<S> {
             refocus_window: None,
             focus_handoff: false,
             values: Values::default(),
+            pointer: Trail::default(),
             limit: None,
             _session: None,
             escape: None,
@@ -330,6 +337,13 @@ impl SceneSource for Gnome {
     async fn clear_annotations(&self) -> io::Result<()> {
         // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
         tokio::time::timeout(Duration::from_millis(150), self.shell.clear_annotations())
+            .await
+            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+    }
+
+    async fn show_pointer(&self, cue: Cue) -> io::Result<()> {
+        // Never wait on an unresponsive Shell for a drawing.
+        tokio::time::timeout(Duration::from_millis(150), self.shell.show_pointer(cue))
             .await
             .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
     }
@@ -510,6 +524,10 @@ impl<S: SceneSource> PortalDesktop<S> {
         marks: Vec<(u32, Bounds)>,
         local: bool,
     ) -> io::Result<(View, FrameTarget)> {
+        if !local {
+            self.pointer.settle().await;
+        }
+        let trail = self.pointer.masks().to_vec();
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));
         let (scenes, record) = (self.scenes.clone(), seen.clone());
@@ -541,9 +559,12 @@ impl<S: SceneSource> PortalDesktop<S> {
         let model = Box::pin(screen.capture_for_model(
             move |after| {
                 let (scenes, record, marks) = (scenes.clone(), record.clone(), marks.clone());
-                let scanned = scanned.clone();
+                let (scanned, trail) = (scanned.clone(), trail.clone());
                 async move {
                     let mut scene = view_scene(&*scenes, &scanned, local, after).await?;
+                    if local {
+                        scene.overlays.extend(trail);
+                    }
                     if wanted.is_some_and(|w| w != scene.transform.logical) {
                         return Err(denied("changed_monitor"));
                     }
@@ -885,6 +906,23 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.input.dispatch(authorized).await
     }
 
+    async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
+        let cue = pointing(authorized)?;
+        self.pointer.cue(cue);
+        self.scenes.show_pointer(cue).await
+    }
+
+    async fn hide_pointer(&mut self, hidden: bool) {
+        let cue = Cue::Hide { on: hidden };
+        self.pointer.cue(cue);
+        let _ = self.scenes.show_pointer(cue).await;
+    }
+
+    async fn remove_pointer(&mut self) {
+        self.pointer.cue(Cue::Gone);
+        let _ = self.scenes.show_pointer(Cue::Gone).await;
+    }
+
     async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
         let (shapes, seconds) = drawing(authorized)?;
         self.scenes.annotate(shapes, seconds).await
@@ -1154,7 +1192,7 @@ mod tests {
 
     #[test]
     fn a_drawing_made_after_the_frame_does_not_hide_its_own_target() {
-        // A marker drawn on the target after the frame was taken: the input goes
+        // A drawing put on the target after the frame was taken: the input goes
         // through it to the pixels the model saw.
         let ring = R {
             x: 10,

@@ -59,6 +59,32 @@ impl Shape {
     }
 }
 
+/// How long Highdive's own pointer glides when `pointer_speed` leaves the real one instant.
+pub const POINTER_GLIDE_MS: u32 = 180;
+
+/// What Highdive's own pointer and its click ring can cover, relative to the tip: x, y, width and
+/// height. The renderers draw inside it (crates/ui/Overlay.qml, gnome-extension/overlay.js).
+pub const POINTER_BOX: (i32, i32, i32, i32) = (-24, -24, 56, 58);
+
+/// What the renderers of Highdive's own pointer are told. It is no [`Shape`]: the model cannot
+/// draw it, and clearing its drawings leaves the pointer where it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cue", rename_all = "snake_case")]
+pub enum Cue {
+    /// Glide the tip to (x, y) in `ms` (no glide on its first appearance), with a ring for a click.
+    Point {
+        x: i32,
+        y: i32,
+        ms: u32,
+        click: bool,
+    },
+    /// Out of sight while a picture is taken, then back.
+    Hide {
+        on: bool,
+    },
+    Gone,
+}
+
 pub fn check(shapes: &[Shape]) -> Result<(), String> {
     if shapes.is_empty() || shapes.len() > MAX_SHAPES {
         return Err(format!("1 to {MAX_SHAPES} shapes"));

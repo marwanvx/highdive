@@ -35,6 +35,16 @@ export const XML = `<node><interface name="${IFACE}">
     <arg type="b" direction="out" name="typed"/>
   </method>
   <signal name="PointerTakeover"/>
+  <method name="Point">
+    <arg type="i" direction="in" name="x"/>
+    <arg type="i" direction="in" name="y"/>
+    <arg type="u" direction="in" name="milliseconds"/>
+    <arg type="b" direction="in" name="click"/>
+  </method>
+  <method name="HidePointer">
+    <arg type="b" direction="in" name="hidden"/>
+  </method>
+  <method name="RemovePointer"/>
   <method name="Redraw"/>
   <method name="ClearAnnotations"/>
   <method name="Overlays">

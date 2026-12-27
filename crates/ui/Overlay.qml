@@ -3,7 +3,8 @@ import QtQuick
 
 // The agent's drawings, in a window as big as what is drawn and no bigger, above every window and blind to the
 // pointer (an empty input region), so clicks go through to the app below. They draw themselves as a hand
-// would. The shapes use global logical pixels and match gnome-extension/overlay.js.
+// would. Highdive's own pointer is a second such window. Coordinates arrive in the screen's own pixels and
+// both match gnome-extension/overlay.js.
 Window {
     id: overlay
     title: "Highdive overlay"
@@ -69,8 +70,14 @@ Window {
         return out
     }
 
+    // A list is the drawing; an object is a cue for our pointer. Neither clears the other.
     function show(json, seconds) {
-        const list = JSON.parse(json).map(scaled)
+        const sent = JSON.parse(json)
+        if (!Array.isArray(sent)) {
+            own.cue(sent)
+            return
+        }
+        const list = sent.map(scaled)
         const boxes = list.map(box)
         if (boxes.length > 0) {
             const x0 = Math.min(...boxes.map(b => b.x)), y0 = Math.min(...boxes.map(b => b.y))
@@ -84,6 +91,128 @@ Window {
             clear.interval = seconds * 1000
             clear.restart()
         } else clear.stop()
+    }
+
+    // Highdive's own pointer: it shows where the agent acts and never touches the system's, which stays on
+    // top of it. Its tip is exactly at the spot; the body leans out to the right of a system arrow.
+    // shortcut: without a compositor, X11 shows a window's clear parts black, as it does for the drawings; shape
+    // the windows to the ink if someone runs one.
+    Window {
+        id: own
+        title: "Highdive pointer"
+        transientParent: null
+        flags: overlay.flags
+        color: "transparent"
+        // Room around the tip for the click ring and the shadow (overlay::POINTER_BOX).
+        readonly property int left: 24
+        property real tipX: 0
+        property real tipY: 0
+        property bool up: false
+        property bool hidden: false
+        // How far the click ring has grown; 1 is over.
+        property real ring: 1
+        property point goal: Qt.point(0, 0)
+        property real arrives: 0
+        width: 56
+        height: 58
+        x: Math.round(tipX) - left
+        y: Math.round(tipY) - left
+        visible: up && !hidden
+        onRingChanged: face.requestPaint()
+
+        function cue(c) {
+            if (c.cue === "gone") {
+                up = false
+                glide.stop()
+                clicking.stop()
+                ring = 1
+                away.stop()
+                return
+            }
+            away.restart()
+            hidden = c.cue === "hide" && c.on
+            if (c.cue !== "point") return
+            const to = overlay.toScreen(c.x, c.y)
+            if (!up || to.x !== goal.x || to.y !== goal.y) {
+                glide.stop()
+                clicking.stop()
+                ring = 1
+                goal = Qt.point(to.x, to.y)
+                const ms = up && !overlay.reduced ? c.ms : 0
+                arrives = Date.now() + ms
+                acrossX.to = to.x
+                acrossY.to = to.y
+                acrossX.duration = acrossY.duration = ms
+                // A longer time is the real pointer's glide, which eases both ends: go with it.
+                acrossX.easing.type = acrossY.easing.type = ms > 180 ? Easing.InOutSine : Easing.OutCubic
+                up = true
+                if (ms > 0) glide.start()
+                else {
+                    tipX = to.x
+                    tipY = to.y
+                }
+            }
+            if (c.click && !overlay.reduced) {
+                clicking.stop()
+                wait.duration = Math.max(0, arrives - Date.now())
+                clicking.start()
+            }
+        }
+
+        ParallelAnimation {
+            id: glide
+            NumberAnimation { id: acrossX; target: own; property: "tipX" }
+            NumberAnimation { id: acrossY; target: own; property: "tipY" }
+        }
+        SequentialAnimation {
+            id: clicking
+            PauseAnimation { id: wait }
+            NumberAnimation { target: own; property: "ring"; from: 0; to: 1; duration: 320; easing.type: Easing.OutQuad }
+        }
+        // A daemon that dies says nothing more.
+        Timer { id: away; interval: 60000; onTriggered: own.cue({ cue: "gone" }) }
+
+        Canvas {
+            id: face
+            anchors.fill: parent
+            onPaint: {
+                const c = getContext("2d"), t = own.left
+                c.reset()
+                c.translate(t, t)
+                c.lineJoin = "round"
+                if (own.ring < 1) {
+                    c.beginPath()
+                    c.arc(0, 0, 6 + 15 * own.ring, 0, 2 * Math.PI)
+                    c.lineWidth = 4.5
+                    c.strokeStyle = Qt.rgba(1, 1, 1, 0.8 * (1 - own.ring))
+                    c.stroke()
+                    c.lineWidth = 2.5
+                    c.strokeStyle = Qt.rgba(overlay.stroke.r, overlay.stroke.g, overlay.stroke.b, 1 - own.ring * own.ring)
+                    c.stroke()
+                }
+                const trace = dy => {
+                    c.beginPath()
+                    c.moveTo(0, dy)
+                    c.lineTo(22, 9 + dy)
+                    c.lineTo(12.5, 12.5 + dy)
+                    c.lineTo(9, 22 + dy)
+                    c.closePath()
+                }
+                // A soft shadow out of a few faint strokes, the same as the extension's cairo can do.
+                for (const spread of [9, 7, 5]) {
+                    trace(2)
+                    c.lineWidth = spread
+                    c.strokeStyle = Qt.rgba(0, 0, 0, 0.09)
+                    c.stroke()
+                }
+                trace(0)
+                c.lineWidth = 3.2
+                c.strokeStyle = "#fff4ec"
+                c.stroke()
+                c.fillStyle = overlay.stroke
+                c.fill()
+            }
+        }
     }
 
     TextMetrics {

@@ -5,6 +5,7 @@ use crate::{
     run::Tools,
 };
 use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open, Target};
+use highdive_core::overlay::Cue;
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
@@ -41,6 +42,10 @@ pub(crate) struct Shared {
     pub field_delays: Arc<Mutex<VecDeque<Duration>>>,
     /// A static screen: no new frame arrives, so a fresh look times out.
     pub quiet: Arc<Mutex<bool>>,
+    /// What Highdive's own pointer was told, in order, with `picture` for each frame for the model.
+    pub own_pointer: Arc<Mutex<Vec<String>>>,
+    /// Where the user's pointer is, when the desktop can say.
+    pub pointer: Arc<Mutex<Option<(f64, f64)>>>,
     /// The overlay draws, then answers with an error (a call that timed out after it took effect).
     pub draw_fails: Arc<Mutex<bool>>,
     pub fixture: Arc<Mutex<Option<Image>>>,
@@ -169,6 +174,11 @@ impl Desktop for Fake {
             return Err(io::Error::other("private title"));
         }
         *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
+        self.shared
+            .own_pointer
+            .lock()
+            .unwrap()
+            .push("picture".into());
         let unmarked = self.peek().await?;
         let view = if *self.shared.paint_marks.lock().unwrap()
             && !self.shared.marks.lock().unwrap().is_empty()
@@ -371,6 +381,33 @@ impl Desktop for Fake {
     async fn clear_annotations(&mut self) -> io::Result<()> {
         *self.shared.drawn.lock().unwrap() = None;
         Ok(())
+    }
+
+    async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
+        Ok(*self.shared.pointer.lock().unwrap())
+    }
+
+    async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
+        let Cue::Point { x, y, ms, click } = crate::desktop::pointing(authorized)? else {
+            unreachable!("only a point is authorized");
+        };
+        self.shared.own_pointer.lock().unwrap().push(format!(
+            "point {x},{y} {ms}ms{}",
+            if click { " click" } else { "" }
+        ));
+        if *self.shared.draw_fails.lock().unwrap() {
+            return Err(io::Error::other("timed out"));
+        }
+        Ok(())
+    }
+
+    async fn hide_pointer(&mut self, hidden: bool) {
+        let cue = if hidden { "hide" } else { "show" };
+        self.shared.own_pointer.lock().unwrap().push(cue.into());
+    }
+
+    async fn remove_pointer(&mut self) {
+        self.shared.own_pointer.lock().unwrap().push("gone".into());
     }
 
     async fn default_browser(&mut self) -> Option<String> {

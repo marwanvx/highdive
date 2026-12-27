@@ -193,6 +193,10 @@ pub enum TaskEvent {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
     },
+    /// Highdive's own pointer. Only the bar shows it.
+    Pointer {
+        cue: crate::overlay::Cue,
+    },
     End(Ended),
 }
 

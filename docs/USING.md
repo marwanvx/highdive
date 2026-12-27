@@ -14,6 +14,8 @@ While a task runs, the bar names the current step. When there is a plan, short m
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
+While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. Yours stays yours: it is never hidden, and you can click through the orange one.
+
 - Drag the bar to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
 - Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.
 - Roll the wheel over it to change the text size.

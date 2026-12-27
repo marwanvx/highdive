@@ -171,6 +171,13 @@ pub struct Files {
 /// What the agent shows on the overlay: no input is sent and taking it down undoes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Display {
+    /// Highdive's own pointer, at (x, y): see [`crate::overlay::Cue::Point`].
+    Pointer {
+        x: i32,
+        y: i32,
+        ms: u32,
+        click: bool,
+    },
     /// Shapes in global logical pixels for this many seconds; replaces an earlier drawing.
     Annotate {
         shapes: Vec<crate::overlay::Shape>,

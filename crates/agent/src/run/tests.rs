@@ -1360,68 +1360,149 @@ fn a_drawing_whose_call_failed_is_still_taken_down_by_the_next_action() {
     assert_eq!(drawn(&s), None, "the orphan would stay on screen");
 }
 
-#[test]
-fn only_an_accessibility_action_is_marked_and_the_marker_is_a_ring_not_a_pointer() {
-    use highdive_core::overlay::Shape;
-    let (t, s) = tools(true);
-    let mut t = t.with_marker();
-    offer(&s, vec![reachable("button", "   ", 100)]);
-    run(&mut t, "screenshot", "{}");
-    run(&mut t, "elements", "");
-    // A pointer action, by point or because the element offers nothing else: the user's native
-    // pointer shows it, and nothing is drawn.
-    assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
-    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    assert_eq!(
-        drawn(&s),
-        None,
-        "no agent cursor, no marker for pointer input"
-    );
-    assert_eq!(operated(&s), []);
-
-    operable(&s, true, false);
-    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    assert_eq!(operated(&s), [InputEvent::Click(Button::Left)]);
-    let (shapes, seconds) = drawn(&s).expect("a ring at the element");
-    assert_eq!(seconds, overlay::MAX_SECONDS);
-    assert_eq!(
-        shapes,
-        [Shape::Circle {
-            x: 100,
-            y: 60,
-            w: 40,
-            h: 20
-        }],
-        "the element's rectangle only: never its name"
-    );
+/// What Highdive's own pointer was told since the last look, without the pictures.
+fn cues(s: &Shared) -> Vec<String> {
+    let log = std::mem::take(&mut *s.own_pointer.lock().unwrap());
+    log.into_iter()
+        .filter(|cue| !["picture", "hide", "show"].contains(&cue.as_str()))
+        .collect()
 }
 
 #[test]
-fn the_ring_comes_down_at_the_next_action_and_at_completion_and_never_blocks_the_action() {
-    let (t, s) = tools(true);
-    let mut t = t.with_marker();
+fn every_action_with_a_place_shows_our_pointer_there_until_the_task_ends() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "screenshot", "{}");
+    run(&mut t, "elements", "");
+    assert!(cues(&s).is_empty(), "looking has no place");
+    // By point, through the real pointer: it glides there and rings once the click is sent.
+    assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
+    let (x, y) = last_move(&s);
+    assert_eq!(
+        cues(&s),
+        [
+            format!("point {x},{y} 180ms"),
+            format!("point {x},{y} 180ms click")
+        ]
+    );
+    // Through accessibility, at the control's centre.
+    operable(&s, true, false);
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(cues(&s), ["point 120,70 180ms", "point 120,70 180ms click"]);
+    assert!(
+        run(
+            &mut t,
+            "scroll",
+            r#"{"direction":"down","at":{"x":10,"y":10}}"#
+        )
+        .ok
+    );
+    assert_eq!(cues(&s).len(), 1, "no ring for a scroll");
+    let drag = r#"{"from":{"x":10,"y":10},"to":{"x":200,"y":100}}"#;
+    assert!(run(&mut t, "drag", drag).ok);
+    let went = cues(&s);
+    assert_eq!(went.len(), 2, "to the start, then with the drag: {went:?}");
+    assert!(went[1].ends_with("200ms"), "{went:?}");
+    // Keys have no place: it stays where it was.
+    assert!(run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).ok);
+    assert!(cues(&s).is_empty());
+    assert!(run(&mut t, "done", r#"{"summary":"Saved","success":true}"#).ok);
+    assert_eq!(cues(&s), ["gone"]);
+}
+
+fn last_move(s: &Shared) -> (i32, i32) {
+    let events = s.events.lock().unwrap();
+    let spot = events.iter().rev().find_map(|event| match event {
+        InputEvent::Move { x, y } => Some((x.round() as i32, y.round() as i32)),
+        _ => None,
+    });
+    spot.expect("a pointer move")
+}
+
+#[test]
+fn pictures_for_the_model_are_taken_with_our_pointer_hidden() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    run(&mut t, "screenshot", "{}");
+    assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
+    s.own_pointer.lock().unwrap().clear();
+    run(&mut t, "screenshot", "{}");
+    run(&mut t, "wait_for_change", r#"{"timeout_ms":100}"#);
+    let log = s.own_pointer.lock().unwrap().clone();
+    let mut hidden = false;
+    let mut pictures = 0;
+    for cue in &log {
+        match cue.as_str() {
+            "hide" => hidden = true,
+            "show" => hidden = false,
+            "picture" => {
+                pictures += 1;
+                assert!(hidden, "{log:?}");
+            }
+            _ => {}
+        }
+    }
+    assert!(pictures >= 1 && !hidden, "{log:?}");
+}
+
+#[test]
+fn a_show_and_our_pointer_live_side_by_side_and_neither_blocks_the_action() {
+    let (mut t, s) = tools(true);
     operable(&s, true, false);
     offer(&s, vec![reachable("button", "Save", 100)]);
     run(&mut t, "elements", "");
-    // A ring that cannot be shown is only cosmetic.
+    // A pointer that cannot be drawn is only cosmetic.
     *s.draw_fails.lock().unwrap() = true;
     assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
     assert_eq!(operated(&s).len(), 1);
     *s.draw_fails.lock().unwrap() = false;
-    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    cues(&s);
+    assert!(run(&mut t, "annotate", r#"{"shape":"circle","element":"1"}"#).ok);
+    assert!(cues(&s).is_empty(), "showing leaves the pointer up");
     assert!(drawn(&s).is_some());
     assert!(run(&mut t, "press_keys", r#"{"keys":["ctrl","l"]}"#).ok);
-    assert_eq!(drawn(&s), None, "the next action takes it down");
-    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    assert!(drawn(&s).is_some());
-    assert!(run(&mut t, "done", r#"{"summary":"Saved","success":true}"#).ok);
-    assert!(drawn(&s).is_none());
-    let (mut bare, s) = tools(true);
+    assert_eq!(drawn(&s), None, "the next action takes the drawing down");
+    assert!(cues(&s).is_empty(), "and leaves the pointer up");
+}
+
+#[test]
+fn our_pointer_is_gone_while_the_user_is_asked() {
+    let (mut t, s) = tools(true);
     operable(&s, true, false);
-    offer(&s, vec![reachable("button", "Save", 100)]);
-    run(&mut bare, "elements", "");
-    assert!(run(&mut bare, "click", r#"{"element":"1"}"#).ok);
-    assert_eq!(drawn(&s), None, "bare tools draw nothing by themselves");
+    offer(&s, vec![reachable("button", "Send", 100)]);
+    run(&mut t, "elements", "");
+    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+    // Gone before the question, back with the ring once the answer lets the click go.
+    assert_eq!(
+        cues(&s),
+        ["point 120,70 180ms", "gone", "point 120,70 180ms click"]
+    );
+    let (mut t, s) = tools(false);
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "Send", 100)]);
+    run(&mut t, "elements", "");
+    assert!(!run(&mut t, "click", r#"{"element":"1"}"#).ok);
+    assert_eq!(cues(&s), ["point 120,70 180ms", "gone"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn our_pointer_travels_with_the_real_one_when_that_one_glides() {
+    let (mut t, s) = tools(true);
+    assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+    t.set_glide(Duration::from_millis(600));
+    *s.pointer.lock().unwrap() = Some((10., 20.));
+    assert!(
+        run_async(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#)
+            .await
+            .ok
+    );
+    let (x, y) = last_move(&s);
+    // First at the user's pointer, so it does not jump ahead, then the same 600 ms.
+    assert_eq!(
+        cues(&s),
+        ["point 10,20 0ms".into(), format!("point {x},{y} 600ms")]
+    );
 }
 
 #[test]
@@ -2176,7 +2257,7 @@ mod covered {
         /// What the Shell extension reports as drawn right now (`Overlays`).
         up: Option<Vec<Shape>>,
         /// What was drawn when the last frame was taken: masked in it, so the model never saw
-        /// the pixels under it. A drawing made afterwards (the marker) is not here.
+        /// the pixels under it. A drawing made afterwards is not here.
         at_frame: Option<Vec<Shape>>,
         /// The Shell refuses to take drawings down (a clear that timed out after taking effect).
         stubborn: bool,
@@ -2421,57 +2502,6 @@ mod covered {
         assert_eq!(
             *events.lock().unwrap(),
             [InputEvent::Move { x: 250., y: 80. }]
-        );
-    }
-
-    #[test]
-    fn the_ring_does_not_block_the_element_it_rings() {
-        // The daemon's tools ring every element they operate through accessibility (`Link::tools`
-        // uses `with_marker`), and the Shell extension reports the ring as an overlay. The action
-        // aims at the element's centre, so it must not be refused for being under the ring.
-        let (mut desktop, events) = Covered::new();
-        desktop.items = vec![Element {
-            role: "button",
-            name: "Save".into(),
-            rect: highdive_desktop::capture::filter::Rect {
-                x: 140,
-                y: 70,
-                width: 20,
-                height: 20,
-            },
-            handle: Some(highdive_desktop::elements::Handle::new(":1.1", "/save")),
-        }];
-        let mut t = Tools::new(desktop, |_| std::future::ready(true))
-            .with_marker()
-            .with_style_store(|_| Ok(highdive_core::subtitle::SubtitleStyle::default()));
-        assert!(run_on(&mut t, "screenshot", "{}").ok);
-        assert!(run_on(&mut t, "elements", "{}").ok);
-        let r = run_on(&mut t, "click", r#"{"element":"1"}"#);
-        assert!(r.ok, "{}", r.text);
-        assert!(t.desktop.up.is_some(), "the ring is up");
-        assert_eq!(
-            *events.lock().unwrap(),
-            [InputEvent::Click(Button::Left)],
-            "an accessibility click: no pointer move"
-        );
-    }
-
-    #[test]
-    fn a_pointer_click_is_never_marked() {
-        let (desktop, events) = Covered::new();
-        let mut t = Tools::new(desktop, |_| std::future::ready(true))
-            .with_marker()
-            .with_style_store(|_| Ok(highdive_core::subtitle::SubtitleStyle::default()));
-        assert!(run_on(&mut t, "screenshot", "{}").ok);
-        let r = run_on(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#);
-        assert!(r.ok, "{}", r.text);
-        assert!(t.desktop.up.is_none(), "no agent cursor");
-        assert_eq!(
-            *events.lock().unwrap(),
-            [
-                InputEvent::Move { x: 150., y: 80. },
-                InputEvent::Click(Button::Left)
-            ]
         );
     }
 

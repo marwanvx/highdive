@@ -107,7 +107,7 @@ A click calls the element's click-like action, or takes focus on an editable fie
 
 `type` with `replace` sets the whole content, or selects all and types; with no element named it is refused in a terminal, where ctrl+a selects nothing. Private text is never read back, and an unconfirmed selection types nothing. `set` moves a slider or spin box to a number, or picks a combo box item by name, and reads the value back. Toolkits differ: GTK 4 and Qt offer no combo choice, and Chrome has no editable-text interface ([set.rs](../../crates/desktop/tests/set.rs)). A click on a tab with no click action selects it; a list or tree row gets a real click, because selecting a row may not open it.
 
-Everything else uses the pointer: coordinates, right, middle and double clicks, held keys, drag, scroll (accessibility has no scroll by notch) and elements with no usable action. Only accessibility-operated elements get a ring on screen. Known cover gaps: a GTK 4 popover from a sibling, and popups or dialogs in a separate window.
+Everything else uses the pointer: coordinates, right, middle and double clicks, held keys, drag, scroll (accessibility has no scroll by notch) and elements with no usable action. Every action with a place shows [Highdive's own pointer](desktop.md#highdives-pointer) there. Known cover gaps: a GTK 4 popover from a sibling, and popups or dialogs in a separate window.
 
 ## Reading text
 

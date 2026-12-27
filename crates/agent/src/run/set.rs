@@ -34,7 +34,7 @@ fn read_back(now: Option<String>) -> Result<String, String> {
 impl<D: Desktop> Tools<D> {
     /// Authorize the operation like any input on this element, then perform it.
     async fn operate_value(&mut self, reach: &Reach, op: ElementOp) -> Result<Outcome, String> {
-        self.mark(&reach.item).await?;
+        self.point(reach.spot, false).await;
         let authorized = self
             .authorize_input(
                 Target::Element,

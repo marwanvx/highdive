@@ -77,7 +77,7 @@ A password field that is found but cannot be masked blocks the frame, as do acce
 
 **X11** ([`agent/src/linux/x11.rs`](../../crates/agent/src/linux/x11.rs); focus, masking and refusal rules in [`filter/x11.rs`](../../crates/desktop/src/linux/capture/filter/x11.rs)) copies the visible pixels of the focused window onto a black canvas the size of the monitors it touches, and masks windows above it (again keeping its own menus) and Highdive's windows. It has **no password or notification masks** and no element numbers. It refuses a frame without real focus, with shaped or unmapped ancestors, with a 32-bit window while a compositor runs (the server could blend in what is behind), or when Highdive's windows cannot be listed. A change in what covers the window is retried twice.
 
-Pointer input is refused on a masked point, when the window or its size differs from the last frame shown, and, on X11, when the window moved. A target marker drawn after the frame does not block the click.
+Pointer input is refused on a masked point, when the window or its size differs from the last frame shown, and, on X11, when the window moved. Highdive's own pointer, drawn after the frame, does not block the click.
 
 `highdive doctor` reports the running daemon's capture counts, stage times and refusal reasons.
 
@@ -104,6 +104,7 @@ On GNOME Wayland, frames also carry numbered boxes for the ids, drawn under the 
 | `Snapshot`, `Changed` | geometry, focus, monitors, banners; no titles |
 | `Windows`, `Activate` | list and focus windows. Titles stay on the machine; application names can reach the model |
 | `Annotate`, `ClearAnnotations`, `Overlays` | drawings and where they are |
+| `Point`, `HidePointer`, `RemovePointer` | Highdive's own pointer; needs version 11 |
 | `Redraw` | one repaint, so that a still screen sends a frame |
 | `PointerAt`, `PointerRelease`, `PointerPosition`, `PointerTakeover` | pointer restore and takeover |
 | `EscapePressed` | double-Escape stop |
@@ -118,6 +119,14 @@ When adding an actor, pass only chrome options that every supported Shell knows:
 The agent can draw up to four circles, arrows, highlights or labels (80 characters) for at most 60 s. They never take clicks and are kept out of model frames. Recordings and shared screens show them, as they show the bar; sharing a single window shows neither.
 
 They draw themselves in half a second, or appear at once when the desktop asks for less motion.
+
+## Highdive's pointer
+
+An orange arrow shows where the agent acts: accessibility actions and real clicks, drags and scrolls. It is a drawing, not a cursor. The user's pointer is never hidden, moved or replaced for it, and clicks go through it. It glides to the next spot (180 ms, or with the real pointer when `pointer_speed` moves that one), rings on a click, and leaves when the task ends, stops, pauses or waits for the user. The action never waits for the animation. The model cannot draw it: it is not a shape, but a separate [`Cue`](../../crates/core/src/overlay.rs) that the executor gates as display.
+
+It is hidden while a picture is taken for the model, because a mask would black out the control just used. That costs up to 50 ms per picture. The frames that only detect change mask the area of its last move instead. A change entirely inside that 56 by 58 px area goes unseen, so settling can take its full time.
+
+The bar's overlay ([Overlay.qml](../../crates/ui/Overlay.qml)) draws it on X11 and Windows, the extension on GNOME Wayland. An extension older than version 11 is not asked, and tasks run without it.
 
 - **GNOME:** the extension draws them. They also disappear when a watched window moves, resizes, minimizes or closes, or the daemon goes away. If the daemon cannot learn where they are, the frame fails.
 - **X11 and Windows:** the bar process draws them in its own window ([`Overlay.qml`](../../crates/ui/Overlay.qml)); on Windows a frame blacks out all of that window, the box around every shape. It needs a compositor, or the area shows black, and assumes a device pixel ratio of 1.

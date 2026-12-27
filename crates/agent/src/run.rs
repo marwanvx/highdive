@@ -422,11 +422,9 @@ pub struct Tools<D> {
     pub(crate) answering: bool,
     /// Something of that reply was shown.
     answered: bool,
-    /// Ring the element an accessibility action operates, so the user sees where the agent acts.
-    /// The user's pointer is never drawn over, hidden or replaced.
-    marker: bool,
-    /// Our ring is on the overlay, to take down at the next action.
-    ring: bool,
+    /// Where Highdive's own pointer is while it is up. It shows where the agent acts and never
+    /// hides, moves or replaces the user's.
+    own_pointer: Option<(i32, i32)>,
     /// Where the element being operated without the pointer is, for the checks around its approval.
     aim: Option<(f64, f64)>,
     /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
@@ -491,8 +489,7 @@ impl<D: Desktop> Tools<D> {
             answer: None,
             answering: false,
             answered: false,
-            marker: false,
-            ring: false,
+            own_pointer: None,
             aim: None,
             glide: Duration::ZERO,
             pointer: None,
@@ -550,13 +547,6 @@ impl<D: Desktop> Tools<D> {
         announce: impl FnMut(&Preview) + Send + 'static,
     ) -> Self {
         self.announce = Box::new(announce);
-        self
-    }
-
-    /// Ring the element of every input done through accessibility, so the user sees where the agent
-    /// acts. Pointer input draws nothing: the user's own pointer shows it.
-    pub fn with_marker(mut self) -> Self {
-        self.marker = true;
         self
     }
 
@@ -799,6 +789,7 @@ impl<D: Desktop> Tools<D> {
                     (self.announce)(&preview);
                 } else {
                     self.asked = true;
+                    self.remove_pointer().await;
                     // The answer may be clicked: hand the pointer back first, or the user's own
                     // mouse reads as a takeover.
                     self.release_pointer().await;
@@ -876,6 +867,7 @@ impl<D: Desktop> Tools<D> {
                 // The executor here lives for one effect, so the pause has to outlive it.
                 self.supervisor.pause();
                 self.handed_back = true;
+                self.remove_pointer().await;
                 Err("credentials and payments are for the user to do; stop and ask them".into())
             }
             Err(Blocked::Deny) => Err(match state {
@@ -1086,6 +1078,12 @@ impl<D: Desktop> Tools<D> {
             InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_))
         );
         self.aim = at.filter(|_| on_element);
+        let ring = match event {
+            InputEvent::Click(_) | InputEvent::DoubleClick(_) | InputEvent::Element(_) => {
+                at.or(self.pointer)
+            }
+            _ => None,
+        };
         // A click, drag or scroll lands where the pointer is, and answering may have moved it.
         let pointed = target == Target::Pointer && !matches!(event, InputEvent::Move { .. });
         let earlier = std::mem::take(&mut self.asked);
@@ -1113,6 +1111,10 @@ impl<D: Desktop> Tools<D> {
         self.check_input_window(expected.or(observed), current)?;
         if self.supervisor.state() != State::Running {
             return Err("stopped or paused by the user".into());
+        }
+        // The ring says it is sent; this also brings the pointer back after a question.
+        if let Some(spot) = ring {
+            self.point_in(spot, true, Duration::ZERO).await;
         }
         if is_text && let Some(report) = &self.text_dispatch {
             report();
@@ -1329,6 +1331,17 @@ impl<D: Desktop> Tools<D> {
     /// Wait until the window differs from the last screenshot and then holds still, or for the
     /// limit. A frame goes back only when it changed, so a quiet screen costs the model no image.
     async fn wait(&mut self, limit: Duration) -> Result<(String, Option<Image>), String> {
+        // Its frames are compared with the picture the model has, which shows no pointer.
+        self.hide_own_pointer(true).await;
+        let waited = self.watch_for_change(limit).await;
+        self.hide_own_pointer(false).await;
+        waited
+    }
+
+    async fn watch_for_change(
+        &mut self,
+        limit: Duration,
+    ) -> Result<(String, Option<Image>), String> {
         // A launch clears the previous baseline: then the first verified image is itself the change.
         let fresh = self.last.is_none() && self.frame_required;
         let start = VerificationTime::now();
@@ -1770,6 +1783,13 @@ impl<D: Desktop> Tools<D> {
 
     /// A frame of whatever is focused. Looking never refuses over which window that is.
     async fn capture(&mut self) -> Result<View, String> {
+        self.hide_own_pointer(true).await;
+        let view = self.picture().await;
+        self.hide_own_pointer(false).await;
+        view
+    }
+
+    async fn picture(&mut self) -> Result<View, String> {
         self.observe().await?;
         // Stage times only, for `highdive doctor`; the frame's own stages are recorded with it.
         let started = std::time::Instant::now();
@@ -1819,11 +1839,15 @@ impl<D: Desktop> Tools<D> {
 
     async fn ocr(&mut self, area: Area) -> Option<String> {
         self.observe().await.ok()?;
-        tokio::select! {
+        // The pointer rests on what was just operated, which may be what is read.
+        self.hide_own_pointer(true).await;
+        let read = tokio::select! {
             biased;
             _ = self.supervisor.stopped() => None,
             result = self.desktop.ocr(area) => result,
-        }
+        };
+        self.hide_own_pointer(false).await;
+        read
     }
 
     /// Which field has the keyboard, to know that typing goes where it was aimed.
@@ -2139,6 +2163,7 @@ impl<D: Desktop> Tools<D> {
     }
 
     async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
+        self.point(spot, false).await;
         self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
@@ -2166,30 +2191,43 @@ impl<D: Desktop> Tools<D> {
         })
     }
 
-    /// Ring the element about to be operated. Only a drawing: the native pointer is untouched and
-    /// a ring that cannot be shown never blocks the action.
-    async fn mark(&mut self, element: &Element) -> Result<(), String> {
-        if !self.marker {
-            return Ok(());
+    /// Glide Highdive's own pointer to the spot, with a ring for a click, and do not wait for it.
+    /// Only a drawing: one that cannot be shown never blocks the action.
+    async fn point(&mut self, spot: (f64, f64), click: bool) {
+        self.point_in(spot, click, self.glide).await;
+    }
+
+    /// `travel`: how long the real pointer takes, so ours goes with it; zero when it jumps.
+    async fn point_in(&mut self, (x, y): (f64, f64), click: bool, travel: Duration) {
+        // On its first appearance it starts where the travelling real pointer does.
+        if self.own_pointer.is_none()
+            && !travel.is_zero()
+            && let Ok(Some(from)) = self.desktop.pointer_position().await
+        {
+            self.draw(from, false, 0).await;
         }
-        let r = element.rect;
-        let shapes = vec![Shape::Circle {
-            x: r.x,
-            y: r.y,
-            w: r.width,
-            h: r.height,
-        }];
-        overlay::check(&shapes)?;
-        let effect = Effect::Display(Display::Annotate {
-            shapes,
-            seconds: overlay::MAX_SECONDS,
-        });
-        let authorized = self
-            .gate(Target::Focused, effect, Context::default())
-            .await?;
-        self.ring = true;
-        let _ = self.desktop.annotate(authorized).await;
-        Ok(())
+        let ms = match travel.as_millis() as u32 {
+            0 => overlay::POINTER_GLIDE_MS,
+            ms => ms,
+        };
+        self.draw((x, y), click, ms).await;
+    }
+
+    async fn draw(&mut self, (x, y): (f64, f64), click: bool, ms: u32) {
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        let effect = Effect::Display(Display::Pointer { x, y, ms, click });
+        if let Ok(authorized) = self.gate(Target::Focused, effect, Context::default()).await {
+            // Even a call that failed may have left it up, so it is taken down later.
+            self.own_pointer = Some((x, y));
+            let _ = self.desktop.draw_pointer(authorized).await;
+        }
+    }
+
+    /// The task is over, stopped or waiting for the user.
+    async fn remove_pointer(&mut self) {
+        if self.own_pointer.take().is_some() {
+            self.desktop.remove_pointer().await;
+        }
     }
 
     pub(crate) async fn release_pointer(&mut self) {
@@ -2198,8 +2236,13 @@ impl<D: Desktop> Tools<D> {
 
     pub(crate) async fn release_marks(&mut self) {
         self.release_pointer().await;
-        if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
-            highdive_core::note!("highdive: could not clear the agent marker");
+        self.remove_pointer().await;
+    }
+
+    /// Keep our pointer out of the picture that is about to be taken.
+    async fn hide_own_pointer(&mut self, hidden: bool) {
+        if self.own_pointer.is_some() {
+            self.desktop.hide_pointer(hidden).await;
         }
     }
 
@@ -2392,15 +2435,14 @@ impl<D: Desktop> Tools<D> {
             }
         }
         let said = |text: &str| Ok((text.to_string(), None));
-        if (self.drawn || self.ring) && (policy.effect() || policy == Policy::Move) {
-            self.ring = false;
+        if self.drawn && (policy.effect() || policy == Policy::Move) {
             self.drawn = false;
             let _ = self.desktop.clear_annotations().await;
         }
-        if matches!(policy, Policy::Finish | Policy::Handoff)
-            || matches!(call, Call::Annotate { .. })
-        {
+        if matches!(policy, Policy::Finish | Policy::Handoff) {
             self.release_marks().await;
+        } else if matches!(call, Call::Annotate { .. }) {
+            self.release_pointer().await;
         }
         match call {
             Call::SetSubtitleStyle {
@@ -2513,7 +2555,7 @@ impl<D: Desktop> Tools<D> {
                 let mut before = None;
                 let mut pressed = false;
                 if let Some(reach) = reach.as_ref().filter(|reach| reach.how.any()) {
-                    self.mark(&reach.item).await?;
+                    self.point(reach.spot, false).await;
                     before = self.baseline().await;
                     pressed = self
                         .input_via(reach, InputEvent::Click(Button::Left))
@@ -2563,6 +2605,8 @@ impl<D: Desktop> Tools<D> {
                 let (x, y) = route[route.len() - 1];
                 let button = button.unwrap_or_default().button();
                 let held = self.hold_keys(keys).await?;
+                // Ours goes with the drag, and is on its way before the sample is taken.
+                self.point_in((x, y), false, self.glide.max(DRAG)).await;
                 let before = self.baseline().await;
                 if let Some(button) = self
                     .input_on(
@@ -2636,7 +2680,7 @@ impl<D: Desktop> Tools<D> {
                         None => self.reach(&element, true).await?,
                     };
                     if plain && reach.how.edit {
-                        self.mark(&reach.item).await?;
+                        self.point(reach.spot, false).await;
                         let focused = self
                             .input_via(&reach, InputEvent::Click(Button::Left))
                             .await?
