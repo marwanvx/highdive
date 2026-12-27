@@ -117,6 +117,7 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
             TaskEvent::Result { ok, .. } => format!("result {ok}"),
             TaskEvent::Approve { .. } => "approve".into(),
             TaskEvent::Annotate { .. } => "annotate".into(),
+            TaskEvent::Answer { text } => format!("answer {text}"),
             TaskEvent::End(e) => format!("end {:?}", e.kind),
         })
         .collect()
@@ -1725,4 +1726,92 @@ fn a_hostile_name_cannot_fake_or_hide_the_question() {
     // Any script is kept as written.
     let name = "حذف الكل 東京 👨\u{200d}👩\u{200d}👧";
     assert!(asks(Effect::Input(InputEvent::Click(Button::Left)), &on(name)).contains(name));
+}
+
+/// Each round says something, calls something, or both, after a pause in which the user can type.
+struct Talking {
+    rounds: VecDeque<(u64, &'static str, Vec<RawCall>)>,
+    says: &'static str,
+}
+
+impl Engine for Talking {
+    async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+        let (pause, says, calls) = self.rounds.pop_front().unwrap_or_default();
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+        self.says = says;
+        Ok(calls)
+    }
+
+    fn take_text(&mut self) -> String {
+        self.says.into()
+    }
+
+    fn steerable(&self) -> bool {
+        true
+    }
+}
+
+fn talking(rounds: Vec<(u64, &'static str, Vec<RawCall>)>) -> (tempfile::TempDir, PathBuf, Shared) {
+    let engine = Talking {
+        rounds: rounds.into(),
+        says: "",
+    };
+    daemon_of(engine, false, highdive_core::Approvals::Dangerous)
+}
+
+/// The states and texts the bar was given, up to and including the first `last`.
+async fn statuses(
+    bar: &mut BufReader<highdive_core::Channel>,
+    last: &str,
+) -> Vec<(String, String)> {
+    let mut seen: Vec<(String, String)> = vec![];
+    while seen.last().is_none_or(|(state, _)| state != last) {
+        let mut line = String::new();
+        bar.read_line(&mut line).await.unwrap();
+        if let VoiceEvent::Status { state, text } = serde_json::from_str(&line).unwrap() {
+            seen.push((state, text));
+        }
+    }
+    seen
+}
+
+fn told<'a>(seen: &'a [(String, String)], wanted: &str) -> Vec<&'a str> {
+    let of = seen.iter().filter(|(state, _)| state == wanted);
+    of.map(|(_, text)| text.as_str()).collect()
+}
+
+/// A wait is where a task spends its longest time, so a question ends it early.
+#[tokio::test]
+async fn a_question_ends_a_wait_is_answered_and_the_task_finishes() {
+    let wait = call("wait_for_change", r#"{"timeout_ms":10000}"#);
+    let (_dir, path, _) = talking(vec![
+        (0, "", vec![wait]),
+        (0, "To reach 1000 points.", vec![]),
+        (0, "", vec![done()]),
+    ]);
+    let mut bar = subscribe(&path).await;
+    let first = asking(&path, "play");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let asked = Instant::now();
+    ask(&path, "what is your goal?", false).await;
+    let seen = statuses(&mut bar, "done").await;
+    assert!(asked.elapsed() < Duration::from_secs(5), "waited it out");
+    assert_eq!(told(&seen, "answer"), ["To reach 1000 points."]);
+    assert_eq!(first.await.unwrap().kind, EndKind::Done);
+}
+
+/// The message came too late for this reply: the reply is shown before the message runs.
+#[tokio::test]
+async fn a_reply_overtaken_by_a_late_message_is_still_shown() {
+    let (_dir, path, _) = talking(vec![
+        (500, "The first reply.", vec![]),
+        (0, "", vec![done()]),
+    ]);
+    let mut bar = subscribe(&path).await;
+    let first = asking(&path, "first");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ask(&path, "and another thing", false).await;
+    let seen = statuses(&mut bar, "done").await;
+    assert_eq!(told(&seen, "answer"), ["The first reply."]);
+    assert_eq!(first.await.unwrap().kind, EndKind::Done);
 }

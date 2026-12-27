@@ -41,11 +41,11 @@ Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive ty
 
 A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
-## Correcting a running task
+## Talking to a running task
 
-Type into the box or say it while the task runs.
+Type into the box or say it while the task runs: a correction, or a question such as "what are you doing?".
 
-The action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
+The action already running finishes, the queued ones are skipped and the model reads your words next; a wait for something on screen ends at once. It answers a question in the bar (and aloud when spoken replies are on) and the task goes on. To end the task, say so or stop it. If the task is already ending, your words run as the next request.
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
 

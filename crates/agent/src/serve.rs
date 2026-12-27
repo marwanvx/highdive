@@ -232,12 +232,14 @@ impl Link {
         let (approve, observe) = (self.clone(), self.clone());
         let progress = self.clone();
         let announce = self.clone();
+        let answer = self.clone();
         let remembered = self.remembered.clone();
         let attempted = self.text_attempted.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
             .with_text_dispatch(move || attempted.store(true, Ordering::Relaxed))
             .with_marker()
+            .with_answer(move |text| answer.event(TaskEvent::Answer { text: clip(text) }))
             .with_memory_notice(move |line| remembered.lock().unwrap().push(line))
             .with_supervisor(self.supervisor.clone())
             .with_announcement(move |preview| {
@@ -780,10 +782,10 @@ async fn serve_with_startup_sharing<S, F>(
                     )
                     && let Some(next) = supervisor.next_or_close()
                 {
-                    link.event(TaskEvent::Result {
-                        ok: true,
-                        text: clip(&describe(outcome).text),
-                    });
+                    let text = describe(outcome).text;
+                    if !text.trim().is_empty() {
+                        link.event(TaskEvent::Answer { text: clip(&text) });
+                    }
                     (request, recordings) = next;
                     continue;
                 }

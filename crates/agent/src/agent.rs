@@ -8,7 +8,10 @@ use crate::{
     stream::run_batch,
     supervisor::State,
 };
-use highdive_core::task::{Phase, Reply};
+use highdive_core::{
+    engine::ANSWER_SHOWN,
+    task::{Phase, Reply},
+};
 use std::{io, time::SystemTime};
 
 /// A safety ceiling on actions and on model turns, far above ordinary work: what normally ends a
@@ -168,6 +171,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 return Ok(end.unwrap_or_else(|| Outcome::Paused(NO_ANSWER.into())));
             }
             let (mut results, batch) = turn?;
+            let answered = self.tools.reply_over();
             self.tools.phase(Phase::Reply(Reply {
                 actions: batch.actions,
                 looks: batch.looks,
@@ -183,6 +187,12 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             }
             batch.keep_final_observation(&mut results);
             let Some(last) = results.last_mut() else {
+                // The reply only answered what the user sent: the task still stands.
+                if answered && round < self.rounds {
+                    self.engine.steer(ANSWER_SHOWN.into());
+                    input = Input::Results(Vec::new());
+                    continue;
+                }
                 self.tools.release_marks().await;
                 return Ok(self.tools.reply(self.engine.take_text()));
             };
@@ -199,6 +209,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 self.tools.phase(Phase::Correction);
                 self.engine.hear(recordings);
                 self.engine.steer(text);
+                self.tools.answering = true;
             }
             input = Input::Results(results);
         }

@@ -56,6 +56,8 @@ pub enum Chunk {
         id: String,
         name: String,
     },
+    /// What the model wrote to the user, ahead of the calls that follow it.
+    Text(String),
     /// A fragment of the argument JSON text, split anywhere.
     Args { index: usize, fragment: String },
     /// The turn ended cleanly. Only [`crate::stream::run_turn`] sends this, never an engine.
@@ -130,7 +132,14 @@ pub trait Engine: Send {
         out: Sender<Chunk>,
     ) -> impl Future<Output = io::Result<()>> + Send {
         async move {
-            for (index, call) in self.turn(tools, input).await?.into_iter().enumerate() {
+            let calls = self.turn(tools, input).await?;
+            let text = self.take_text();
+            if !text.is_empty() {
+                out.send(Chunk::Text(text))
+                    .await
+                    .map_err(|_| io::ErrorKind::BrokenPipe)?;
+            }
+            for (index, call) in calls.into_iter().enumerate() {
                 let start = Chunk::Start {
                     index,
                     id: call.id,

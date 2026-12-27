@@ -12,7 +12,9 @@ use crate::{
     supervisor::{State, Supervisor},
     tools::{catalogue, offering},
 };
-use highdive_core::engine::{EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec};
+use highdive_core::engine::{
+    ANSWER_SHOWN, EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec,
+};
 use highdive_core::{engine::codex::Codex, memory::Entry, recording::Recording};
 use serde_json::Value;
 use std::time::SystemTime;
@@ -128,6 +130,10 @@ pub struct Host<D> {
     /// counts the end of a reply is unknown, so every call stands alone.
     /// shortcut: the first reply of a session is judged per call, until a count has been seen.
     counted: bool,
+    /// Token counts still to come before the reply to the user's message is over.
+    answer_in: u8,
+    /// The last thing the model did was answer the user.
+    only_answered: bool,
     #[cfg(test)]
     first_call: Option<std::time::Instant>,
 }
@@ -145,6 +151,8 @@ impl<D: Desktop> Host<D> {
             looks: 0,
             reply: Batch::default(),
             counted: false,
+            answer_in: 0,
+            only_answered: false,
             #[cfg(test)]
             first_call: None,
         }
@@ -212,6 +220,12 @@ impl<D: Desktop> ToolHost for Host<D> {
             reply.looks = std::mem::take(&mut self.looks);
             self.counted |= reply.input.is_some();
             self.reply = Batch::default();
+            if self.answer_in > 0 {
+                self.answer_in -= 1;
+                if self.answer_in == 0 {
+                    self.tools.reply_over();
+                }
+            }
         }
         self.tools.phase(phase);
     }
@@ -246,11 +260,35 @@ impl<D: Desktop> ToolHost for Host<D> {
     fn added(&mut self) -> Option<(String, Vec<Recording>)> {
         let added = self.tools.supervisor().take_steer()?;
         self.tools.phase(highdive_core::task::Phase::Correction);
+        self.tools.answering = true;
+        // The next count is of the reply whose call is being answered, the one after it of the
+        // reply to these words. Without counts, the next message is taken as that reply.
+        self.answer_in = if self.counted { 2 } else { u8::MAX };
         Some(added)
     }
 
     fn add_later(&mut self, text: String, recordings: Vec<Recording>) {
+        self.tools.reply_over();
+        self.answer_in = 0;
         self.tools.supervisor().put_back(text, recordings);
+    }
+
+    fn said(&mut self, text: &str) {
+        self.tools.said(text);
+        // At most once for each message of the user.
+        if self.tools.reply_over() {
+            self.answer_in = 0;
+            self.only_answered = true;
+        }
+    }
+
+    fn carry_on(&mut self, _reply: &str) -> Option<String> {
+        let answered = std::mem::take(&mut self.only_answered);
+        (answered
+            && !self.finished()
+            && !self.tools.limited
+            && self.tools.supervisor().state() == State::Running)
+            .then(|| ANSWER_SHOWN.to_owned())
     }
 
     fn stopped(&self) -> impl Future<Output = ()> {
@@ -273,6 +311,7 @@ impl<D: Desktop> ToolHost for Host<D> {
             );
         }
         self.used += 1;
+        self.only_answered = false;
         let mut batch = std::mem::take(&mut self.reply);
         // Without a count `done` is still held to the call before it: it may be the same reply.
         if !self.counted && name != "done" {
@@ -327,6 +366,8 @@ where
     host.used = 0;
     host.actions = 0;
     host.looks = 0;
+    host.answer_in = 0;
+    host.only_answered = false;
     let captured = host.tools.frame().await.and_then(|image| {
         let caption = crate::engine::image_caption(image.width, image.height);
         image

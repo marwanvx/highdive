@@ -153,6 +153,7 @@ impl Trace {
                 return self.mark(format!("tool_error {}", cause(text)), elapsed);
             }
             TaskEvent::Risky { .. } => "risk_notice",
+            TaskEvent::Answer { .. } => "answer",
             TaskEvent::Approve { .. } => "approval",
             TaskEvent::Annotate { .. } => return,
             TaskEvent::End(e) => match e.kind {
@@ -549,7 +550,8 @@ pub enum VoiceEvent {
         id: u64,
         text: String,
     },
-    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or question.
+    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or
+    /// question; `answer` carries the agent's words while its task goes on.
     Status {
         state: String,
         text: String,
@@ -972,11 +974,17 @@ impl VoiceBus {
                 }
                 self.show(&event);
                 use crate::task::EndKind::{Asked, Done, Partial, Said};
-                if let TaskEvent::End(e) = &event
-                    && matches!(e.kind, Done | Asked | Partial | Said)
+                let spoken = match &event {
+                    TaskEvent::Answer { text } => Some(text),
+                    TaskEvent::End(e) if matches!(e.kind, Done | Asked | Partial | Said) => {
+                        Some(&e.text)
+                    }
+                    _ => None,
+                };
+                if let Some(text) = spoken
                     && let Some(speech) = &speech
                 {
-                    speech.say(Some(clip(&e.text)));
+                    speech.say(Some(clip(text)));
                 }
                 if !matches!(event, TaskEvent::Annotate { .. }) {
                     let mut line = serde_json::to_vec(&event)?;
@@ -1026,6 +1034,7 @@ impl VoiceBus {
             }
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
+            TaskEvent::Answer { text } => ("answer", text.clone()),
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.succeeded()) {
                 (Asked, _) => ("question", e.text.clone()),

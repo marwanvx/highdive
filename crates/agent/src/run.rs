@@ -415,6 +415,12 @@ pub struct Tools<D> {
     announce: Box<dyn FnMut(&Preview) + Send>,
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
+    /// Where the agent's words to the user go while a task runs.
+    answer: Option<Box<dyn Fn(&str) + Send>>,
+    /// A user message was handed to the model and its reply to it is due.
+    pub(crate) answering: bool,
+    /// Something of that reply was shown.
+    answered: bool,
     /// Ring the element an accessibility action operates, so the user sees where the agent acts.
     /// The user's pointer is never drawn over, hidden or replaced.
     marker: bool,
@@ -482,6 +488,9 @@ impl<D: Desktop> Tools<D> {
             approvals: highdive_core::Approvals::default(),
             announce: Box::new(|_| {}),
             drawn: false,
+            answer: None,
+            answering: false,
+            answered: false,
             marker: false,
             ring: false,
             aim: None,
@@ -501,6 +510,28 @@ impl<D: Desktop> Tools<D> {
 
     pub fn set_approvals(&mut self, mode: highdive_core::Approvals) {
         self.approvals = mode;
+    }
+
+    pub(crate) fn with_answer(mut self, answer: impl Fn(&str) + Send + 'static) -> Self {
+        self.answer = Some(Box::new(answer));
+        self
+    }
+
+    /// The model wrote `text`: shown only as the reply to something the user sent, never after a stop.
+    pub(crate) fn said(&mut self, text: &str) {
+        let text = text.trim();
+        if self.answering && !text.is_empty() && self.supervisor.state() != State::Stopped {
+            self.answered = true;
+            if let Some(answer) = &self.answer {
+                answer(text);
+            }
+        }
+    }
+
+    /// The reply to the user's message is over; true when the user was shown an answer.
+    pub(crate) fn reply_over(&mut self) -> bool {
+        self.answering = false;
+        std::mem::take(&mut self.answered)
     }
 
     pub(crate) fn with_progress(mut self, callback: impl Fn(Phase) + Send + 'static) -> Self {
@@ -611,6 +642,9 @@ impl<D: Desktop> Tools<D> {
         self.stuck = false;
         self.handed_back = false;
         self.quiet = false;
+        self.typing_on = false;
+        self.answering = false;
+        self.answered = false;
         self.started = Instant::now();
         self.last = None;
         self.frame_required = false;
@@ -2888,7 +2922,16 @@ impl<D: Desktop> Tools<D> {
                 let budget = limit.min(MAX_WAIT);
                 // The inner wait returns its own timed result; the outer guard only catches a hung capture.
                 let guard = budget + Duration::from_millis(500);
-                match tokio::time::timeout(guard, self.wait(budget)).await {
+                // Waiting changes nothing, so a message from the user ends it: the model reads it now.
+                let supervisor = self.supervisor.clone();
+                let waited = tokio::select! {
+                    biased;
+                    () = supervisor.messaged() => {
+                        return said("the wait ended early: the user sent a message");
+                    }
+                    waited = tokio::time::timeout(guard, self.wait(budget)) => waited,
+                };
+                match waited {
                     Ok(result) => result,
                     Err(_) if self.last.is_none() && self.frame_required => {
                         self.phase(Phase::CaptureTimeout);

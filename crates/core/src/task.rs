@@ -172,6 +172,11 @@ pub enum TaskEvent {
         ok: bool,
         text: String,
     },
+    /// The agent's words to the user while its task goes on. Only shown (and spoken): it answers
+    /// no prompt and changes nothing.
+    Answer {
+        text: String,
+    },
     /// The trusted prompt: the client answers with `approve` and this `id`, and silence is a no.
     Approve {
         text: String,

@@ -194,6 +194,13 @@ impl Supervisor {
         let _ = self.0.subscribe().wait_for(|state| wanted(*state)).await;
     }
 
+    /// Ready once the running task has something from the user to read.
+    pub async fn messaged(&self) {
+        while !self.has_steer() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// Ready when a request is likely to follow (see [`Supervisor::expect`]).
     pub async fn opened(&self) {
         self.3.notified().await;

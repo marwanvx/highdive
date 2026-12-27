@@ -369,6 +369,8 @@ impl Turn {
                 }
             }
             Chunk::Done => self.calls.values_mut().for_each(|p| p.complete = true),
+            // Shown as it arrives, by the consumer.
+            Chunk::Text(_) => {}
         }
         Ok(())
     }
@@ -433,6 +435,9 @@ pub(crate) async fn run_batch<E: Engine, D: Desktop>(
         let (mut turn, mut results, mut finished) = (Turn::default(), vec![], false);
         while let Some(chunk) = rx.recv().await {
             finished |= chunk == Chunk::Done;
+            if let Chunk::Text(text) = &chunk {
+                tools.said(text);
+            }
             turn.push(chunk)?;
             turn.run_ready(tools, &mut results).await;
         }

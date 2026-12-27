@@ -241,7 +241,8 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
         let chunks = stream(&mut engine, Input::Request("open youtube".into()))
             .await
             .unwrap();
-        assert_eq!(chunks[0], start(0, p.ids[0], "move"), "{name}");
+        let first = chunks.iter().find(|c| !matches!(c, Chunk::Text(_)));
+        assert_eq!(first, Some(&start(0, p.ids[0], "move")), "{name}");
         assert!(chunks.contains(&start(1, p.ids[1], "screenshot")), "{name}");
         let pieces = chunks
             .iter()
@@ -2313,4 +2314,130 @@ async fn openai_cache_writes_are_metered_apart_from_plain_input() {
         .unwrap();
     let t = engine.take_usage();
     assert_eq!((t.input, t.cached_input, t.cache_written), (50, 1000, 150));
+}
+
+/// One reply of a compatible endpoint: words, a call, or both.
+fn reply(text: &str, call: Option<(&str, &str)>) -> String {
+    let mut out = String::new();
+    let mut line = |delta: Value| {
+        out.push_str(&format!(
+            "data: {}\n",
+            json!({"choices": [{"delta": delta}]})
+        ));
+    };
+    if !text.is_empty() {
+        line(json!({"content": text}));
+    }
+    if let Some((name, args)) = call {
+        line(
+            json!({"tool_calls": [{"index": 0, "id": format!("id-{name}"),
+            "function": {"name": name, "arguments": args}}]}),
+        );
+    }
+    let end = if call.is_some() { "tool_calls" } else { "stop" };
+    out.push_str(&format!(
+        "data: {}\ndata: [DONE]\n",
+        json!({"choices": [{"delta": {}, "finish_reason": end}]})
+    ));
+    out
+}
+
+const DONE: (&str, &str) = ("done", r#"{"summary":"Reached 1000.","success":true}"#);
+const CLICK: (&str, &str) = ("do", r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#);
+
+/// A task during which the user asked something before the first call ran. Returns how it ended,
+/// what was shown to the user and what was sent.
+async fn asked(rounds: Vec<String>) -> (Outcome, Vec<String>, Vec<Value>) {
+    let http = Replay::new(rounds);
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let seen = answers.clone();
+    let tools = crate::run::Tools::new(fake::desktop().0, |_| std::future::ready(true))
+        .with_answer(move |text| seen.lock().unwrap().push(text.to_owned()));
+    let supervisor = tools.supervisor();
+    supervisor.open();
+    assert!(supervisor.steer("what is your goal?"));
+    let outcome = Agent::new(keyed(&providers()[3], http.clone()), tools)
+        .run("play to 1000 points")
+        .await
+        .unwrap();
+    let answers = answers.lock().unwrap().clone();
+    (outcome, answers, http.bodies())
+}
+
+fn done() -> Outcome {
+    Outcome::Done {
+        summary: "Reached 1000.".into(),
+        success: true,
+    }
+}
+
+#[tokio::test]
+async fn a_question_during_a_task_is_answered_and_the_task_goes_on() {
+    let (outcome, answers, bodies) = asked(vec![
+        reply("", Some(CLICK)),
+        reply("To reach 1000 points.", None),
+        reply("", Some(DONE)),
+    ])
+    .await;
+    assert_eq!(outcome, done());
+    assert_eq!(answers, ["To reach 1000 points."]);
+    let told = bodies[1].to_string();
+    assert!(told.contains("If it is a question") && told.contains("what is your goal?"));
+    let last = bodies[2]["messages"].as_array().unwrap();
+    let [.., answer, note] = &last[..] else {
+        panic!("{last:?}")
+    };
+    assert_eq!(answer["content"], "To reach 1000 points.");
+    assert_eq!(note["content"], highdive_core::engine::ANSWER_SHOWN);
+}
+
+#[tokio::test]
+async fn an_answer_beside_a_call_is_shown_and_later_words_are_not() {
+    let (outcome, answers, _) = asked(vec![
+        reply("", Some(CLICK)),
+        reply("To reach 1000.", Some(CLICK)),
+        reply("Clicking again.", Some(DONE)),
+    ])
+    .await;
+    assert_eq!(outcome, done());
+    assert_eq!(answers, ["To reach 1000."]);
+}
+
+#[tokio::test]
+async fn a_model_that_only_talks_still_ends() {
+    let (outcome, answers, bodies) = asked(vec![
+        reply("", Some(CLICK)),
+        reply("To reach 1000.", None),
+        reply("I would rather talk.", None),
+    ])
+    .await;
+    assert_eq!(outcome, Outcome::Said("I would rather talk.".into()));
+    assert_eq!(answers, ["To reach 1000."]);
+    assert_eq!(bodies.len(), 3);
+}
+
+#[tokio::test]
+async fn a_stop_wins_over_an_answer_on_its_way() {
+    struct Stops(Arc<Replay>, crate::supervisor::Supervisor);
+    impl Post for Stops {
+        fn post(
+            &self,
+            r: &Request,
+            data: &mut dyn FnMut(&str) -> io::Result<()>,
+        ) -> io::Result<()> {
+            if !self.0.sent.lock().unwrap().is_empty() {
+                self.1.stop();
+            }
+            self.0.post(r, data)
+        }
+    }
+    let http = Replay::new([reply("", Some(CLICK)), reply("To reach 1000.", None)]);
+    let tools = crate::run::Tools::new(fake::desktop().0, |_| std::future::ready(true))
+        .with_answer(|text| panic!("shown after a stop: {text}"));
+    let supervisor = tools.supervisor();
+    supervisor.open();
+    assert!(supervisor.steer("what is your goal?"));
+    let engine = keyed(&providers()[3], Arc::new(Stops(http, supervisor.clone())));
+    let outcome = Agent::new(engine, tools).run("play").await.unwrap();
+    assert_eq!(outcome, Outcome::Stopped);
 }

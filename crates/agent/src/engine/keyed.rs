@@ -16,7 +16,10 @@ use crate::{
 use highdive_core::providers::{self, Protocol, Provider};
 use highdive_core::recording::Recording;
 use highdive_core::task::{Phase, Reply, TaskEvent};
-use highdive_core::{ProviderConsent, Speed, engine::EngineError};
+use highdive_core::{
+    ProviderConsent, Speed,
+    engine::{ANSWER_SHOWN, EngineError, STEERED},
+};
 use highdive_desktop::coords::Limit;
 use serde_json::Value;
 use std::{
@@ -302,6 +305,8 @@ pub(crate) struct Round {
     pub calls: Vec<RawCall>,
     pub text: String,
     pub raw: Vec<Value>,
+    /// How much of `text` was passed on.
+    told: usize,
     pub done: bool,
     /// The reply was cut off; reported once the usage that follows has been read.
     pub cut: Option<io::Error>,
@@ -315,6 +320,7 @@ impl Round {
         name: &str,
         emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
     ) -> io::Result<usize> {
+        self.tell(emit)?;
         let index = self.calls.len();
         self.calls.push(RawCall {
             id: id.into(),
@@ -327,6 +333,16 @@ impl Round {
             name: name.into(),
         })?;
         Ok(index)
+    }
+
+    /// Pass on what the model wrote so far: ahead of a call, so it is read before the call runs.
+    fn tell(&mut self, emit: &mut dyn FnMut(Chunk) -> io::Result<()>) -> io::Result<()> {
+        let new = &self.text[self.told..];
+        if !new.trim().is_empty() {
+            emit(Chunk::Text(new.to_owned()))?;
+            self.told = self.text.len();
+        }
+        Ok(())
     }
 
     pub fn args(
@@ -453,7 +469,7 @@ impl State {
             }
             let next = self.history[1..]
                 .iter()
-                .position(|m| matches!(m, Msg::User(t, _) if !t.starts_with(STEERED)));
+                .position(|m| matches!(m, Msg::User(t, _) if !follows(t)));
             self.history
                 .drain(..next.map_or(self.history.len(), |at| at + 1));
         }
@@ -492,7 +508,7 @@ impl State {
                 let spare = self.history.len().saturating_sub(MAX_HISTORY);
                 if let Some(start) = self.history[..spare]
                     .iter()
-                    .rposition(|m| matches!(m, Msg::User(t, _) if !t.starts_with(STEERED)))
+                    .rposition(|m| matches!(m, Msg::User(t, _) if !follows(t)))
                 {
                     self.history.drain(..start);
                 }
@@ -547,9 +563,16 @@ impl State {
                     })
                     .map(res)
                     .collect::<io::Result<Vec<_>>>()?;
-                self.history.push(Msg::Results(rs));
+                // None follow a reply that had no call.
+                if !rs.is_empty() {
+                    self.history.push(Msg::Results(rs));
+                }
                 if let Some(text) = self.steer.take() {
-                    let text = format!("{STEERED}\n{text}");
+                    let text = if text == ANSWER_SHOWN {
+                        text
+                    } else {
+                        format!("{STEERED}\n{text}")
+                    };
                     self.history.push(Msg::User(text, None));
                     self.attach_heard();
                 }
@@ -559,7 +582,10 @@ impl State {
     }
 }
 
-const STEERED: &str = "[The user sent this while you were working]";
+/// Whether a user message of the history belongs to the task before it rather than starting one.
+fn follows(text: &str) -> bool {
+    text.starts_with(STEERED) || text == ANSWER_SHOWN
+}
 
 fn res(r: ToolResult) -> io::Result<Res> {
     let mut text = r.text;
@@ -696,6 +722,7 @@ fn round(
             "the provider's stream ended before the turn was complete",
         ));
     }
+    state.round.tell(emit)?;
     let r = std::mem::take(&mut state.round);
     state.reply = Reply {
         first_ms,
@@ -936,7 +963,7 @@ impl Engine for Keyed {
                         args: String::new(),
                     }),
                     Chunk::Args { index, fragment } => calls[index].args.push_str(&fragment),
-                    Chunk::Done => {}
+                    Chunk::Text(_) | Chunk::Done => {}
                 }
             }
             calls

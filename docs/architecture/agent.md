@@ -85,7 +85,9 @@ Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor 
 
 ### Corrections
 
-Text typed or spoken while a task runs joins it: queued calls are skipped and the text follows their results. With Codex it is a `turn/steer` sent just before the result of the call that is running; a CLI that refuses it gets the text as the next request. See [control.md](control.md).
+Text typed or spoken while a task runs joins it: queued calls are skipped and the text follows their results, after a line telling the model to answer a question and carry on. A `wait_for_change` in progress ends early. With Codex it is a `turn/steer` sent just before the result of the call that is running; a CLI that refuses it gets the text as the next request. See [control.md](control.md).
+
+What the model writes in its reply to that text is shown at once as an `answer`, also beside calls; other text beside calls is not shown. A reply to it with no call does not end the task: the model is told its words were shown and to go on, once for each message of the user. An `answer` is only displayed and spoken; it answers no prompt and changes no setting or policy.
 
 A spoken request without a transcript ([voice](voice.md#decoders)) travels the same path as typed text, with the same consent, queue, stop, spend cap and approval policy. It corrects a running task only if that task's model hears, else it waits its turn. Spoken words, with or without a transcript, do not deny the open prompt as a typed correction does. A model hears if it is `gpt-6.3-astra` with an OpenAI key, or listed with audio in the ChatGPT plan's model list; otherwise nothing is sent and the task says what to change.
 
