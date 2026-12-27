@@ -45,6 +45,7 @@ impl<D: Desktop> Tools<D> {
             )
             .await?;
         let outcome = self.desktop.set(authorized, &reach.item).await;
+        self.inputs += 1;
         self.input_at = Some(VerificationTime::now());
         Ok(outcome)
     }

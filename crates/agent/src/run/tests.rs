@@ -3297,6 +3297,65 @@ fn a_key_reads_as_its_keycap() {
     }
 }
 
+/// Image coordinates of a box the size of a checkbox, at the spot the tests click.
+const TOGGLE: (u32, u32) = (100, 100);
+
+fn toggled(on: bool) -> Image {
+    let mut image = flat(Some((700, 500)));
+    for y in TOGGLE.1 - 6..TOGGLE.1 + 6 {
+        let at = ((y * 1280 + TOGGLE.0 - 6) * 3) as usize;
+        image.bgr[at..at + 36].fill(if on { 255 } else { 90 });
+    }
+    image
+}
+
+/// What a toggle costs: the frames change only under our pointer, as soon as the input is sent.
+#[tokio::test(start_paused = true)]
+async fn a_change_under_our_pointer_is_seen_and_a_quiet_one_still_waits() {
+    for (tool, args, text, quiet_text) in [
+        ("click", r#"{"at":{"x":100,"y":100}}"#, "clicked", "clicked"),
+        (
+            "scroll",
+            r#"{"direction":"down","at":{"x":100,"y":100}}"#,
+            "scroll sent; only the spot",
+            "scroll sent, but nothing moved",
+        ),
+    ] {
+        for changes in [true, false] {
+            let (mut t, s) = tools(true);
+            *s.fixture.lock().unwrap() = Some(toggled(false));
+            assert!(run_async(&mut t, "screenshot", "{}").await.ok);
+            let app = s.clone();
+            tokio::spawn(async move {
+                while app
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|e| matches!(e, InputEvent::Move { .. }))
+                {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                *app.fixture.lock().unwrap() = Some(toggled(changes));
+            });
+            let began = VerificationTime::now();
+            let r = run_async(&mut t, tool, args).await;
+            let took = began.elapsed();
+            eprintln!("{tool} changes={changes} took {took:?}: {}", r.text);
+            let expected = if changes { text } else { quiet_text };
+            assert!(r.ok && r.text.starts_with(expected), "{}", r.text);
+            if changes {
+                assert!(
+                    took < STEP_SETTLE + QUIET + Duration::from_millis(150),
+                    "{tool} {took:?}"
+                );
+            } else {
+                assert!(took >= SETTLE_MAX, "{tool} {took:?}");
+            }
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn our_pointer_is_not_taken_for_something_covering_the_next_step() {
     // Two clicks on one spot, with something light there that a mask would turn black.

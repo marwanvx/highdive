@@ -395,6 +395,12 @@ pub struct Tools<D> {
     unreceived: bool,
     /// When the agent last sent input; only a window that takes focus soon after is adopted.
     input_at: Option<VerificationTime>,
+    /// Inputs that can change what is shown (pointer motion is not one), and how many there were
+    /// when `last` was taken.
+    inputs: u64,
+    looked: u64,
+    /// The last settle saw a change only under Highdive's own pointer.
+    under_only: bool,
     /// The view a group's replace must still show if it has to type after all.
     late: Option<Image>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
@@ -470,6 +476,9 @@ impl<D: Desktop> Tools<D> {
             launch_unfocused: false,
             unreceived: false,
             input_at: None,
+            inputs: 0,
+            looked: 0,
+            under_only: false,
             late: None,
             shown_window: None,
             elements: Elements::default(),
@@ -989,8 +998,10 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
+        let motion = matches!(event, InputEvent::Move { .. });
         let authorized = self.authorize_input(target, event, at, on, false).await?;
         let sent = self.desktop.dispatch(authorized).await;
+        self.inputs += u64::from(!motion);
         self.input_at = Some(VerificationTime::now());
         sent.map_err(|e| e.to_string())
     }
@@ -1004,6 +1015,7 @@ impl<D: Desktop> Tools<D> {
             .authorize_input(Target::Element, event, spot, on, true)
             .await?;
         let sent = self.desktop.operate(authorized, &reach.item).await;
+        self.inputs += 1;
         self.input_at = Some(VerificationTime::now());
         match sent {
             Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(false),
@@ -1420,6 +1432,7 @@ impl<D: Desktop> Tools<D> {
         self.show(target);
         let image = view.image.clone();
         self.last = Some(view);
+        self.looked = self.inputs;
         self.watch.saw(self.shown_window, &image);
         Ok((format!("changed {}", stamp(self)), Some(image)))
     }
@@ -1758,6 +1771,7 @@ impl<D: Desktop> Tools<D> {
             Some(_) => Phase::CaptureFailed,
         });
         let view = result.inspect_err(|_| self.invalidate_view())?;
+        self.looked = self.inputs;
         Ok(&self.last.insert(view).image)
     }
 
@@ -1842,6 +1856,46 @@ impl<D: Desktop> Tools<D> {
         sample
     }
 
+    /// Whether what lies under our pointer differs from the view the model last saw. That view is the
+    /// only clean picture from before: the samples mask that box, which is where a toggle changes.
+    async fn changed_under(&mut self, end: VerificationTime) -> bool {
+        // Only a view with no earlier input since shows what this input did there.
+        if self.inputs != self.looked + 1 {
+            return false;
+        }
+        let (Some((x, y)), Some(view)) = (self.own_pointer, &self.last) else {
+            return false;
+        };
+        let before = view.ordinary().clone();
+        let (w, h) = (f64::from(before.width) - 1., f64::from(before.height) - 1.);
+        let (Ok(a), Ok(b)) = (
+            self.desktop.locate(0., 0.).await,
+            self.desktop.locate(w, h).await,
+        ) else {
+            return false;
+        };
+        let (sx, sy) = ((b.0 - a.0) / w, (b.1 - a.1) / h);
+        // Twice the box: a scaled screen draws the pointer, and hides it from samples, that much larger.
+        let (left, top, width, height) = overlay::POINTER_BOX;
+        let under = Region {
+            x: (f64::from(x + 2 * left) - a.0) / sx,
+            y: (f64::from(y + 2 * top) - a.1) / sy,
+            w: f64::from(2 * width) / sx,
+            h: f64::from(2 * height) / sy,
+        };
+        self.hide_own_pointer(true).await;
+        let now = sample_before(end.max(VerificationTime::now() + STALL), self.baseline()).await;
+        self.hide_own_pointer(false).await;
+        let Some(Some(now)) = now else {
+            return false;
+        };
+        (before.width, before.height) == (now.width, now.height)
+            && before
+                .crop(&under)
+                .zip(now.crop(&under))
+                .is_some_and(|(before, now)| before.changed(&now, &[]))
+    }
+
     async fn ocr(&mut self, area: Area) -> Option<String> {
         self.observe().await.ok()?;
         // The pointer rests on what was just operated, which may be what is read.
@@ -1870,6 +1924,7 @@ impl<D: Desktop> Tools<D> {
         ignore: &[Region],
         dispatched: VerificationTime,
     ) -> Result<bool, String> {
+        self.under_only = false;
         let Some(before) = before.as_ref() else {
             return Ok(true);
         };
@@ -1887,6 +1942,8 @@ impl<D: Desktop> Tools<D> {
             end
         };
         let mut moved: Option<(Image, VerificationTime)> = None;
+        // A step between others stops at STEP_SETTLE anyway: looking would only cost it time.
+        let mut look = !self.quiet && !self.typing_on;
         loop {
             if self.supervisor.state() != State::Running {
                 return Err(INTERRUPTED.into());
@@ -1908,9 +1965,19 @@ impl<D: Desktop> Tools<D> {
                 _ => break,
             };
             // Any visible change counts as an effect; only a sizeable one restarts the wait.
+            if self.under_only && before.changed(&now, ignore) {
+                self.under_only = false;
+            }
             match &moved {
                 None if before.changed(&now, ignore) => {
                     moved = Some((now, VerificationTime::now()));
+                }
+                None if look && dispatched.elapsed() >= STEP_SETTLE => {
+                    look = false;
+                    if self.changed_under(end).await {
+                        self.under_only = true;
+                        moved = Some((now, VerificationTime::now()));
+                    }
                 }
                 Some((last, _)) if last.share_changed(&now) >= MOVING => {
                     moved = Some((now, VerificationTime::now()));
@@ -2773,7 +2840,12 @@ impl<D: Desktop> Tools<D> {
                 let settled = self.settle(&before, &[], VerificationTime::now()).await;
                 self.release_pointer().await;
                 // Between steps the wait is too short to tell.
-                if settled? || self.quiet {
+                let moved = settled?;
+                if moved && self.under_only && !self.quiet {
+                    said(
+                        "scroll sent; only the spot under the pointer changed (a highlight, or a small value there): look before scrolling again",
+                    )
+                } else if moved || self.quiet {
                     said("scrolled")
                 } else {
                     said(
