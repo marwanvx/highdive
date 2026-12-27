@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Drawings on a scaled screen on X11 and Windows are now where they should be.
 - The "Teach me" switch is gone. Ask to be shown how to do something and Highdive points it out; an old `teach_me` line in your settings file is ignored.
 - Ask a question while a task runs: the answer appears at once and the task goes on.
 - The conversation is no longer forgotten after a stop, a lost connection, a busy provider or a change of model (where the provider allows it), and lasts two hours of quiet instead of 15 minutes. When a new one has to start, Highdive says so.

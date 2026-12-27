@@ -52,8 +52,25 @@ Window {
         return Qt.point(v * v * s.x + 2 * v * u * bx + u * u * s.tx, v * v * s.y + 2 * v * u * by + u * u * s.ty)
     }
 
+    // The daemon speaks in the screen's own pixels. Qt keeps each screen's corner there and scales from it.
+    function toScreen(x, y) {
+        for (const s of Qt.application.screens) {
+            const f = s.devicePixelRatio
+            if (x >= s.virtualX && x < s.virtualX + s.width * f && y >= s.virtualY && y < s.virtualY + s.height * f)
+                return { x: Math.round(s.virtualX + (x - s.virtualX) / f), y: Math.round(s.virtualY + (y - s.virtualY) / f), f: f }
+        }
+        return { x: x, y: y, f: 1 }
+    }
+
+    function scaled(s) {
+        const at = toScreen(s.x, s.y), out = Object.assign({}, s, { x: at.x, y: at.y })
+        if (s.w !== undefined) Object.assign(out, { w: Math.round(s.w / at.f), h: Math.round(s.h / at.f) })
+        if (s.tx !== undefined) Object.assign(out, { tx: toScreen(s.tx, s.ty).x, ty: toScreen(s.tx, s.ty).y })
+        return out
+    }
+
     function show(json, seconds) {
-        const list = JSON.parse(json)
+        const list = JSON.parse(json).map(scaled)
         const boxes = list.map(box)
         if (boxes.length > 0) {
             const x0 = Math.min(...boxes.map(b => b.x)), y0 = Math.min(...boxes.map(b => b.y))

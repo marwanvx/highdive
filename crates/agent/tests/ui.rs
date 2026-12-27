@@ -429,6 +429,30 @@ fn annotations_are_drawn_click_through_and_masked_out_of_model_frames() {
     let _ = &ui.daemon;
 }
 
+/// The daemon speaks in the screen's own pixels: a drawing lands there on a scaled screen too.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_drawing_lands_on_its_pixels_on_a_scaled_screen() {
+    let mut ui = Ui::start_with("", &[("QT_SCALE_FACTOR", "2")]);
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Annotate {
+        shapes: vec![Shape::Highlight {
+            x: 100,
+            y: 100,
+            w: 50,
+            h: 20,
+        }],
+        seconds: 60,
+    });
+    let drawing = until("a drawing", || window(&c, root, "Highdive overlay"));
+    // Around 100..150, with a little margin.
+    let g = whole(&c, drawing);
+    assert!(
+        (60..=100).contains(&g.0) && (150..=190).contains(&(g.0 + g.2 as i16)),
+        "{g:?}"
+    );
+}
+
 /// The part of the window in use (its input shape), or all of it.
 fn geometry(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
     let whole = whole(c, w);
