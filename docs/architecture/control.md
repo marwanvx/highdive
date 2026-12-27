@@ -8,7 +8,7 @@ The daemon is the one place where requests, answers and stop signals meet. The C
 
 On Windows the channel is a named pipe whose descriptor lets in only the current user, never from another computer. Claiming its name keeps a second daemon out, and a client sends nothing until it has checked that its own user owns the pipe. The protocol is the same ([linux/ipc.rs](../../crates/core/src/linux/ipc.rs), [windows/ipc.rs](../../crates/core/src/windows/ipc.rs)).
 
-Messages are one JSON object per line. A request line must fit in 4096 bytes and arrive within 30 s. Only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
+Messages are one JSON object per line. A request or correction holds at most 8000 characters (`MAX_REQUEST_CHARS`), and the first line of a message from a client, long enough for that in any script, arrives within 30 s; past 32 unread corrections the next one waits as a request. Every other line, and each one the daemon sends, fits in 4096 bytes; only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
 
 | `command` | Fields | Reply |
 |---|---|---|

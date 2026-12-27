@@ -106,7 +106,9 @@ impl Supervisor {
     /// Hand a correction to the running task; false when none takes it.
     pub fn steer(&self, text: &str) -> bool {
         let mut typed = self.typed();
-        typed.mail.as_mut().map(|m| m.push(text.into())).is_some()
+        // Past this many unread ones it waits its turn: a client cannot fill the memory.
+        let mail = typed.mail.as_mut().filter(|m| m.len() < 32);
+        mail.map(|m| m.push(text.into())).is_some()
     }
 
     pub fn has_steer(&self) -> bool {

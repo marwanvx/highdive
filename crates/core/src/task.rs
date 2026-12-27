@@ -196,6 +196,13 @@ pub enum TaskEvent {
     End(Ended),
 }
 
+/// The longest request or correction, in characters of any script.
+pub const MAX_REQUEST_CHARS: usize = 8000;
+
+/// The longest line a client may send: every character of a request as JSON's longest escape
+/// (`\u0000`, six bytes), and room for the fields around it.
+pub const MAX_REQUEST_FRAME: usize = MAX_REQUEST_CHARS * 6 + 1024;
+
 /// Longest text of a line, in characters and in bytes as JSON writes it, so that a frame always
 /// fits the 4096-byte limit whatever the script.
 pub const MAX_LINE_TEXT: usize = 1000;

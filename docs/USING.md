@@ -37,7 +37,7 @@ For "my browser", Highdive uses your default browser and its open window. Name a
 
 ## Typing
 
-Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive type`. The first time, your desktop may ask you to allow the shortcut. If you refuse, it asks again only for another shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. It takes up to 1000 characters.
+Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive type`. The first time, your desktop may ask you to allow the shortcut. If you refuse, it asks again only for another shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. A request takes up to 8000 characters.
 
 A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
