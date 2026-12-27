@@ -414,7 +414,6 @@ Window {
 
     Overlay {
         id: marks
-        transientParent: null
         reduced: !bar.animations
     }
 

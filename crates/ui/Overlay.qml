@@ -5,25 +5,24 @@ import QtQuick
 // pointer (an empty input region), so clicks go through to the app below. They draw themselves as a hand
 // would. Highdive's own pointer is a second such window. Coordinates arrive in the screen's own pixels and
 // both match gnome-extension/overlay.js.
-Window {
+//
+// Both windows are children of a plain Item, not of each other: Qt 6.4 keeps a nested Window hidden until its
+// surrounding Window shows, and the drawings' window is hidden whenever there is no drawing.
+Item {
     id: overlay
-    title: "Highdive overlay"
-    flags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
-         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-         | (Qt.platform.os === "windows" ? Qt.Tool : 0)
-    color: "transparent"
+    visible: false
+    width: 0
+    height: 0
     property bool reduced: false
-    // Drawn shapes: {kind, x, y, w, h | tx, ty | text}. Empty hides the window.
+    // Drawn shapes: {kind, x, y, w, h | tx, ty | text}. Empty hides the drawings' window.
     property var shapes: []
     readonly property color stroke: "#ff7a3d"
     readonly property real head: 18
-    visible: shapes.length > 0
-    // What the shapes cover, set with them: the window is no bigger (a transparent window is black without a compositor).
+    readonly property int overlayFlags: Qt.FramelessWindowHint | Qt.X11BypassWindowManagerHint
+         | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+         | (Qt.platform.os === "windows" ? Qt.Tool : 0)
+    // What the shapes cover, set with them: the drawings' window is no bigger (a transparent window is black without a compositor).
     property rect area: Qt.rect(0, 0, 0, 0)
-    x: area.x
-    y: area.y
-    width: area.width
-    height: area.height
     property real grow: 1
     NumberAnimation { id: drawing; target: overlay; property: "grow"; from: 0; to: 1; duration: 480; easing.type: Easing.InOutSine }
 
@@ -96,6 +95,102 @@ Window {
         } else clear.stop()
     }
 
+    // The drawings' window, separate from the pointer's below.
+    Window {
+        id: draw
+        title: "Highdive overlay"
+        transientParent: null
+        flags: overlay.overlayFlags
+        color: "transparent"
+        visible: overlay.shapes.length > 0
+        x: overlay.area.x
+        y: overlay.area.y
+        width: overlay.area.width
+        height: overlay.area.height
+
+        Repeater {
+            model: overlay.shapes
+            delegate: Item {
+                id: item
+                required property var modelData
+                readonly property rect place: overlay.box(modelData)
+                readonly property bool line: modelData.kind === "circle" || modelData.kind === "arrow"
+                x: place.x - overlay.area.x
+                y: place.y - overlay.area.y
+                width: place.width
+                height: place.height
+
+                Rectangle {
+                    visible: item.modelData.kind === "highlight"
+                    width: parent.width * overlay.grow
+                    height: parent.height
+                    color: Qt.rgba(overlay.stroke.r, overlay.stroke.g, overlay.stroke.b, 0.34)
+                }
+
+                Rectangle {
+                    visible: item.modelData.kind === "text"
+                    anchors.fill: parent
+                    radius: 14
+                    opacity: overlay.grow
+                    color: "#f008080b"
+                    Text {
+                        x: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        font.pixelSize: 22
+                        font.bold: true
+                        color: "white"
+                        textFormat: Text.PlainText
+                        text: item.modelData.text ?? ""
+                    }
+                }
+
+                Canvas {
+                    id: canvas
+                    anchors.fill: parent
+                    visible: item.line
+                    Connections {
+                        target: overlay
+                        enabled: item.line
+                        function onGrowChanged() { canvas.requestPaint() }
+                    }
+                    onPaint: {
+                        const c = getContext("2d"), s = item.modelData, steps = Math.max(1, Math.round(64 * overlay.grow))
+                        const point = i => { const p = overlay.at(s, i / 64); return [p.x - item.place.x, p.y - item.place.y] }
+                        c.clearRect(0, 0, width, height)
+                        c.lineCap = "round"
+                        c.lineJoin = "round"
+                        // A soft glow first: it keeps the line readable on any background.
+                        c.beginPath()
+                        c.moveTo(...point(0))
+                        for (let i = 1; i <= steps; i++) c.lineTo(...point(i))
+                        c.lineWidth = 12
+                        c.strokeStyle = Qt.rgba(overlay.stroke.r, overlay.stroke.g, overlay.stroke.b, 0.2)
+                        c.stroke()
+                        c.strokeStyle = overlay.stroke
+                        // Pressure: light at the start, full in the middle, lifted at the end.
+                        for (let i = 1; i <= steps; i++) {
+                            const u = i / 64
+                            c.lineWidth = 4 * (0.5 + 0.5 * Math.min(1, u * 4) * (u > 0.72 ? 1.4 - u * 0.55 : 1))
+                            c.beginPath()
+                            c.moveTo(...point(i - 1))
+                            c.lineTo(...point(i))
+                            c.stroke()
+                        }
+                        if (s.kind !== "arrow" || overlay.grow < 1) return
+                        const tip = point(64), before = point(57.6), a = Math.atan2(tip[1] - before[1], tip[0] - before[0])
+                        c.lineWidth = 4
+                        c.beginPath()
+                        for (const side of [-1, 1]) {
+                            c.moveTo(...tip)
+                            c.lineTo(tip[0] - overlay.head * Math.cos(a + side * 0.5), tip[1] - overlay.head * Math.sin(a + side * 0.5))
+                        }
+                        c.stroke()
+                    }
+                }
+            }
+        }
+    }
+
     // Highdive's own pointer: it shows where the agent acts and never touches the system's, which stays on
     // top of it. Its tip is exactly at the spot; the body leans out to the right of a system arrow.
     // Without a compositor the daemon sends no pointer: this window's clear parts would be black.
@@ -104,7 +199,7 @@ Window {
         id: own
         title: "Highdive pointer"
         transientParent: null
-        flags: overlay.flags
+        flags: overlay.overlayFlags
         color: "transparent"
         // Room around the tip for the click ring and the shadow (overlay::POINTER_BOX).
         readonly property int left: 24
@@ -121,8 +216,6 @@ Window {
         x: Math.round(tipX) - left
         y: Math.round(tipY) - left
         visible: up && !hidden
-        // Older Qt (6.4) does not paint a Canvas that was created in a hidden window when the window shows.
-        onVisibleChanged: if (visible) face.requestPaint()
         onRingChanged: face.requestPaint()
 
         function cue(c) {
@@ -180,7 +273,6 @@ Window {
         Canvas {
             id: face
             anchors.fill: parent
-            onAvailableChanged: if (available && own.visible) requestPaint()
             onPaint: {
                 const c = getContext("2d"), t = own.left
                 c.reset()
@@ -230,87 +322,5 @@ Window {
     Timer {
         id: clear
         onTriggered: overlay.show("[]", 0)
-    }
-
-    Repeater {
-        model: overlay.shapes
-        delegate: Item {
-            id: item
-            required property var modelData
-            readonly property rect place: overlay.box(modelData)
-            readonly property bool line: modelData.kind === "circle" || modelData.kind === "arrow"
-            x: place.x - overlay.area.x
-            y: place.y - overlay.area.y
-            width: place.width
-            height: place.height
-
-            Rectangle {
-                visible: item.modelData.kind === "highlight"
-                width: parent.width * overlay.grow
-                height: parent.height
-                color: Qt.rgba(overlay.stroke.r, overlay.stroke.g, overlay.stroke.b, 0.34)
-            }
-
-            Rectangle {
-                visible: item.modelData.kind === "text"
-                anchors.fill: parent
-                radius: 14
-                opacity: overlay.grow
-                color: "#f008080b"
-                Text {
-                    x: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.pixelSize: 22
-                    font.bold: true
-                    color: "white"
-                    textFormat: Text.PlainText
-                    text: item.modelData.text ?? ""
-                }
-            }
-
-            Canvas {
-                id: canvas
-                anchors.fill: parent
-                visible: item.line
-                Connections {
-                    target: overlay
-                    enabled: item.line
-                    function onGrowChanged() { canvas.requestPaint() }
-                }
-                onPaint: {
-                    const c = getContext("2d"), s = item.modelData, steps = Math.max(1, Math.round(64 * overlay.grow))
-                    const point = i => { const p = overlay.at(s, i / 64); return [p.x - item.place.x, p.y - item.place.y] }
-                    c.clearRect(0, 0, width, height)
-                    c.lineCap = "round"
-                    c.lineJoin = "round"
-                    // A soft glow first: it keeps the line readable on any background.
-                    c.beginPath()
-                    c.moveTo(...point(0))
-                    for (let i = 1; i <= steps; i++) c.lineTo(...point(i))
-                    c.lineWidth = 12
-                    c.strokeStyle = Qt.rgba(overlay.stroke.r, overlay.stroke.g, overlay.stroke.b, 0.2)
-                    c.stroke()
-                    c.strokeStyle = overlay.stroke
-                    // Pressure: light at the start, full in the middle, lifted at the end.
-                    for (let i = 1; i <= steps; i++) {
-                        const u = i / 64
-                        c.lineWidth = 4 * (0.5 + 0.5 * Math.min(1, u * 4) * (u > 0.72 ? 1.4 - u * 0.55 : 1))
-                        c.beginPath()
-                        c.moveTo(...point(i - 1))
-                        c.lineTo(...point(i))
-                        c.stroke()
-                    }
-                    if (s.kind !== "arrow" || overlay.grow < 1) return
-                    const tip = point(64), before = point(57.6), a = Math.atan2(tip[1] - before[1], tip[0] - before[0])
-                    c.lineWidth = 4
-                    c.beginPath()
-                    for (const side of [-1, 1]) {
-                        c.moveTo(...tip)
-                        c.lineTo(tip[0] - overlay.head * Math.cos(a + side * 0.5), tip[1] - overlay.head * Math.sin(a + side * 0.5))
-                    }
-                    c.stroke()
-                }
-            }
-        }
     }
 }
