@@ -8,7 +8,7 @@ The daemon is the one place where requests, answers and stop signals meet. The C
 
 On Windows the channel is a named pipe whose descriptor lets in only the current user, never from another computer. Claiming its name keeps a second daemon out, and a client sends nothing until it has checked that its own user owns the pipe. The protocol is the same ([linux/ipc.rs](../../crates/core/src/linux/ipc.rs), [windows/ipc.rs](../../crates/core/src/windows/ipc.rs)).
 
-Messages are one JSON object per line. A request line must fit in 4096 bytes and arrive within 30 s. Only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
+Messages are one JSON object per line. A request or correction holds at most 8000 characters (`MAX_REQUEST_CHARS`), and the first line of a message from a client, long enough for that in any script, arrives within 30 s; past 32 unread corrections the next one waits as a request. Every other line, and each one the daemon sends, fits in 4096 bytes; only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
 
 | `command` | Fields | Reply |
 |---|---|---|
@@ -28,7 +28,7 @@ Messages are one JSON object per line. A request line must fit in 4096 bytes and
 
 ## Tasks
 
-`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
+`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `answer` (the agent's words while its task goes on), `waiting`, `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
 
 One task runs and one request may wait behind it. A further one ends as `failed` with "The agent is busy", so background noise cannot queue stale commands. A client that hangs up stops its own task only. A queued request whose client hangs up never runs.
 
@@ -73,7 +73,7 @@ A task also stops when its client disconnects or the provider changes, and pause
 
 A stop covers the requests already queued: each records the stop count when queued and does not start if it has moved. A stop with nothing running does not carry over to the next request. A hang-up leaves the count alone, so queued requests survive it.
 
-Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, Codex gets `turn/interrupt`, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop is dropped and its session rebuilt. The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
+Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, Codex gets `turn/interrupt`, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop (150 ms with Codex, which has to confirm the interrupt) is dropped and its session rebuilt ([what is kept](agent.md#the-conversation)). The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
 
 ## Bar events
 
@@ -86,7 +86,7 @@ Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting appro
 | `heard` | A transcript or local command result (`done`) |
 | `retry` | Nothing may act. Empty text means audio was lost; otherwise it is what was heard. |
 | `speecherror`, `talktimedout` | Local speech problem, talk key held too long |
-| `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed` |
+| `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed`; `answer` carries the agent's words while its task goes on; `waiting` says what only the user can do before it goes on, and with an empty text that the wait is over |
 | `approval` | The open prompt; id 0 closes it |
 | `annotate` | Shapes for the overlay |
 | `open` | Show Settings or the text box |

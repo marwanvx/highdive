@@ -130,6 +130,7 @@ Window {
     })
     property var tiers: []
     property int maxInstructions: 4000
+    property int maxRequest: 8000
     // Why the last change was refused, or a field validation message.
     property string problem: ""
 
@@ -352,6 +353,7 @@ Window {
         environmentKeyInBar = snapshot.environment_key_available
         tiers = snapshot.tiers
         maxInstructions = snapshot.max_instructions
+        maxRequest = snapshot.max_request
         // Hidden, it asks neither the keyring nor the provider for anything.
         if (visible) {
             syncKeyState()

@@ -27,7 +27,10 @@ fn show(event: &TaskEvent) {
         TaskEvent::Call { text } | TaskEvent::Risky { text } => println!("> {}", plain(text)),
         TaskEvent::Result { ok: true, text } => println!("  {}", plain(text)),
         TaskEvent::Result { ok: false, text } => println!("  failed: {}", plain(text)),
-        TaskEvent::Progress { .. }
+        TaskEvent::Answer { text } => println!("{}", plain(text)),
+        TaskEvent::Waiting { text } if !text.is_empty() => println!("{}", plain(text)),
+        TaskEvent::Waiting { .. }
+        | TaskEvent::Progress { .. }
         | TaskEvent::Approve { .. }
         | TaskEvent::Annotate { .. }
         | TaskEvent::End(_) => {}
@@ -62,7 +65,11 @@ pub fn run(request: &str) -> io::Result<bool> {
                 }
             }
             EndKind::Done | EndKind::Said => {
-                println!("{}", plain(&end.text));
+                if end.text.is_empty() {
+                    eprintln!("The model returned an empty reply.");
+                } else {
+                    println!("{}", plain(&end.text));
+                }
                 return Ok(end.succeeded());
             }
             kind => {

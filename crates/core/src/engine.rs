@@ -32,6 +32,16 @@ pub struct ToolOutput {
     pub image: Option<Image>,
 }
 
+/// Goes before what the user sent while a task ran. A question must not end or derail the task.
+pub const STEERED: &str = "[The user sent this while you were working. If it is a question, answer it in a sentence or two in the same reply as your next action, and carry on. If it changes the task, follow it.]";
+
+/// Follows a reply that only answered the user, so that the task goes on.
+pub const ANSWER_SHOWN: &str = "[Your words were shown to the user. The task still stands: go on with it. Call done only if it is finished or the user wanted it to end.]";
+
+/// Follows a reply with no words and no call, which is asked for once more.
+pub const EMPTY_REPLY: &str =
+    "[Your last reply was empty. Answer the user, take the next step, or call done.]";
+
 /// The registry side. `call` must pass the action-safety executor before any effect.
 pub trait ToolHost {
     fn progress(&mut self, _phase: crate::task::Phase) {}
@@ -62,6 +72,15 @@ pub trait ToolHost {
 
     /// The engine could not add it to this turn.
     fn add_later(&mut self, _text: String, _recordings: Vec<crate::recording::Recording>) {}
+
+    /// Something the model wrote to the user during the turn.
+    fn said(&mut self, _text: &str) {}
+
+    /// The turn ended with `reply`: what to say to the model in a further turn, if the task must
+    /// go on.
+    fn carry_on(&mut self, _reply: &str) -> Option<String> {
+        None
+    }
 
     /// Ready once the user stopped the task. An engine that is waiting for the model must then give
     /// the turn up instead of waiting for a reply that may never come.

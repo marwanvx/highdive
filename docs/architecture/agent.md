@@ -68,7 +68,9 @@ There is no small action budget, because long tasks are legitimate. [Progress](.
 
 ### The conversation
 
-A keyed engine keeps one conversation across requests. A request that comes more than 15 minutes after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
+A keyed engine keeps one conversation across requests, in memory only. A request that comes more than two hours after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works.
+
+A session that is replaced, after a task had to be dropped or because settings changed, hands its conversation to the new one (`Keyed::past`, `resume`). It is taken only with the same protocol, server address and key, never with a deleted or edited memory in it, and with another model only on Anthropic and compatible servers, without what the first model signed or heard. The round that was dropped may still be reading its reply: the state is not locked while the provider writes. An error keeps the conversation only if the same history may be sent again (no network, timeout, rate limit, 5xx, a cut-off reply); any other would repeat. A Codex thread is kept after a turn that failed, unless the context is full. It lives in the Codex process, so a change of model or instructions, or a stop not confirmed within 150 ms, starts another. Whenever a conversation is lost, the next reply says so and why. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
 
 ### Facts sent with a request
 
@@ -85,7 +87,9 @@ Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor 
 
 ### Corrections
 
-Text typed or spoken while a task runs joins it: queued calls are skipped and the text follows their results. With Codex it is a `turn/steer` sent just before the result of the call that is running; a CLI that refuses it gets the text as the next request. See [control.md](control.md).
+Text typed or spoken while a task runs joins it: queued calls are skipped and the text follows their results, after a line telling the model to answer a question and carry on. A `wait_for_change` in progress ends early. With Codex it is a `turn/steer` sent just before the result of the call that is running; a CLI that refuses it gets the text as the next request. See [control.md](control.md).
+
+What the model writes in its reply to that text is shown at once as an `answer`, also beside calls; other text beside calls is not shown. A reply to it with no call does not end the task: the model is told its words were shown and to go on, once for each message of the user. An `answer` is only displayed and spoken; it answers no prompt and changes no setting or policy.
 
 A spoken request without a transcript ([voice](voice.md#decoders)) travels the same path as typed text, with the same consent, queue, stop, spend cap and approval policy. It corrects a running task only if that task's model hears, else it waits its turn. Spoken words, with or without a transcript, do not deny the open prompt as a typed correction does. A model hears if it is `gpt-6.3-astra` with an OpenAI key, or listed with audio in the ChatGPT plan's model list; otherwise nothing is sent and the task says what to change.
 
@@ -125,7 +129,7 @@ A session (engine and desktop) is built on the first request and reused while en
 
 [keyed.rs](../../crates/agent/src/engine/keyed.rs) speaks OpenAI Responses (`store: false`), Anthropic Messages, Gemini streaming and OpenAI-compatible chat completions. A listed provider's address comes from the table, never from config.toml; your own server needs a model id and an API root (HTTPS unless on this computer). The key never follows a redirect, a saved key of your own server is stored with its origin, and it is removed from error text.
 
-They send text, still images and, for a model that hears, the user's recording. There is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see or call tools are left out, newest first where it gives dates. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
+They send text, still images and, for a model that hears, the user's recording. There is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see, call tools or chat are left out and counted for the picker (`Models::note`), newest first where it gives dates. Google's listing does not say which models answer only the Live or Interactions API, so its ids with `live` in the name are left out too. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
 
 A call that arrived only partly never runs. A failed connection, a 502, 503 or 529, or a stream cut before its first event is retried a few times. A provider that does not start answering, or goes silent, is asked once more. If it stays silent the task pauses with its conversation kept, so "continue" tries again. Nothing is repeated once data arrived. Timeouts grow on slow machines.
 

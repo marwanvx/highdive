@@ -404,14 +404,12 @@ fn main() -> ExitCode {
             .and_then(|rt| rt.block_on(highdive_agent::live::models()));
         return match listed {
             Ok(models) => {
-                for id in models.ids {
+                for id in &models.ids {
                     println!("{id}");
                 }
                 // The settings page shows this beside the list.
-                if models.unknown {
-                    eprintln!(
-                        "highdive: models: The provider does not say which of these can see pictures and use tools."
-                    );
+                if let Some(note) = models.note() {
+                    eprintln!("highdive: models: {note}");
                 }
                 ExitCode::SUCCESS
             }

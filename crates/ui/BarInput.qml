@@ -20,8 +20,7 @@ Window {
     signal composing(bool open)
     property double renewed: 0
     // The longest request, in characters.
-    // shortcut: a copy of highdive-core's limit on a typed request; use its shared constant once it exports one.
-    readonly property int longest: 8000
+    required property int longest
     // Text was cut to that length, which is said rather than done silently.
     property bool cut: false
     // One line is 50 high; up to six lines it grows with its words, then they scroll.

@@ -153,7 +153,8 @@ impl Wire for Responses {
                     round.args(index, item["arguments"].as_str().unwrap_or_default(), emit)?;
                 }
             }
-            "response.output_text.delta" => {
+            // A refusal is the model's reply to the user too.
+            "response.output_text.delta" | "response.refusal.delta" => {
                 round.text.push_str(v["delta"].as_str().unwrap_or_default())
             }
             end @ ("response.completed" | "response.incomplete" | "response.failed") => {
@@ -179,7 +180,7 @@ impl Wire for Responses {
                         let why = v["response"]["incomplete_details"]["reason"]
                             .as_str()
                             .unwrap_or("unknown");
-                        return Err(io::Error::other(format!(
+                        round.cut = Some(io::Error::other(format!(
                             "the response was cut off ({why})"
                         )));
                     }

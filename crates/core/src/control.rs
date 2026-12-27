@@ -3,7 +3,7 @@ use crate::{
     ipc,
     recording::{MAX_WAV, Recording, VOICE_REQUEST},
     supervisor::Supervisor,
-    task::{Answer, Ended, Job, Phase, TaskEvent, clip},
+    task::{Answer, Ended, Job, MAX_REQUEST_CHARS, MAX_REQUEST_FRAME, Phase, TaskEvent, clip},
     timeline::Timeline,
 };
 use serde::{Deserialize, Serialize};
@@ -153,6 +153,8 @@ impl Trace {
                 return self.mark(format!("tool_error {}", cause(text)), elapsed);
             }
             TaskEvent::Risky { .. } => "risk_notice",
+            TaskEvent::Answer { .. } => "answer",
+            TaskEvent::Waiting { .. } => "waiting",
             TaskEvent::Approve { .. } => "approval",
             TaskEvent::Annotate { .. } => return,
             TaskEvent::End(e) => match e.kind {
@@ -303,7 +305,8 @@ async fn handle(
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     loop {
-        let line = timeout(Duration::from_secs(30), read_line(&mut reader)).await??;
+        let request = read_bounded_line(&mut reader, MAX_REQUEST_FRAME as u64);
+        let line = timeout(Duration::from_secs(30), request).await??;
         let timing;
         let reply = match serde_json::from_slice::<Request>(&line) {
             Ok(Request::Subscribe {}) => return events.forward(reader, writer).await,
@@ -322,6 +325,8 @@ async fn handle(
             }
             Ok(Request::Stop {}) => events.halt(false),
             Ok(Request::Pause {}) => events.halt(true),
+            Ok(Request::Ask { request }) if too_long(&request) => TOO_LONG,
+            Ok(Request::Say { text, .. }) if too_long(&text) => TOO_LONG,
             Ok(Request::Ask { request }) => {
                 // While a task runs, stop words and corrections are taken as from the bar.
                 let routed = (events.running.load(Ordering::SeqCst) > 0).then(|| {
@@ -411,6 +416,21 @@ async fn handle(
         writer.write_all(reply.as_bytes()).await?;
     }
 }
+
+fn too_long(text: &str) -> bool {
+    text.chars().count() > MAX_REQUEST_CHARS
+}
+
+/// Refused before anything is sent: the daemon would refuse it too.
+fn fits(text: &str) -> io::Result<()> {
+    if too_long(text) {
+        let why = format!("too long: at most {MAX_REQUEST_CHARS} characters");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    Ok(())
+}
+
+const TOO_LONG: &str = "{\"event\":\"end\",\"kind\":\"failed\",\"text\":\"That is too long: a request can have at most 8000 characters.\",\"success\":false}\n";
 
 const RUNNING: &str = "{\"status\":\"running\"}\n";
 
@@ -549,7 +569,9 @@ pub enum VoiceEvent {
         id: u64,
         text: String,
     },
-    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or question.
+    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or
+    /// question; `answer` carries the agent's words while its task goes on, and `waiting` what the
+    /// task waits for the user to do (empty once that is over).
     Status {
         state: String,
         text: String,
@@ -972,11 +994,17 @@ impl VoiceBus {
                 }
                 self.show(&event);
                 use crate::task::EndKind::{Asked, Done, Partial, Said};
-                if let TaskEvent::End(e) = &event
-                    && matches!(e.kind, Done | Asked | Partial | Said)
+                let spoken = match &event {
+                    TaskEvent::Answer { text } => Some(text),
+                    TaskEvent::End(e) if matches!(e.kind, Done | Asked | Partial | Said) => {
+                        Some(&e.text)
+                    }
+                    _ => None,
+                };
+                if let Some(text) = spoken
                     && let Some(speech) = &speech
                 {
-                    speech.say(Some(clip(&e.text)));
+                    speech.say(Some(clip(text)));
                 }
                 if !matches!(event, TaskEvent::Annotate { .. }) {
                     let mut line = serde_json::to_vec(&event)?;
@@ -1026,13 +1054,18 @@ impl VoiceBus {
             }
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
+            TaskEvent::Answer { text } => ("answer", text.clone()),
+            TaskEvent::Waiting { text } => ("waiting", text.clone()),
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.succeeded()) {
                 (Asked, _) => ("question", e.text.clone()),
                 (Partial, _) => ("partial", e.text.clone()),
                 (Done, true) => ("done", e.text.clone()),
                 (Said, true) => ("done", e.text.clone()),
-                (Said, false) => ("failed", "The model returned an empty reply.".into()),
+                (Said, false) => (
+                    "failed",
+                    "The model returned an empty reply. Try again or choose another model.".into(),
+                ),
                 (Paused, _) => ("paused", e.text.clone()),
                 (Stopped, _) => ("stopped", e.text.clone()),
                 _ => ("failed", e.text.clone()),
@@ -1272,17 +1305,12 @@ pub async fn ask_at(
     mut on_event: impl FnMut(&TaskEvent),
     mut approve: impl FnMut(&str) -> Option<bool>,
 ) -> io::Result<Ended> {
+    fits(request)?;
     let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&Request::Ask {
         request: request.into(),
     })?;
     line.push(b'\n');
-    if line.len() > 4096 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "request too long",
-        ));
-    }
     stream.write_all(&line).await?;
     let mut reader = BufReader::new(stream);
     loop {
@@ -1353,14 +1381,12 @@ pub async fn say_recording_at(
 }
 
 async fn say_from_at(path: &Path, text: &str, context: InputContext) -> io::Result<Said> {
+    fits(text)?;
     let mut line = serde_json::to_vec(&Request::Say {
         text: text.into(),
         context,
     })?;
     line.push(b'\n');
-    if line.len() > 4096 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "text too long"));
-    }
     send_request(path, &line).await
 }
 
@@ -1868,6 +1894,46 @@ mod tests {
             let after: Vec<_> = said.try_iter().filter_map(|(_, _, text)| text).collect();
             assert_eq!(after, spoken);
         }
+    }
+
+    #[tokio::test]
+    async fn a_request_of_any_script_is_taken_whole_up_to_the_limit() {
+        assert!(TOO_LONG.contains(&MAX_REQUEST_CHARS.to_string()));
+        // Plain, four bytes in UTF-8, and JSON's longest escape.
+        for c in ["a", "😀", "\u{1}"] {
+            let events = bus();
+            let (jobs, mut taken) = mpsc::unbounded_channel();
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let serving = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs));
+            let (reader, mut writer) = tokio::io::split(client);
+            let mut reader = BufReader::new(reader);
+            let ask = |request: String| {
+                let mut line = serde_json::to_vec(&Request::Ask { request }).unwrap();
+                line.push(b'\n');
+                line
+            };
+            let over = ask(c.repeat(MAX_REQUEST_CHARS + 1));
+            writer.write_all(&over).await.unwrap();
+            assert_eq!(
+                read_line(&mut reader).await.unwrap(),
+                TOO_LONG.as_bytes(),
+                "{c:?}"
+            );
+            let whole = c.repeat(MAX_REQUEST_CHARS);
+            writer.write_all(&ask(whole.clone())).await.unwrap();
+            let job = timeout(Duration::from_secs(5), taken.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(job.request, whole, "{c:?}");
+            serving.abort();
+        }
+        let long = "x".repeat(MAX_REQUEST_CHARS + 1);
+        let nowhere = Path::new("/nonexistent/highdive.sock");
+        let refused = ask_at(nowhere, &long, |_| {}, |_| None).await.unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        let refused = say_at(nowhere, &long).await.unwrap_err();
+        assert!(refused.to_string().contains("8000"), "{refused}");
     }
 
     async fn typed(

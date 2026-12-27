@@ -250,7 +250,7 @@ impl Wire for Messages {
                 if let Some(reason @ ("max_tokens" | "model_context_window_exceeded")) =
                     v["delta"]["stop_reason"].as_str()
                 {
-                    return Err(io::Error::other(format!(
+                    round.cut = Some(io::Error::other(format!(
                         "the response was cut off ({reason})"
                     )));
                 }

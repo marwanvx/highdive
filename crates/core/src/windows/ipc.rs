@@ -479,7 +479,8 @@ mod tests {
         // A frame over the limit ends the connection.
         runtime().block_on(async {
             let mut client = connect(&path).await.unwrap();
-            client.write_all(&[b' '; 4096]).await.unwrap();
+            let endless = [b' '; crate::task::MAX_REQUEST_FRAME];
+            client.write_all(&endless).await.unwrap();
             let mut byte = [0];
             let read = timeout(Duration::from_secs(10), client.read(&mut byte)).await;
             assert!(matches!(read.unwrap(), Ok(0) | Err(_)));

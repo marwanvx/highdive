@@ -106,7 +106,9 @@ impl Supervisor {
     /// Hand a correction to the running task; false when none takes it.
     pub fn steer(&self, text: &str) -> bool {
         let mut typed = self.typed();
-        typed.mail.as_mut().map(|m| m.push(text.into())).is_some()
+        // Past this many unread ones it waits its turn: a client cannot fill the memory.
+        let mail = typed.mail.as_mut().filter(|m| m.len() < 32);
+        mail.map(|m| m.push(text.into())).is_some()
     }
 
     pub fn has_steer(&self) -> bool {
@@ -192,6 +194,13 @@ impl Supervisor {
     async fn reached(&self, wanted: impl Fn(State) -> bool) {
         // An error means every sender is gone, and this holds one.
         let _ = self.0.subscribe().wait_for(|state| wanted(*state)).await;
+    }
+
+    /// Ready once the running task has something from the user to read.
+    pub async fn messaged(&self) {
+        while !self.has_steer() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Ready when a request is likely to follow (see [`Supervisor::expect`]).

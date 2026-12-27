@@ -41,13 +41,21 @@ Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive ty
 
 A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
-## Correcting a running task
+## Talking to a running task
 
-Type into the box or say it while the task runs.
+Type into the box or say it while the task runs: a correction, or a question such as "what are you doing?".
 
-The action already running finishes, the queued ones are skipped and the model reads your words next. If the task is already ending, they run as the next request.
+The action already running finishes, the queued ones are skipped and the model reads your words next; a wait for something on screen ends at once. It answers a question in the bar (and aloud when spoken replies are on) and the task goes on. To end the task, say so or stop it. If the task is already ending, your words run as the next request.
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
+
+## The conversation
+
+Highdive remembers the conversation while it runs, so "continue" or "no, the other one" works. It keeps nothing on disk.
+
+It survives a stop, a lost connection, a busy provider and changes to approvals, limits or pointer speed. With an API key it also survives new custom instructions, and another model of Anthropic or of an OpenAI-compatible server.
+
+A new one starts when you change the provider, server or key, turn sharing off, edit or delete a memory, or change a model that cannot read another's work; after an error that would repeat; and after two quiet hours that followed a finished task. With the ChatGPT plan, a change of model or instructions or a stop that Codex does not confirm also starts one. The next reply says "This is a new conversation" and why.
 
 ## Approving
 
@@ -111,7 +119,7 @@ Turn on **Teach me** in Settings to have Highdive point at what you should do wi
 
 ## Custom instructions
 
-**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose with every conversation, from your next request, which starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
+**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose, from your next request. With the ChatGPT plan (Codex) that request starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
 
 ## Memory
 
@@ -131,7 +139,7 @@ What differs from the rest of this page:
 
 - Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
 - The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works once a voice model is chosen.
-- While an administrator window, a permission prompt or the lock screen is in front, the bar says it is waiting. The task goes on when you are back in another window. Double Escape does not work over an administrator window; use Stop.
+- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. Windows does not let Highdive control an app that runs as administrator: start that app without administrator rights if Highdive should work in it. Double Escape does not work over an administrator window; use Stop.
 - Highdive does not act on a picture taken before you last typed or clicked; it looks again.
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
 - Reading text inside pictures needs Tesseract (`winget install UB-Mannheim.TesseractOCR`), then `highdive setup ocr download`.

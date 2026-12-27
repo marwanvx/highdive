@@ -232,7 +232,9 @@ fn rejects_oversized_frame_without_dispatch() {
     client
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    client.write_all(&[b' '; 4096]).unwrap();
+    client
+        .write_all(&[b' '; highdive_core::task::MAX_REQUEST_FRAME])
+        .unwrap();
     assert_eq!(client.read(&mut [0]).unwrap(), 0);
 }
 

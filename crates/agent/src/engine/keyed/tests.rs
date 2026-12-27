@@ -241,7 +241,8 @@ async fn every_provider_streams_its_calls_and_replays_the_conversation() {
         let chunks = stream(&mut engine, Input::Request("open youtube".into()))
             .await
             .unwrap();
-        assert_eq!(chunks[0], start(0, p.ids[0], "move"), "{name}");
+        let first = chunks.iter().find(|c| !matches!(c, Chunk::Text(_)));
+        assert_eq!(first, Some(&start(0, p.ids[0], "move")), "{name}");
         assert!(chunks.contains(&start(1, p.ids[1], "screenshot")), "{name}");
         let pieces = chunks
             .iter()
@@ -1375,8 +1376,17 @@ fn the_provider_message_comes_through_and_a_bad_key_is_permission_denied() {
     assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
     assert!(e.to_string().contains("401") && e.to_string().contains("Incorrect API key"));
     let e = http::answer(429, "slow down");
-    assert_eq!(e.kind(), io::ErrorKind::Other);
+    assert_eq!(e.kind(), TRANSIENT);
     assert!(e.to_string().contains("slow down"));
+    // A request the provider will refuse again must not stay in the conversation.
+    assert!(!transient(&http::answer(400, "bad history")));
+    for (event, again) in [
+        (json!({"error": {"type": "overloaded_error"}}), true),
+        (json!({"error": {"code": 429}}), true),
+        (json!({"error": {"type": "invalid_request_error"}}), false),
+    ] {
+        assert_eq!(transient(&failure(&event)), again, "{event}");
+    }
 }
 
 #[test]
@@ -1711,8 +1721,12 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
     let gemini = serde_json::json!({"models": [
         {"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
+        {"name": "models/gemini-live-1", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-lively", "supportedGenerationMethods": ["generateContent"]},
     ]});
-    assert_eq!(super::listed(&gemini).ids, ["gemini-x"]);
+    let gemini = super::listed(&gemini);
+    assert_eq!(gemini.ids, ["gemini-lively", "gemini-x"]);
+    assert_eq!(gemini.hidden.not_chat, 2);
     assert!(
         super::listed(&serde_json::json!({"error": "x"}))
             .ids
@@ -1735,7 +1749,12 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
         {"id": "no-tools", "type": "chat", "modalities": {"input": ["image/png"]}, "capabilities": {"tools": {"supported": false}}},
         {"id": "judge", "type": "decision"},
     ]});
-    assert_eq!(super::listed(&opencode).ids, ["sees"]);
+    let opencode = super::listed(&opencode);
+    assert_eq!(opencode.ids, ["sees"]);
+    assert_eq!(
+        opencode.note().unwrap(),
+        "Models not shown: 2 (1 without tools, 1 not for chat). You can still type an id."
+    );
     // Anthropic says only which see pictures, DeepSeek only what each takes: tools stay unknown.
     let anthropic = serde_json::json!({"data": [
         {"id": "sees", "type": "model", "capabilities": {"image_input": {"supported": true}}},
@@ -2072,7 +2091,7 @@ async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
     let cases: [(usize, &str, &str); 5] = [
         (
             2,
-            r#"data: {"candidates":[{"content":{"parts":[{"text":"half"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#,
+            r#"data: {"candidates":[{"content":{"parts":[]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#,
             "MAX_TOKENS",
         ),
         (
@@ -2093,7 +2112,7 @@ async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
         // The usage of a compatible endpoint follows the chunk that says the reply was cut.
         (
             3,
-            r#"data: {"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}
+            r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}
 data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":7}}
 data: [DONE]"#,
             "length",
@@ -2313,4 +2332,369 @@ async fn openai_cache_writes_are_metered_apart_from_plain_input() {
         .unwrap();
     let t = engine.take_usage();
     assert_eq!((t.input, t.cached_input, t.cache_written), (50, 1000, 150));
+}
+
+/// One reply of a compatible endpoint: words, a call, or both.
+fn reply(text: &str, call: Option<(&str, &str)>) -> String {
+    let mut out = String::new();
+    let mut line = |delta: Value| {
+        out.push_str(&format!(
+            "data: {}\n",
+            json!({"choices": [{"delta": delta}]})
+        ));
+    };
+    if !text.is_empty() {
+        line(json!({"content": text}));
+    }
+    if let Some((name, args)) = call {
+        line(
+            json!({"tool_calls": [{"index": 0, "id": format!("id-{name}"),
+            "function": {"name": name, "arguments": args}}]}),
+        );
+    }
+    let end = if call.is_some() { "tool_calls" } else { "stop" };
+    out.push_str(&format!(
+        "data: {}\ndata: [DONE]\n",
+        json!({"choices": [{"delta": {}, "finish_reason": end}]})
+    ));
+    out
+}
+
+const DONE: (&str, &str) = ("done", r#"{"summary":"Reached 1000.","success":true}"#);
+const CLICK: (&str, &str) = ("do", r#"{"steps":[{"op":"click","at":{"x":100,"y":60}}]}"#);
+
+/// A task during which the user asked something before the first call ran. Returns how it ended,
+/// what was shown to the user and what was sent.
+async fn asked(rounds: Vec<String>) -> (Outcome, Vec<String>, Vec<Value>) {
+    let http = Replay::new(rounds);
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let seen = answers.clone();
+    let tools = crate::run::Tools::new(fake::desktop().0, |_| std::future::ready(true))
+        .with_answer(move |text| seen.lock().unwrap().push(text.to_owned()));
+    let supervisor = tools.supervisor();
+    supervisor.open();
+    assert!(supervisor.steer("what is your goal?"));
+    let outcome = Agent::new(keyed(&providers()[3], http.clone()), tools)
+        .run("play to 1000 points")
+        .await
+        .unwrap();
+    let answers = answers.lock().unwrap().clone();
+    (outcome, answers, http.bodies())
+}
+
+fn done() -> Outcome {
+    Outcome::Done {
+        summary: "Reached 1000.".into(),
+        success: true,
+    }
+}
+
+#[tokio::test]
+async fn a_question_during_a_task_is_answered_and_the_task_goes_on() {
+    let (outcome, answers, bodies) = asked(vec![
+        reply("", Some(CLICK)),
+        reply("To reach 1000 points.", None),
+        reply("", Some(DONE)),
+    ])
+    .await;
+    assert_eq!(outcome, done());
+    assert_eq!(answers, ["To reach 1000 points."]);
+    let told = bodies[1].to_string();
+    assert!(told.contains("If it is a question") && told.contains("what is your goal?"));
+    let last = bodies[2]["messages"].as_array().unwrap();
+    let [.., answer, note] = &last[..] else {
+        panic!("{last:?}")
+    };
+    assert_eq!(answer["content"], "To reach 1000 points.");
+    assert_eq!(note["content"], highdive_core::engine::ANSWER_SHOWN);
+}
+
+#[tokio::test]
+async fn an_answer_beside_a_call_is_shown_and_later_words_are_not() {
+    let (outcome, answers, _) = asked(vec![
+        reply("", Some(CLICK)),
+        reply("To reach 1000.", Some(CLICK)),
+        reply("Clicking again.", Some(DONE)),
+    ])
+    .await;
+    assert_eq!(outcome, done());
+    assert_eq!(answers, ["To reach 1000."]);
+}
+
+#[tokio::test]
+async fn a_model_that_only_talks_still_ends() {
+    let (outcome, answers, bodies) = asked(vec![
+        reply("", Some(CLICK)),
+        reply("To reach 1000.", None),
+        reply("I would rather talk.", None),
+    ])
+    .await;
+    assert_eq!(outcome, Outcome::Said("I would rather talk.".into()));
+    assert_eq!(answers, ["To reach 1000."]);
+    assert_eq!(bodies.len(), 3);
+}
+
+#[tokio::test]
+async fn a_stop_wins_over_an_answer_on_its_way() {
+    struct Stops(Arc<Replay>, crate::supervisor::Supervisor);
+    impl Post for Stops {
+        fn post(
+            &self,
+            r: &Request,
+            data: &mut dyn FnMut(&str) -> io::Result<()>,
+        ) -> io::Result<()> {
+            if !self.0.sent.lock().unwrap().is_empty() {
+                self.1.stop();
+            }
+            self.0.post(r, data)
+        }
+    }
+    let http = Replay::new([reply("", Some(CLICK)), reply("To reach 1000.", None)]);
+    let tools = crate::run::Tools::new(fake::desktop().0, |_| std::future::ready(true))
+        .with_answer(|text| panic!("shown after a stop: {text}"));
+    let supervisor = tools.supervisor();
+    supervisor.open();
+    assert!(supervisor.steer("what is your goal?"));
+    let engine = keyed(&providers()[3], Arc::new(Stops(http, supervisor.clone())));
+    let outcome = Agent::new(engine, tools).run("play").await.unwrap();
+    assert_eq!(outcome, Outcome::Stopped);
+}
+
+#[tokio::test]
+async fn an_empty_reply_is_asked_for_once_more_and_left_out_of_the_conversation() {
+    for (second, said) in [("Here you are.", "Here you are."), ("", "")] {
+        // Reasoning alone: hidden, so never shown as the answer.
+        let thought = json!({"choices": [{"delta": {"reasoning_content": "secret thought"},
+            "finish_reason": "stop"}]});
+        let empty = format!("data: {thought}\ndata: [DONE]\n");
+        let next = if second.is_empty() {
+            empty.clone()
+        } else {
+            reply(second, None)
+        };
+        let http = Replay::new([empty, next]);
+        let tools = crate::run::Tools::new(fake::desktop().0, |_| std::future::ready(true));
+        let outcome = Agent::new(keyed(&providers()[3], http.clone()), tools)
+            .run("what is the time?")
+            .await
+            .unwrap();
+        assert_eq!(outcome, Outcome::Said(said.into()));
+        let bodies = http.bodies();
+        assert_eq!(bodies.len(), 2);
+        let sent = bodies[1]["messages"].as_array().unwrap();
+        assert!(sent.iter().all(|m| m["role"] != "assistant"), "{sent:?}");
+        assert_eq!(
+            sent.last().unwrap()["content"],
+            highdive_core::engine::EMPTY_REPLY
+        );
+    }
+}
+
+#[tokio::test]
+async fn words_that_were_cut_short_or_refused_are_shown() {
+    let line = |v: Value| format!("data: {v}\n");
+    let lines = |all: &[Value]| all.iter().cloned().map(line).collect::<String>();
+    let cut = |engine: &str, text: &str| match engine {
+        "openai" => lines(&[
+            json!({"type": "response.output_text.delta", "delta": text}),
+            json!({"type": "response.incomplete", "response":
+                {"incomplete_details": {"reason": "max_output_tokens"}}}),
+        ]),
+        "anthropic" => lines(&[
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": text}}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}),
+            json!({"type": "message_stop"}),
+        ]),
+        "gemini" => line(
+            json!({"candidates": [{"content": {"parts": [{"text": text}]},
+            "finishReason": "MAX_TOKENS"}]}),
+        ),
+        _ => {
+            line(json!({"choices": [{"delta": {"content": text}, "finish_reason": "length"}]}))
+                + "data: [DONE]\n"
+        }
+    };
+    for p in providers() {
+        let mut engine = keyed(&p, Replay::new([cut(p.engine, "Half a story")]));
+        stream(&mut engine, Input::Request("tell".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            engine.take_text(),
+            "(This reply was cut off.) Half a story",
+            "{}",
+            p.engine
+        );
+    }
+    let refusal = lines(&[
+        json!({"type": "response.refusal.delta", "delta": "I will not."}),
+        json!({"type": "response.completed", "response": {}}),
+    ]);
+    let chat = line(json!({"choices": [{"delta": {"refusal": "I will not."},
+        "finish_reason": "stop"}]}))
+        + "data: [DONE]\n";
+    for (p, round) in [(0, refusal), (3, chat)] {
+        let mut engine = keyed(&providers()[p], Replay::new([round]));
+        stream(&mut engine, Input::Request("do it".into()))
+            .await
+            .unwrap();
+        assert_eq!(engine.take_text(), "I will not.");
+    }
+}
+
+/// A provider that goes on writing until it is told to finish.
+struct Endless {
+    started: std::sync::mpsc::Sender<()>,
+    finish: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Post for Endless {
+    fn post(&self, _: &Request, _: &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+        self.started.send(()).unwrap();
+        let _ = self
+            .finish
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_round_hands_its_conversation_on_while_the_provider_still_writes() {
+    let (started, waiting) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel();
+    let endless = Endless {
+        started,
+        finish: Mutex::new(finished),
+    };
+    let p = &providers()[3];
+    let mut old = keyed(p, Arc::new(endless));
+    tokio::select! {
+        _ = stream(&mut old, Input::Request("open the report".into())) => panic!("it ended"),
+        () = async {
+            while waiting.try_recv().is_err() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    let asked = Instant::now();
+    let past = old.past();
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "waited for the dropped round"
+    );
+    finish.send(()).unwrap();
+
+    let http = Replay::new([reply("Done.", None)]);
+    let mut new = keyed(p, http.clone());
+    assert!(new.resume(past));
+    stream(&mut new, Input::Request("continue".into()))
+        .await
+        .unwrap();
+    let body = http.bodies()[0].to_string();
+    assert!(
+        body.contains("open the report") && body.contains("continue"),
+        "{body}"
+    );
+    assert!(body.contains("was interrupted"), "{body}");
+}
+
+#[test]
+fn a_conversation_goes_only_where_it_was_made_for() {
+    let spoken = |engine: &mut Keyed| {
+        let mut state = engine.state.lock().unwrap();
+        state
+            .begin(Input::Request("the secret plan".into()))
+            .unwrap();
+        state.history.push(Msg::Model(Model {
+            text: "Noted.".into(),
+            calls: vec![],
+            raw: vec![json!({"reasoning_content": "bound to its model"})],
+        }));
+    };
+    let make = |engine: &str, model: &str, url: Option<&str>, key: &str| {
+        let consent = ProviderConsent {
+            engine: engine.into(),
+            model: Some(model.into()),
+            base_url: url.map(Into::into),
+        };
+        Keyed::with_transport(&consent, Key::new(key), "Use the tools.", Replay::new([])).unwrap()
+    };
+    let server = Some("https://llm.example/v1");
+    let from = ("compatible", "a", server, SECRET);
+    for (to, taken) in [
+        (from, true),
+        // The same service takes another of its models, without what the first one signed.
+        (("compatible", "b", server, SECRET), true),
+        (
+            ("compatible", "a", Some("https://other.example/v1"), SECRET),
+            false,
+        ),
+        (("compatible", "a", server, "another key"), false),
+        (("openai", "gpt-6-luna", None, SECRET), false),
+    ] {
+        let mut old = make(from.0, from.1, from.2, from.3);
+        spoken(&mut old);
+        let mut new = make(to.0, to.1, to.2, to.3);
+        assert_eq!(new.resume(old.past()), taken, "{to:?}");
+        let state = new.state.lock().unwrap();
+        assert_eq!(!state.history.is_empty(), taken, "{to:?}");
+        if let Some(Msg::Model(m)) = state.history.last() {
+            assert_eq!(m.raw.is_empty(), to.1 != from.1, "{to:?}");
+        }
+    }
+    // OpenAI's reasoning items belong to the model that wrote them.
+    let mut old = make("openai", "gpt-6-luna", None, SECRET);
+    spoken(&mut old);
+    assert!(!make("openai", "gpt-6.3-astra", None, SECRET).resume(old.past()));
+}
+
+#[test]
+fn a_long_quiet_starts_a_new_conversation_and_says_so_once() {
+    let mut engine = keyed(&providers()[3], Replay::new([]));
+    {
+        let mut state = engine.state.lock().unwrap();
+        state.begin(Input::Request("hello".into())).unwrap();
+        state.history.push(Msg::Model(Model {
+            text: "Hello.".into(),
+            calls: vec![],
+            raw: vec![],
+        }));
+        state.used = Some(Instant::now() - Duration::from_secs(90 * 60));
+        state.begin(Input::Request("and again".into())).unwrap();
+        assert_eq!(state.history.len(), 3, "an hour and a half is not long");
+        state.history.push(Msg::Model(Model {
+            text: "Yes?".into(),
+            calls: vec![],
+            raw: vec![],
+        }));
+        state.used = Some(Instant::now() - FRESH - Duration::from_secs(1));
+        state.begin(Input::Request("new day".into())).unwrap();
+        assert_eq!(state.history.len(), 1);
+    }
+    assert!(engine.take_forgot());
+    assert!(!engine.take_forgot());
+}
+
+#[test]
+fn a_model_that_cannot_work_is_named_as_such() {
+    let said = |status, message: &str| {
+        http::answer(status, &json!({"error": {"message": message}}).to_string()).to_string()
+    };
+    for (status, message) in [
+        (
+            400,
+            "models/gemini-live-1 is only available through the Interactions API",
+        ),
+        (404, "models/x is not supported for generateContent."),
+        (404, "This is not a chat model and thus not supported here."),
+    ] {
+        assert!(
+            said(status, message).contains("choose another model"),
+            "{message}"
+        );
+    }
+    assert!(!said(400, "bad request").contains("choose another model"));
 }

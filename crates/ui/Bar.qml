@@ -343,6 +343,7 @@ Window {
     BarInput {
         id: box
         visible: bar.typing
+        longest: preferencesWindow.maxRequest
         property double startedPrompt: 0
         property bool sent: false
         onVisibleChanged: {
