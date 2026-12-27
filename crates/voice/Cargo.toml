@@ -26,6 +26,7 @@ tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 sonora = "0.3"
 
 [dev-dependencies]
+futures-util = { workspace = true, features = ["sink"] }
 tokio = { workspace = true, features = ["io-util", "macros", "test-util"] }
 tempfile.workspace = true
 

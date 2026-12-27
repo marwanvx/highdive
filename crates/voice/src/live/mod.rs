@@ -12,6 +12,8 @@ pub mod session;
 pub mod socket;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wire_tests;
 
 /// A tool call as the model wrote it.
 #[derive(Clone, Debug, PartialEq)]

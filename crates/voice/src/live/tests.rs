@@ -21,15 +21,15 @@ use tokio::{
 };
 
 #[derive(Default)]
-struct Heard {
-    queued: usize,
-    held: bool,
-    cuts: u32,
-    lost: bool,
+pub(super) struct Heard {
+    pub queued: usize,
+    pub held: bool,
+    pub cuts: u32,
+    pub lost: bool,
 }
 
 #[derive(Clone, Default)]
-struct Fake(Arc<Mutex<Heard>>);
+pub(super) struct Fake(pub Arc<Mutex<Heard>>);
 
 impl Speaker for Fake {
     fn play(&mut self, pcm: &[i16], _: u32) {
@@ -180,7 +180,7 @@ async fn closed(mut commands: mpsc::UnboundedReceiver<Command>, events: mpsc::Se
 }
 
 /// A daemon whose worker does as the words say.
-fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) {
+pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) {
     fn worker(mut jobs: Jobs, seen: Arc<Mutex<Vec<String>>>) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
