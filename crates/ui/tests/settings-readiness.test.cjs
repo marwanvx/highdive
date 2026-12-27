@@ -110,7 +110,8 @@ test("replacing a saved key discards the previous account's model list", () => {
             activeModelRequest: "old-request", invalidateModels() { this.activeModelRequest = "" },
             syncModels() { this.atSync = [this.listedFor, this.activeModelRequest] },
         }
-        Function("page", "return (" + handler + ")")(page)(request, "openai", true, why)
+        const livePage = { keyFor: () => null }
+        Function("page", "livePage", "return (" + handler + ")")(page, livePage)(request, "openai", true, why)
         return page.atSync
     }
     assert.deepEqual(settle("save"), ["", ""])
@@ -207,7 +208,8 @@ test("speech key results never settle an agent request or refresh its model list
     const handler = settings.match(/onKeyState: (function\(request, provider, saved, why\) \{[\s\S]*?\n        \})/)[1]
     const page = { activeKeyRequest: "key-1", config: { engine: "openai" }, keyOp: "save" }
     const voice = { activeKeyRequest: "key-2", keyOp: "check", keyStateKind: "checking" }
-    const settle = Function("page", "voicePage", "return (" + handler + ")")(page, voice)
+    const livePage = { keyFor: () => null }
+    const settle = Function("page", "voicePage", "livePage", "return (" + handler + ")")(page, voice, livePage)
     settle("key-1", "deepgram", true, "")
     assert.equal(voice.keyStateKind, "checking")
     settle("key-2", "deepgram", true, "")
@@ -298,12 +300,13 @@ test("the model page and the provider list go back the way they were opened", ()
 
 test("the home page says what Highdive does with sound", () => {
     const voice = source("VoiceSettings")
-    const does = (model, spoken, canSpeak = true) => String(evaluate(voice, "readonly property string does:",
-        { cfg: { voice_model: model, spoken_replies: spoken }, canSpeak, qsTr: qs }))
+    const does = (model, spoken, canSpeak = true, live = "") => String(evaluate(voice, "readonly property string does:",
+        { cfg: { voice_model: model, spoken_replies: spoken, live_model: live }, canSpeak, qsTr: qs }))
     assert.equal(does("tiny", true), "It listens, and reads its replies aloud")
     assert.equal(does("tiny", false), "It listens")
     assert.equal(does("", true), "It reads its replies aloud")
     assert.equal(does("", true, false), "Off")
+    assert.equal(does("", false, false, "gemini-live-1"), "Live conversation is on")
 })
 
 test("Permissions says what is off, never that all is well while something is missing", () => {
