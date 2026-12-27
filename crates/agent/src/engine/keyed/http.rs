@@ -237,7 +237,7 @@ pub(super) fn hint(status: u16, code: &str, message: &str) -> &'static str {
             "not a chat model",
         ])
     {
-        " (this model does not work with Highdive: choose another model in Settings)"
+        " (this model does not work with Highdive: choose another model under Model in Settings)"
     } else if unsupported && says(&["image", "vision", "multimodal"]) {
         " (choose a model that can see pictures)"
     } else if unsupported && says(&["tool", "function call"]) {

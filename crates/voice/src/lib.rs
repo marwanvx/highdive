@@ -167,8 +167,8 @@ impl std::fmt::Display for SpeechError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Consent => "Speech settings changed. Restart the microphone.",
-            Self::Key => "Deepgram rejected the key. Check Settings → Voice.",
-            Self::MissingKey => "Save a Deepgram key in Settings → Voice.",
+            Self::Key => "Deepgram rejected the key. Check Settings → Voice and microphone.",
+            Self::MissingKey => "Save a Deepgram key in Settings → Voice and microphone.",
             Self::Keyring => {
                 "Highdive could not read your Deepgram key: the system keyring is locked or not running. Unlock it, then try again."
             }
@@ -185,12 +185,12 @@ impl std::fmt::Display for SpeechError {
             }
             Self::NoWords => "I didn't hear any words.",
             Self::Runtime => {
-                "A speech library file is missing. Install the Microsoft Visual C++ Redistributable, or download the speech engine again in Settings → Voice."
+                "A speech library file is missing. Install the Microsoft Visual C++ Redistributable, or download the speech engine again in Settings → Voice and microphone."
             }
             Self::ModelPath => {
-                "The speech engine cannot open a file with these characters in its name or folder. Rename it, or choose another engine in Settings → Voice."
+                "The speech engine cannot open a file with these characters in its name or folder. Rename it, or choose another engine in Settings → Voice and microphone."
             }
-            Self::Decoder => "Speech recognition failed. Check Settings → Voice.",
+            Self::Decoder => "Speech recognition failed. Check Settings → Voice and microphone.",
         })
     }
 }
@@ -660,7 +660,7 @@ impl Recognizer {
         let selected = moonshine_model(model, language)?;
         if selected.is_empty() {
             return Err(
-                "choose a speech model in Settings → Voice before starting the microphone".into(),
+                "choose a speech model in Settings → Voice and microphone before starting the microphone".into(),
             );
         }
         let (size, changed) = models::pick_size(language, &selected)?;

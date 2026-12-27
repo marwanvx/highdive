@@ -1,8 +1,8 @@
 import QtQuick
 import Highdive
 
-// How Highdive hears ("voice"), with a page each for the local model ("speech") and the language ("languages"). It also
-// knows what spoken replies still need, for the page about replies.
+// How Highdive hears and speaks ("voice"), with a page each for the local model ("speech") and the language
+// ("languages").
 Column {
     id: root
     property var controller
@@ -18,7 +18,7 @@ Column {
     readonly property bool saved: keyStateKind === "saved"
     property string keyProblem: ""
 
-    function chooseAudioModel() { controller.go(controller.chosen ? "ai" : "providers") }
+    function chooseAudioModel() { controller.go(controller.chosen ? "model" : "providers") }
 
     function selectModel(model) {
         if (model !== cfg.voice_model) controller.apply({ voice_model: model })
@@ -62,6 +62,8 @@ Column {
     readonly property var whisper: languageInfo.whisper || ({ model: "", sizes: [], program: {}, error: null })
     readonly property var sizeNames: ({ "tiny": qsTr("Small and fast"), "base": qsTr("Fast"), "small": qsTr("Balanced"),
                                         "medium": qsTr("Bigger, more accurate"), "large-v3-turbo": qsTr("Biggest, most accurate") })
+    // Moonshine Medium (English only) leads its publisher's accuracy figures.
+    function sizeName(size) { return moonshine && size === "medium" ? qsTr("Most accurate") : sizeNames[size] || "" }
     readonly property var moonshineSizes: languageRow ? languageRow.sizes.map(s => s.size) : ["tiny", "medium"]
     // The sizes run from the smallest to the most accurate, and a first choice gets the latter.
     readonly property string bestMoonshine: {
@@ -197,7 +199,12 @@ Column {
         if (!moonshine && whisper.program.error) return qsTr("Needs the Whisper program")
         return wanted ? qsTr("Needs a download") : !moonshine && ownFile && whisper.error ? qsTr("Needs a model file") : ""
     }
-    readonly property string summary: missing !== "" ? missing : flux ? "Deepgram" : astra ? "GPT-6.3 Astra" : local ? qsTr("On this computer") : qsTr("Off")
+    // What is on, for the home page.
+    readonly property string does: {
+        const speaks = cfg.spoken_replies && canSpeak
+        if (cfg.voice_model !== "") return speaks ? qsTr("It listens, and reads its replies aloud") : qsTr("It listens")
+        return speaks ? qsTr("It reads its replies aloud") : qsTr("Off")
+    }
 
     // What spoken replies still need, apart from a download.
     readonly property string speaker: languageInfo.speaker_missing || ""
@@ -213,9 +220,6 @@ Column {
     }
 
     readonly property bool local: moonshine || cfg.voice_model === "whisper"
-    readonly property Item languageItem: languageNav
-    readonly property Item modelItem: modelNav
-
     // What the chosen model still needs, on both pages it matters on.
     component Fetch: DownloadRow {
         visible: !!root.wanted
@@ -255,10 +259,11 @@ Column {
     SettingsSection {
         visible: root.controller.view === "voice"
         width: parent.width
+        title: qsTr("You speak")
 
         OptionRow {
             title: qsTr("Off")
-            subtitle: qsTr("You type.")
+            subtitle: qsTr("You type. The microphone stays off.")
             selected: root.cfg.voice_model === ""
             onPicked: root.selectModel("")
         }
@@ -278,24 +283,79 @@ Column {
             title: qsTr("GPT-6.3 Astra hears you directly")
             audio: true
             subtitle: root.aiHears ? qsTr("Your recording is the request: your AI model hears it, with no text step.")
-                : qsTr("Choose a model marked Audio under AI first.")
+                : qsTr("Choose a model marked Audio under Model first.")
             selected: root.astra
             onPicked: root.aiHears ? root.selectModel("astra") : root.chooseAudioModel()
         }
-    }
-
-    SettingsSection {
-        visible: root.controller.view === "voice" && root.flux
-        width: parent.width
 
         KeyRow {
             id: keyRow
+            visible: root.flux
             saved: root.saved
             wanted: root.keyStateKind !== "checking" && !root.saved
             busy: root.activeKeyRequest !== ""
             problem: root.keyProblem
             onSave: root.keyRequest("save")
             onRemove: root.keyRequest("remove")
+        }
+
+        NavRow {
+            visible: root.local
+            title: qsTr("How well it hears you")
+            value: qsTr("%1 (%2)").arg(root.size === "own" ? qsTr("My own file") : root.sizeName(root.size))
+                .arg(root.moonshine ? "Moonshine" : "Whisper")
+            onOpened: root.controller.go("speech")
+        }
+        Fetch { visible: root.local && !!root.wanted }
+
+        HoldToTalk {
+            visible: root.cfg.voice_model !== ""
+            controller: root.controller
+        }
+    }
+
+    SettingsSection {
+        visible: root.controller.view === "voice"
+        width: parent.width
+        title: qsTr("Highdive speaks")
+
+        SwitchRow {
+            visible: !fetchVoice.visible
+            title: qsTr("Read replies aloud")
+            hint: root.speakingNeeds !== "" ? root.speakingNeeds : qsTr("They are on the screen either way.")
+            enabled: root.canSpeak
+            checked: root.cfg.spoken_replies && root.canSpeak
+            onToggled: root.controller.apply({ spoken_replies: root.cfg.spoken_replies ? "false" : "true" })
+        }
+
+        // Only the voice is missing: fetching it is how they are turned on.
+        DownloadRow {
+            id: fetchVoice
+            visible: root.voiceless && root.speakingNeeds === ""
+            name: qsTr("Read replies aloud")
+            why: qsTr("Needs a voice")
+            bytes: root.languageRow ? root.languageRow.voice.bytes : 0
+            size: root.controller.sizeText(bytes)
+            command: ["voice", "download", "tts", root.languageInfo.language]
+            jobs: root.jobs
+            onStart: command => {
+                if (!root.cfg.spoken_replies) root.controller.apply({ spoken_replies: "true" })
+                root.startDownload(command)
+            }
+            onCancel: command => root.cancelDownload(command)
+        }
+
+        // Windows has voices of its own, added in its settings.
+        SettingRow {
+            visible: Qt.platform.os === "windows"
+            title: qsTr("Windows voices")
+            hint: qsTr("Add one under Settings > Time & language > Speech.")
+
+            SettingsButton {
+                label: qsTr("Open")
+                Accessible.name: qsTr("Open Windows speech settings")
+                onClicked: Qt.openUrlExternally("ms-settings:speech")
+            }
         }
     }
 
@@ -320,9 +380,8 @@ Column {
             model: root.sizes
             delegate: OptionRow {
                 required property var modelData
-                // Moonshine Medium (English only) leads its publisher's accuracy figures.
                 title: root.moonshine && modelData.size === "medium" ? qsTr("Most accurate, recommended")
-                    : root.sizeNames[modelData.size]
+                    : root.sizeName(modelData.size)
                 detail: modelData.installed ? qsTr("Installed") : modelData.bytes > 0 ? root.controller.sizeText(modelData.bytes) : ""
                 selected: modelData.size === root.size
                 onPicked: root.moonshine ? root.selectModel(modelData.size) : root.pickWhisper(modelData.size)
@@ -378,27 +437,11 @@ Column {
     SettingsSection {
         visible: root.controller.view === "voice"
         width: parent.width
+        title: qsTr("Both")
 
         NavRow {
-            id: modelNav
-            visible: root.local
-            title: qsTr("Speech model")
-            value: qsTr("%1, %2").arg(root.moonshine ? "Moonshine" : "Whisper")
-                .arg((root.size === "own" ? qsTr("My own file") : root.sizeNames[root.size]).toLowerCase())
-            onOpened: root.controller.go("speech")
-        }
-        Fetch { visible: root.local && !!root.wanted }
-
-        ShortcutRow {
-            visible: root.cfg.voice_model !== ""
-            title: qsTr("Hold to talk")
-            value: root.cfg.talk_hotkey
-            onRecorded: keys => root.controller.apply({ talk_hotkey: keys })
-        }
-
-        NavRow {
-            id: languageNav
-            title: qsTr("Language")
+            title: qsTr("Spoken language")
+            hint: qsTr("What you speak, and what it reads aloud.")
             value: root.languageTitle
             onOpened: root.controller.go("languages")
         }

@@ -19,7 +19,7 @@ Replies are written on the screen under the bar and leave after a few seconds. T
 - Roll the wheel over it to change the text size.
 - Click it to send it away.
 
-Colours and size are in Settings → Replies, or ask for others in words ("yellow text on navy").
+Colours and size are in Settings → Reply text, or ask for others in words ("yellow text on navy").
 
 To quit, click **X**, or choose **Quit Highdive** from the right-click menu or from the Highdive icon beside the desktop's other small icons. Quitting stops a running task. The icon needs a desktop with a tray: on GNOME, the AppIndicator extension that Ubuntu turns on by default. Starting Highdive while it is already open reuses the running copy.
 
@@ -82,14 +82,14 @@ Highdive also pauses by itself when a task stops making progress, and when it re
 
 ## Voice
 
-Speech recognition is off on a new install, and the microphone is open only while you hold the talk key or have the mic button on. In **Settings → Voice**:
+Speech recognition is off on a new install, and the microphone is open only while you hold the talk key or have the mic button on. In **Settings → Voice and microphone**:
 
 1. Pick how Highdive hears you, and download the model if asked:
-   - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **AI**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
-   - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **Speech model**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
+   - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **Model**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
+   - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **How well it hears you**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
    - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md) Highdive knows. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from a daily limit.
-2. Leave **Language** on Automatic (your system language), or change it.
-3. To change the talk key, click the shortcut and press the new keys.
+2. Leave **Spoken language** on Automatic (your system language), or change it.
+3. To change the talk key, click the shortcut beside **Hold to talk** and press the new keys. It is also under **Keyboard shortcuts**, with the key that opens the text box and **Stop with Escape**.
 
 There are two ways to talk, with every engine:
 
@@ -111,7 +111,7 @@ These spoken commands run locally when they are the whole sentence: stop, cancel
 
 ### Spoken replies
 
-Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. Settings → Replies says what is missing and can download the voice.
+Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. **Read replies aloud**, under Settings → Voice and microphone, says what is missing and can download the voice.
 
 ## Teach me
 
@@ -153,11 +153,11 @@ Start with `highdive doctor`.
 | Problem | What to do |
 |---|---|
 | No bar | Start Highdive inside your desktop session. The bar needs X11 or XWayland. |
-| "Screen and input access required" | Run `highdive setup screen`, or use Settings → Pointer and shortcuts → **Allow…**, and allow access with persistence. |
-| GNOME extension missing or out of date | Open Settings → Pointer and shortcuts: the button there turns it on, or says **Log out…** when GNOME has to load it first. `highdive doctor --gnome-bridge` shows the same. After installing Highdive, log out and in once; later updates do not normally need it. Do not disable GNOME's version check. |
+| "Screen and input access required" | Run `highdive setup screen`, or use Settings → Permissions → **Allow…**, and allow access with persistence. |
+| GNOME extension missing or out of date | Open Settings → Permissions: the button there turns it on, or says **Log out…** when GNOME has to load it first. `highdive doctor --gnome-bridge` shows the same. After installing Highdive, log out and in once; later updates do not normally need it. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
-| No reply from the model | In Settings → AI, check the sign-in or key, the model and the daily cap. `highdive models` asks the provider for its model list. |
-| Daily limit reached | Raise it or turn it off in Settings → AI, or wait for the next day (UTC). |
+| No reply from the model | In Settings, check the sign-in or key under **AI provider and key**, the **Model** and the daily limit under **Safety**. `highdive models` asks the provider for its model list. |
+| Daily limit reached | Raise it or turn it off in Settings, under **Safety**, or wait for the next day (UTC). |
 | Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and really listens. |
 | Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
 | A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
@@ -168,5 +168,5 @@ A provider that does not answer is retried and then the request ends. A retry do
 
 - A task pauses after 8 turns with nothing new, or when the same actions have no effect 4 times; say "continue". It also ends after 200 model turns.
 - A result can be partial; the reply says what is left.
-- Some apps expose little to accessibility, which makes them harder to operate. On Linux, **See buttons and text in apps** in Settings → Pointer and shortcuts must be on, as it is after a new install: browsers and many others share nothing without it. Restart apps that were open when it was turned on. Chrome and apps built on it, such as VS Code, also need to be started with `--force-renderer-accessibility`.
+- Some apps expose little to accessibility, which makes them harder to operate. On Linux, **See buttons and text in apps** in Settings → Permissions must be on, as it is after a new install: browsers and many others share nothing without it. Restart apps that were open when it was turned on. Chrome and apps built on it, such as VS Code, also need to be started with `--force-renderer-accessibility`.
 - What each desktop supports is in [Compatibility](COMPATIBILITY.md).

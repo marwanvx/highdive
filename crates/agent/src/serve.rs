@@ -75,7 +75,7 @@ enum Left {
 pub type Sharing = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Said when a recording reaches a model that takes none.
-pub(crate) const CANNOT_HEAR: &str = "Nothing was sent: this AI model cannot hear. Choose a model marked Audio under AI, or another way to hear under Voice.";
+pub(crate) const CANNOT_HEAR: &str = "Nothing was sent: this AI model cannot hear. Choose a model marked Audio under Model in Settings, or another way to hear under Voice and microphone.";
 
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {

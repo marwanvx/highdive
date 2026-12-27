@@ -28,6 +28,7 @@ fn main() {
         "NavRow.qml",
         "KeyRow.qml",
         "ShortcutRow.qml",
+        "HoldToTalk.qml",
         "PickList.qml",
         "Stepper.qml",
         "Choice.qml",

@@ -212,7 +212,7 @@ try {
             Shot "$($look.name)-$state" $(if ($state -eq "drawing") { 0 } else { 420 })
             Stop-Bar $bar
         }
-        foreach ($state in "settings", "settings-voice", "settings-replies", "settings-controls") {
+        foreach ($state in "settings", "settings-voice", "settings-replies", "settings-keyboard") {
             $bar = Start-Bar $state $look.set
             [void](WaitWindow $bar "Highdive settings")
             Start-Sleep -Milliseconds 1500

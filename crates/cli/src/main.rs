@@ -32,7 +32,7 @@ fn recognizer(
 ) -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>, Warm)> {
     let settings = highdive_core::voice_settings()?;
     if live && settings.model.is_empty() {
-        return Err("choose a speech model in Settings → Voice".into());
+        return Err("choose a speech model in Settings → Voice and microphone".into());
     }
     let language = settings.language().code;
     if settings.model == "deepgram-flux" {
@@ -119,7 +119,7 @@ fn talk_keys(
         }
         Err(err) => {
             return Err(format!(
-                "push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice"
+                "push-to-talk key unavailable ({err}); check it in Settings → Keyboard shortcuts"
             )
             .into());
         }
@@ -134,7 +134,9 @@ fn talk_keys(
             let _ = edges.send(edge);
         })
         .map_err(|err| {
-            format!("push-to-talk key unavailable ({err}); change the shortcut in Settings → Voice")
+            format!(
+                "push-to-talk key unavailable ({err}); change it in Settings → Keyboard shortcuts"
+            )
         })?;
         Ok(Some(highdive_core::start_key::start_key(keys)))
     }

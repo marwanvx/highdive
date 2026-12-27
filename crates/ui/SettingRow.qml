@@ -7,19 +7,21 @@ Item {
     property string hint
     property color hintColor: "#8f96a4"
     property bool stacked: false
+    // Narrow, or in large text, a wide control goes under the words instead of squeezing them.
+    readonly property bool under: stacked || slot.implicitWidth > width - 144
     readonly property bool ruled: true
     default property alias content: slot.data
 
     width: parent ? parent.width : 300
-    implicitHeight: stacked ? 13 + words.implicitHeight + (slot.implicitHeight > 0 ? 10 + slot.implicitHeight : 0) + 15
+    implicitHeight: under ? 13 + words.implicitHeight + (slot.implicitHeight > 0 ? 10 + slot.implicitHeight : 0) + 15
                             : Math.max(54, Math.max(words.implicitHeight, slot.implicitHeight) + 24)
     height: implicitHeight
 
     Column {
         id: words
         x: 16
-        y: row.stacked ? 13 : Math.round((row.height - implicitHeight) / 2)
-        width: row.width - 32 - (row.stacked || slot.width === 0 ? 0 : slot.width + 16)
+        y: row.under ? 13 : Math.round((row.height - implicitHeight) / 2)
+        width: row.width - 32 - (row.under || slot.width === 0 ? 0 : slot.width + 16)
         spacing: 3
 
         Text {
@@ -45,9 +47,9 @@ Item {
 
     Column {
         id: slot
-        x: row.stacked ? 16 : row.width - 16 - width
-        y: row.stacked ? words.y + words.implicitHeight + 10 : Math.round((row.height - implicitHeight) / 2)
-        width: row.stacked ? row.width - 32 : implicitWidth
+        x: row.under ? 16 : row.width - 16 - width
+        y: row.under ? words.y + words.implicitHeight + 10 : Math.round((row.height - implicitHeight) / 2)
+        width: row.under ? row.width - 32 : implicitWidth
         spacing: 10
     }
 }

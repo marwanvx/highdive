@@ -308,7 +308,7 @@ pub fn pick_size(language: &str, wanted: &str) -> Result<(&'static str, bool)> {
         .map(|s| (*s, *s != wanted))
         .ok_or_else(|| {
             format!(
-                "Moonshine publishes no streaming model for '{language}' (it has {}). Choose another language, or Whisper in Settings → Voice.",
+                "Moonshine publishes no streaming model for '{language}' (it has {}). Choose another language, or Whisper in Settings → Voice and microphone.",
                 moonshine_languages().join(", ")
             )
             .into()

@@ -1,15 +1,39 @@
 import QtQuick
 import Highdive
 
-// The pointer, the keys, and what GNOME Wayland needs: the extension and screen access. The guide's "permissions"
-// step is that last part alone.
+// Three pages: the keys ("keyboard"), the pointer ("pointer") and what Linux needs ("permissions"): on GNOME Wayland
+// the extension and screen access, and everywhere the controls of apps. The guide's "permissions" step is that page.
 Column {
     id: root
     property var controller
 
     width: parent ? parent.width : 640
     spacing: 22
-    visible: ["controls", "permissions"].includes(controller.view)
+    visible: ["keyboard", "pointer", "permissions"].includes(controller.view)
+
+    readonly property var speeds: [
+        { id: "instant", label: qsTr("Instant") },
+        { id: "fast", label: qsTr("Fast") },
+        { id: "normal", label: qsTr("Normal") },
+        { id: "slow", label: qsTr("Slow") }
+    ]
+    readonly property string speedName: (speeds.find(s => s.id === cfg.pointer_speed) || speeds[0]).label
+
+    // What the home page says about access: ready, what is off, or that it is still looking.
+    readonly property string summary: {
+        if (gnomeWayland) {
+            if (bridgeChecking || bridgeReport === "") return qsTr("Checking…")
+            if (!ready)
+                return extensionStep === qsTr("Turn on") ? qsTr("Extension is off")
+                    : extensionStep !== "" ? qsTr("Log out needed")
+                    : bridgeReport.includes("Screen and input access is not allowed") ? qsTr("Screen access is off")
+                    : qsTr("Not ready")
+        }
+        if (controlsListed === "off") return qsTr("Buttons and text are off")
+        if (controlsListed === "" && !gnomeWayland) return controlsAsked ? qsTr("Could not check") : qsTr("Checking…")
+        return qsTr("Ready")
+    }
+    readonly property bool lacking: summary !== qsTr("Ready") && summary !== qsTr("Checking…")
 
     readonly property var cfg: controller.config
     readonly property bool doubleEscapeOn: cfg.double_escape_ms > 0
@@ -32,8 +56,11 @@ Column {
         target: root.controller
         function onReloaded() { root.syncFields() }
         function onViewChanged() {
-            if (root.controller.view === "permissions") root.checkBridge()
-            if (root.linux && ["permissions", "controls"].includes(root.controller.view)) desktopCheck.checkControls()
+            if (root.controller.view === "permissions") root.check()
+        }
+        // The home page says how access stands, so it is looked at when the window opens.
+        function onVisibleChanged() {
+            if (root.controller.visible) root.check()
         }
     }
 
@@ -45,7 +72,10 @@ Column {
             root.bridgeReport = report
             root.bridgeChecking = false
         }
-        onControlsChecked: state => root.controlsListed = state
+        onControlsChecked: state => {
+            root.controlsListed = state
+            root.controlsAsked = true
+        }
         onDownloadFinished: function(id, why) {
             if (id === "controls") {
                 root.controlsProblem = why
@@ -78,6 +108,11 @@ Column {
     readonly property bool linux: Qt.platform.os === "linux"
     // "on", "off", or empty while unknown.
     property string controlsListed: ""
+    property bool controlsAsked: false
+    function check() {
+        root.checkBridge()
+        if (root.linux) desktopCheck.checkControls()
+    }
     property string controlsProblem: ""
 
     // A new install starts with it on; after that it is the user's choice.
@@ -109,32 +144,31 @@ Column {
     }
 
     SettingsSection {
-        visible: root.controller.view === "controls"
+        visible: root.controller.view === "pointer"
         width: parent.width
 
         SettingRow {
             stacked: true
-            title: qsTr("Pointer speed")
+            title: qsTr("Speed")
             hint: qsTr("Slower lets you follow what it does.")
 
             Choice {
                 width: parent.width
                 label: qsTr("Pointer speed")
                 value: root.cfg.pointer_speed
-                options: [
-                    { id: "instant", label: qsTr("Instant") },
-                    { id: "fast", label: qsTr("Fast") },
-                    { id: "normal", label: qsTr("Normal") },
-                    { id: "slow", label: qsTr("Slow") }
-                ]
+                options: root.speeds
                 onPicked: id => root.controller.apply({ pointer_speed: id })
             }
         }
     }
 
     SettingsSection {
-        visible: root.controller.view === "controls"
+        visible: root.controller.view === "keyboard"
         width: parent.width
+
+        HoldToTalk {
+            controller: root.controller
+        }
 
         ShortcutRow {
             title: qsTr("Open the text box")
@@ -151,7 +185,7 @@ Column {
     }
 
     SettingsSection {
-        visible: root.gnomeWayland
+        visible: root.gnomeWayland && root.controller.view === "permissions"
         width: parent.width
 
         SettingRow {
@@ -160,8 +194,8 @@ Column {
             hint: root.extensionProblem !== "" ? root.extensionProblem : root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport === "" ? qsTr("Highdive needs its GNOME extension to see windows.")
                 : root.bridgeReport.replace(/\n +/g, " ")
                     // The button is right here.
-                    .replace(/Press Log out in Settings, or .*/g, qsTr("Log out and in once. Save your work first."))
-                    .replace(/ Press (Turn on|Allow) in Settings, or .*/g, "")
+                    .replace(/Press Log out under Permissions in Settings, or .*/g, qsTr("Log out and in once. Save your work first."))
+                    .replace(/ Press (Turn on|Allow) under Permissions in Settings, or .*/g, "")
                    .replace(/^(PASS|INFO|SKIP) +/gm, "").replace(/^FAIL +/gm, qsTr("Not ready: "))
             hintColor: root.bridgeChecking || root.bridgeReport === "" || root.ready ? "#8f96a4" : "#ffbe6b"
 
@@ -193,7 +227,7 @@ Column {
     }
 
     SettingsSection {
-        visible: root.linux
+        visible: root.linux && root.controller.view === "permissions"
         width: parent.width
 
         SwitchRow {

@@ -247,3 +247,61 @@ test("a secret field is accepted by Enter only, never by losing focus", () => {
     assert.match(field, /onAccepted: if \(field\.secret\) field\.accepted\(\)/)
     assert.match(field, /onEditingFinished: if \(!field\.secret\) field\.accepted\(\)/)
 })
+
+const qs = text => Object.assign(new String(text), { arg: value => qs(String(text).replace(/%\d/, value)) })
+
+test("the home page's Model row says what to do first, or what is set", () => {
+    const text = over => String(evaluate(settings, "readonly property string modelText:", {
+        chosen: true, setupComplete: true, config: { model: "", base_url: "" }, working: false, custom: false,
+        usesKey: true, keyringKeySaved: true, environmentKeyInBar: false, needsModel: false, capped: true, qsTr: qs, ...over,
+    }))
+    assert.equal(text({ chosen: false }), "Choose a provider first")
+    assert.equal(text({}), "Recommended")
+    assert.equal(text({ config: { model: "m-1", base_url: "" } }), "m-1")
+    assert.equal(text({ setupComplete: false, keyringKeySaved: false }), "Needs a key")
+})
+
+test("the model page and the provider list go back the way they were opened", () => {
+    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", ...from })
+    assert.equal(above("model", {}), "")
+    assert.equal(above("model", { modelFrom: "ai" }), "ai")
+    assert.equal(above("model", { modelFrom: "voice" }), "voice")
+    assert.equal(above("providers", { providersFrom: "model" }), "model")
+    assert.equal(above("providers", { providersFrom: "ai" }), "ai")
+    // The provider page opened from the model page that has no key goes back to it.
+    assert.equal(above("ai", { aiFrom: "model" }), "model")
+    assert.equal(above("speech", {}), "voice")
+    assert.equal(above("keyboard", {}), "")
+})
+
+test("the home page says what Highdive does with sound", () => {
+    const voice = source("VoiceSettings")
+    const does = (model, spoken, canSpeak = true) => String(evaluate(voice, "readonly property string does:",
+        { cfg: { voice_model: model, spoken_replies: spoken }, canSpeak, qsTr: qs }))
+    assert.equal(does("tiny", true), "It listens, and reads its replies aloud")
+    assert.equal(does("tiny", false), "It listens")
+    assert.equal(does("", true), "It reads its replies aloud")
+    assert.equal(does("", true, false), "Off")
+})
+
+test("Permissions says what is off, never that all is well while something is missing", () => {
+    const controls = source("ControlsSettings")
+    const summary = (over) => {
+        const context = { gnomeWayland: true, bridgeChecking: false, bridgeReport: "INFO  on", ready: true,
+            extensionStep: "", controlsListed: "on", controlsAsked: true, qsTr: text => text, ...over }
+        return String(evaluate(controls, "readonly property string summary:", context))
+    }
+    assert.equal(summary({}), "Ready")
+    assert.equal(summary({ bridgeReport: "", bridgeChecking: true }), "Checking…")
+    assert.equal(summary({ ready: false, extensionStep: "Turn on" }), "Extension is off")
+    assert.equal(summary({ ready: false, extensionStep: "Log out…" }), "Log out needed")
+    assert.equal(summary({ ready: false, bridgeReport: "FAIL  Screen and input access is not allowed (missing)." }), "Screen access is off")
+    assert.equal(summary({ controlsListed: "off" }), "Buttons and text are off")
+    assert.equal(summary({ gnomeWayland: false, controlsListed: "", controlsAsked: false }), "Checking…")
+    assert.equal(summary({ gnomeWayland: false, controlsListed: "" }), "Could not check")
+})
+
+test("Hold to talk is one component on the voice page and on Keyboard shortcuts", () => {
+    for (const name of ["VoiceSettings", "ControlsSettings"]) assert.match(source(name), /HoldToTalk \{/, name)
+    assert.match(source("HoldToTalk"), /talk_hotkey/)
+})

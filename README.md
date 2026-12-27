@@ -107,7 +107,7 @@ For another Ubuntu version or distribution.
 3. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
 4. Before a risky action the bar asks **Allow this?** Check what it names before you click **Allow**.
 
-API use has no daily limit by default. You can set one in Settings → AI; read [what it covers](docs/CONFIGURATION.md#provider-and-spending) before you rely on it.
+API use has no daily limit by default. You can set one in Settings, under Safety; read [what it covers](docs/CONFIGURATION.md#provider-and-spending) before you rely on it.
 
 ## Good to know
 

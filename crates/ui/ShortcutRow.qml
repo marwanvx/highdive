@@ -8,6 +8,8 @@ SettingRow {
     // What is held down while the keys are being pressed.
     property var held: []
     property string refusal
+    // Said under the title while no keys are being pressed.
+    property string note
     signal recorded(string shortcut)
 
     // What a Windows keyboard prints where the names in config.toml differ.
@@ -16,7 +18,7 @@ SettingRow {
         "Left": "←", "Up": "↑", "Right": "→", "Down": "↓" }) : ({})
     function cap(name) { return printed[name.trim()] ?? name.trim() }
 
-    hint: recording ? refusal !== "" ? refusal : qsTr("Press the new keys, or Escape to keep the old ones.") : ""
+    hint: recording ? refusal !== "" ? refusal : qsTr("Press the new keys, or Escape to keep the old ones.") : note
     hintColor: refusal !== "" ? "#ffbe6b" : "#8f96a4"
 
     function start() { held = []; refusal = ""; recording = true }

@@ -160,7 +160,7 @@ impl fmt::Display for Refusal {
                 estimate,
             } => write!(
                 f,
-                "Daily spend cap reached ({}{} of {}). Nothing was sent. Raise it or turn it off in Settings → AI, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
+                "Daily spend cap reached ({}{} of {}). Nothing was sent. Raise it or turn it off under Safety in Settings, or wait for tomorrow (UTC); stop, pause and the other reflexes still work.",
                 if *estimate { "an estimated " } else { "" },
                 usd(*spent),
                 usd(cap_cents.saturating_mul(NANO_PER_CENT))

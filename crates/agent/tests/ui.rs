@@ -893,6 +893,8 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
 
 const TAB: u32 = 0xff09;
 const UP: u32 = 0xff52;
+const DOWN: u32 = 0xff54;
+const F8: u32 = 0xffc5;
 const RIGHT: u32 = 0xff53;
 const F9: u32 = 0xffc6;
 
@@ -1078,16 +1080,16 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
     let has = |ui: &Ui, what: &str, line: &str| {
         until(what, || ui.config_text().contains(line).then_some(()));
     };
-    // The home page in order: AI, Voice, Replies. There: Night, Black (chosen), Sun and Paper, then the size.
-    // A look is one readable pair, saved together.
-    type_keys(&c, &[TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
+    // The home page in order: Model, AI provider, Voice, Reply text. There: Night, Black (chosen), Sun and Paper,
+    // then the size. A look is one readable pair, saved together.
+    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "dark text", "subtitle_color = \"#161c26\"");
     has(&ui, "on white", "subtitle_background = \"#ffffff\"");
     type_keys(&c, &[TAB, UP]);
     has(&ui, "the new size", "subtitle_size = 26");
-    // Back on the home page the row it came from has the focus. Next: pointer speed, Instant to Slow.
-    type_keys(&c, &[ESCAPE, TAB, RETURN, TAB, RIGHT, RIGHT, RIGHT]);
+    // Back on the home page the row it came from has the focus. Past the shortcuts: pointer speed, Instant to Slow.
+    type_keys(&c, &[ESCAPE, TAB, TAB, RETURN, TAB, RIGHT, RIGHT, RIGHT]);
     has(&ui, "the pointer speed", "pointer_speed = \"slow\"");
     // The page shows what was saved: the chosen part is the highlighted one.
     pause(300);
@@ -1098,10 +1100,12 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
         "the choice is drawn selected"
     );
     // A shortcut is pressed, not spelled: Escape keeps the old one and does not leave the page.
-    type_keys(&c, &[TAB, RETURN, ESCAPE, RETURN, F9]);
+    type_keys(&c, &[ESCAPE]);
+    shift_tab(&c);
+    type_keys(&c, &[RETURN, TAB, TAB, RETURN, ESCAPE, RETURN, F9]);
     has(&ui, "the shortcut", "type_hotkey = \"F9\"");
-    // Then Custom instructions, Memory and "Ask before risky actions".
-    type_keys(&c, &[ESCAPE, TAB, TAB, TAB]);
+    // Then the pointer, Permissions, Custom instructions, Memory and "Ask before risky actions".
+    type_keys(&c, &[ESCAPE, TAB, TAB, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "full access", r#"approvals = "never""#);
     let saved = ui.config_text();
@@ -1130,9 +1134,9 @@ fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
     let before = ui.config_text();
-    // The AI page: the chosen provider, then the key field and Connect. The keyring is asked first.
+    // The page of the provider and key: the provider, then the key field and Connect. The keyring is asked first.
     pause(750);
-    type_keys(&c, &[TAB, RETURN, TAB, TAB]);
+    type_keys(&c, &[TAB, TAB, RETURN, TAB, TAB]);
     type_keys(&c, &text_keys("sk-ant-secret-123"));
     type_keys(&c, &[TAB]);
     type_keys(&c, &[RETURN]);
@@ -1152,10 +1156,10 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'http://127.0.0.1:9/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The AI page: the chosen provider, its address, the key field, Try again (nothing answers there), then the
-    // model's own page. Return takes an ID that is not listed.
+    // Model, on the home page: "Try again" (nothing answers at the address), the thinking, then the search field.
+    // An ID that is not listed is still taken with Return.
     pause(2000);
-    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB, TAB, TAB, RETURN, TAB]);
+    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB]);
     type_keys(&c, &text_keys("google/gemini-2.5-flash"));
     type_keys(&c, &[RETURN]);
     until("the model in config.toml", || {
@@ -1171,17 +1175,103 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
 fn switching_provider_needs_no_other_switch_and_clears_the_saved_model() {
     let mut ui = Ui::start("engine = 'openai'\nmodel = 'gpt-x'\n");
     let (c, root, _, _) = connect();
-    let page = open_settings(&mut ui, &c, root);
-    let g = geometry(&c, page);
-    // AI, then the chosen provider, then the first one listed: all three are the first row of their page.
-    for _ in 0..3 {
-        click(&c, root, g.0 + 200, g.1 + 105);
-        pause(500);
-    }
+    open_settings(&mut ui, &c, root);
+    // AI provider and key, "Change provider", then the first one listed.
+    type_keys(&c, &[TAB, TAB, RETURN, TAB, RETURN, TAB, RETURN]);
     until("the provider switch", || {
         let saved = ui.config_text();
         (saved.contains(r#"engine = "codex""#) && saved.contains(r#"model = """#)).then_some(())
     });
+}
+
+/// A `highdive` for the settings pages: two models, and a language that has all it needs.
+const PAGES_STUB: &str = r#"#!/bin/sh
+case "$*" in
+"setup voice languages --json")
+    cat <<EOF
+{"setting":"","language":"en","auto":true,"unserved":null,
+ "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
+   "sizes":[{"size":"tiny","installed":true,"bytes":1},{"size":"medium","installed":true,"bytes":1}],
+   "voice":{"published":true,"installed":true,"bytes":1},
+   "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
+ "whisper":{"model":"","sizes":[],"program":{"bytes":0,"error":null},"error":null}}
+EOF
+    ;;
+models*) printf 'gpt-alpha\ngpt-beta\n' ;;
+"setup controls") echo on ;;
+*) exit 1 ;;
+esac
+"#;
+
+/// Where the home page's first row, Model, is.
+fn click_model(c: &RustConnection, root: Window, page: Window) {
+    let g = geometry(c, page);
+    click(c, root, g.0 + 200, g.1 + 126);
+    pause(900);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn model_on_the_home_page_opens_the_list_and_back_returns_where_it_was_opened() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", PAGES_STUB);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    click_model(&c, root, page);
+    // The thinking, then the list: Recommended (chosen), gpt-alpha, gpt-beta.
+    type_keys(&c, &[TAB, TAB, DOWN, DOWN, RETURN]);
+    saved(&ui, r#"model = "gpt-beta""#);
+    pause(900);
+    // Picking went back to the home page: one Escape more closes the window.
+    type_keys(&c, &[ESCAPE]);
+    closed(&c, root);
+    // From the page of the provider and key, Back returns there, then home, then closes.
+    open_settings(&mut ui, &c, root);
+    type_keys(&c, &[TAB, TAB, RETURN, TAB, TAB, RETURN]);
+    pause(600);
+    for _ in 0..2 {
+        type_keys(&c, &[ESCAPE]);
+        pause(600);
+        assert!(window(&c, root, "Highdive settings").is_some());
+    }
+    type_keys(&c, &[ESCAPE]);
+    closed(&c, root);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn the_end_of_the_model_list_leads_to_another_provider_by_keyboard() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", PAGES_STUB);
+    let (c, root, _, _) = connect();
+    open_settings(&mut ui, &c, root);
+    type_keys(&c, &[TAB, RETURN]);
+    pause(600);
+    // The last stop of the page is "Change provider".
+    shift_tab(&c);
+    type_keys(&c, &[RETURN]);
+    pause(600);
+    type_keys(&c, &[TAB, TAB, RETURN]);
+    saved(&ui, r#"engine = "openai""#);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn hold_to_talk_is_one_setting_on_two_pages() {
+    let (_dir, mut ui) = bar_with_stub("voice_model = \"tiny\"\n", PAGES_STUB);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // Keyboard shortcuts is the fifth row; Hold to talk comes first there.
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
+    saved(&ui, r#"talk_hotkey = "F9""#);
+    // Voice and microphone, two rows up: Off, On this computer, Deepgram, Astra, how well it hears, then
+    // the same key, which can be recorded again here.
+    type_keys(&c, &[ESCAPE]);
+    shift_tab(&c);
+    shift_tab(&c);
+    type_keys(&c, &[RETURN]);
+    pause(600);
+    shoot_page(&c, root, page, "hold-to-talk-on-voice");
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, TAB, RETURN, F8]);
+    saved(&ui, r#"talk_hotkey = "F8""#);
 }
 
 #[test]
@@ -1192,7 +1282,7 @@ fn a_new_install_has_no_provider_until_one_is_picked() {
     open_settings(&mut ui, &c, root);
     pause(500);
     assert!(ui.config_text().is_empty(), "opening chooses nothing");
-    // AI leads straight to the providers. The second one.
+    // Without a provider, Model leads straight to the providers. The second one.
     type_keys(&c, &[TAB, RETURN, TAB, TAB, RETURN]);
     until("the picked provider", || {
         ui.config_text()
@@ -1207,11 +1297,10 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'https://highdive.invalid/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The AI page: the chosen provider, its address, the key field, Try again, the model, the thinking,
-    // then the switch of the limit, off on a new install, and its field. Tab out saves.
+    // The home page: its nine rows, "Ask before risky actions", then the switch of the limit, off on a new
+    // install, and its field. Tab out saves.
     pause(2000);
-    type_keys(&c, &[TAB, RETURN]);
-    type_keys(&c, &[TAB; 7]);
+    type_keys(&c, &[TAB; 11]);
     type_keys(&c, &text_keys(" "));
     until("a limit, once turned on", || {
         ui.config_text()
@@ -1969,7 +2058,7 @@ esac
     let page = open_settings(&mut ui, &c, root);
     assert!(!called("update"), "a start asks nothing yet");
     // Past the rows of the home page to "Check for updates", which then is "Install".
-    type_keys(&c, &[TAB; 9]);
+    type_keys(&c, &[TAB; 11]);
     type_keys(&c, &text_keys(" "));
     until("the check", || called("update check").then_some(()));
     pause(500);
@@ -2016,7 +2105,7 @@ esac
 fn open_voice(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
     let page = open_settings(ui, c, root);
     pause(750);
-    type_keys(c, &[TAB, TAB, RETURN]);
+    type_keys(c, &[TAB, TAB, TAB, RETURN]);
     page
 }
 
@@ -2080,7 +2169,7 @@ fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
         let (c, root, w, h) = connect();
         let page = open_settings(&mut ui, &c, root);
         pause(750);
-        type_keys(&c, &[TAB, RETURN]);
+        type_keys(&c, &[TAB, TAB, RETURN]);
         let g = geometry(&c, page);
         until(why, || {
             (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
@@ -2102,13 +2191,13 @@ exit 1
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
     pause(750);
-    type_keys(&c, &[TAB, RETURN]);
+    type_keys(&c, &[TAB, TAB, RETURN]);
     let g = geometry(&c, page);
     until("the notice", || {
         (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
     });
     shoot_page(&c, root, page, "codex-sign-in");
-    // Past "Change" to "Sign in".
+    // Past "Change provider" to "Sign in".
     type_keys(&c, &[TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     let done = ui._runtime.path().join("signed-in");
@@ -2210,6 +2299,12 @@ fn a_new_install_is_guided_and_finishing_ends_it_for_good() {
     // X11 has nothing to allow: AI, voice, a task. Skip, Next, Finish.
     guide_button(&c, root, page, 1.0, true);
     shoot_page(&c, root, page, "guide-3-voice");
+    // Back, at the left of the footer, and forward again.
+    let g = geometry(&c, page);
+    click(&c, root, g.0 + 50, g.1 + g.3 as i16 - 34);
+    pause(900);
+    shoot_page(&c, root, page, "guide-back-to-1");
+    guide_button(&c, root, page, 1.0, true);
     guide_button(&c, root, page, 1.0, true);
     shoot_page(&c, root, page, "guide-4-try");
     assert!(ui.config_text().contains("show_guide = true"), "not yet");
@@ -2244,7 +2339,7 @@ fn skip_setup_ends_the_guide_and_the_settings_page_opens_it_again() {
     type_keys(&c, &[ESCAPE]);
     closed(&c, root);
     assert_eq!(ui.config_text(), before);
-    // Opened by hand, it ended with its window: the gear shows the settings, whose first row is AI.
+    // Opened by hand, it ended with its window: the gear shows the settings, whose first row is Model.
     let page = open_settings(&mut ui, &c, root);
     type_keys(&c, &[TAB, RETURN, TAB, RETURN]);
     pause(300);
@@ -2303,13 +2398,13 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
     echo >> "$D/checks"
     if [ ! -e "$D/extension" ]; then
         echo "FAIL  Highdive's GNOME Shell extension is disabled."
-        printf '      Press Turn on in Settings, or run highdive setup extension.\n'
+        printf '      Press Turn on under Permissions in Settings, or run highdive setup extension.\n'
         exit 1
     fi
     echo "INFO  The Highdive GNOME extension is on (version 8)."
     if [ -e "$D/allowed" ]; then echo "PASS  Screen and input access is saved."; exit 0; fi
     echo "FAIL  Screen and input access is not allowed (missing)."
-    printf '      Press Allow in Settings, or run highdive setup screen.\n'
+    printf '      Press Allow under Permissions in Settings, or run highdive setup screen.\n'
     exit 1 ;;
 "setup extension --json-progress") touch "$D/extension" ;;
 "setup screen --json-progress") touch "$D/allowed" ;;
@@ -2808,4 +2903,145 @@ fn asking_for_settings_again_brings_back_a_minimized_window() {
         page: Page::Settings,
     });
     until("the page back", || window(&c, root, "Highdive settings"));
+}
+
+/// One look at Settings: how big, how narrow, and on what config.
+struct Look {
+    name: &'static str,
+    config: &'static str,
+    scale: &'static str,
+    text: &'static str,
+    narrow: bool,
+}
+
+fn look(look: &Look) -> (tempfile::TempDir, Ui) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("highdive-ui");
+    std::fs::copy(ui_binary(), &binary).unwrap();
+    let stub = dir.path().join("highdive");
+    std::fs::write(&stub, PAGES_STUB).unwrap();
+    std::fs::set_permissions(stub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let appearance = format!(
+        "[org/gnome/desktop/interface]\ntext-scaling-factor={}\n",
+        look.text
+    );
+    let ui = Ui::launch(
+        Some(look.config),
+        &[
+            ("GSETTINGS_BACKEND", "keyfile"),
+            ("QT_SCALE_FACTOR", look.scale),
+            // Never sent: the stub lists the models.
+            ("OPENAI_API_KEY", "not-a-key"),
+        ],
+        binary,
+        Some(&appearance),
+    );
+    (dir, ui)
+}
+
+/// Every page as PNGs under `HIGHDIVE_SHOTS`, and each one drawn whatever the size.
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn every_settings_page_is_drawn() {
+    const FULL: &str = "engine = \"openai\"\nmodel = \"gpt-alpha\"\nvoice_model = \"medium\"\ndaily_spend_cap_cents = 500\n";
+    const LONG: &str = "engine = \"openai\"\nmodel = \"meta-llama/llama-4-maverick-17b-128e-instruct-preview-2026-extended\"\n";
+    let looks = [
+        ("100", FULL, "1", "1.0", false, true),
+        ("150", FULL, "1.5", "1.0", false, true),
+        ("large-text", FULL, "1", "1.5", false, true),
+        ("narrow", FULL, "1", "1.0", true, true),
+        ("narrow-large-text", FULL, "1", "1.5", true, true),
+        ("no-provider", "", "1", "1.0", false, false),
+        ("long-model", LONG, "1", "1.0", false, false),
+        (
+            "no-key",
+            "engine = \"anthropic\"\n",
+            "1",
+            "1.0",
+            false,
+            false,
+        ),
+    ];
+    for (name, config, scale, text, narrow, every) in looks {
+        let it = Look {
+            name,
+            config,
+            scale,
+            text,
+            narrow,
+        };
+        let (_dir, mut ui) = look(&it);
+        let (c, root, _, _) = connect();
+        let page = open_settings(&mut ui, &c, root);
+        if it.narrow {
+            c.configure_window(page, &ConfigureWindowAux::new().width(400))
+                .unwrap();
+            c.flush().unwrap();
+        }
+        pause(1500);
+        let shot = |what: &str| shoot_page(&c, root, page, &format!("{}-{what}", it.name));
+        let keys = |keys: &[u32]| {
+            type_keys(&c, keys);
+            pause(600);
+        };
+        shot("home");
+        shift_tab(&c);
+        pause(600);
+        shot("home-bottom");
+        // Closed and opened again, it is at the top with nothing focused.
+        keys(&[ESCAPE]);
+        closed(&c, root);
+        let reopen = |ui: &mut Ui| {
+            open_settings(ui, &c, root);
+            pause(900);
+        };
+        reopen(&mut ui);
+        if !every {
+            // Model, then the provider's page.
+            keys(&[TAB, RETURN]);
+            shot("model");
+            if !it.config.is_empty() {
+                keys(&[ESCAPE, TAB, RETURN]);
+                shot("provider");
+            }
+            continue;
+        }
+        let rows = [
+            "model",
+            "provider",
+            "voice",
+            "reply-text",
+            "shortcuts",
+            "pointer",
+            "permissions",
+            "instructions",
+            "memory",
+        ];
+        for row in rows {
+            keys(&[TAB, RETURN]);
+            shot(row);
+            if row == "provider" {
+                keys(&[TAB, RETURN]);
+                shot("choose-a-provider");
+                keys(&[ESCAPE]);
+            }
+            if row == "voice" {
+                shift_tab(&c);
+                pause(600);
+                shot("voice-bottom");
+                keys(&[RETURN]);
+                shot("spoken-language");
+                keys(&[ESCAPE]);
+                // Back on the row of the language: how well it hears is above the key and the switch.
+                for _ in 0..3 {
+                    shift_tab(&c);
+                }
+                keys(&[RETURN]);
+                shot("how-well");
+                keys(&[ESCAPE]);
+            }
+            keys(&[ESCAPE]);
+        }
+    }
 }

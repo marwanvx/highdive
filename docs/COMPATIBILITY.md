@@ -71,7 +71,7 @@ Processors without AVX2 are tested only by emulating one in CI, not on a real ol
 
 ## Voice languages
 
-One `voice_language` setting (**Settings → Voice**) drives speech recognition, reading text on screen, spoken controls and the reply voice. Empty means automatic: your system language, or English if the chosen Moonshine model or Flux cannot serve it. The interface is English only. `highdive setup voice languages` shows what is installed.
+One `voice_language` setting (**Settings → Voice and microphone → Spoken language**) drives speech recognition, reading text on screen, spoken controls and the reply voice. Empty means automatic: your system language, or English if the chosen Moonshine model or Flux cannot serve it. The interface is English only. `highdive setup voice languages` shows what is installed.
 
 | Language | Moonshine (local, streaming) | Piper reply voice |
 |---|---|---|

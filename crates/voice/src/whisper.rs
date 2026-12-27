@@ -79,7 +79,7 @@ fn find(
         .map(|dir| dir.join(PROGRAM))
         .find(|p| p.is_file())
         .ok_or_else(|| {
-            "whisper-cli is not installed. Press Download in Settings → Voice, or install whisper.cpp so that whisper-cli is on PATH".into()
+            "whisper-cli is not installed. Press Download in Settings → Voice and microphone, or install whisper.cpp so that whisper-cli is on PATH".into()
         })
 }
 

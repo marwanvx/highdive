@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Settings are easier to find your way in: **Model** is on the first page and opens the list, with **Change provider** at its end; **Keyboard shortcuts**, **Highdive's pointer**, **Reply text**, **Voice and microphone** and, on Linux, **Permissions** are rows of their own; the daily limit is under **Safety**.
 - Ask a question while a task runs: the answer appears at once and the task goes on.
 - The conversation is no longer forgotten after a stop, a lost connection, a busy provider or a change of model (where the provider allows it), and lasts two hours of quiet instead of 15 minutes. When a new one has to start, Highdive says so.
 - The model list says how many models it leaves out and why, no longer offers Gemini's live models, and a model that cannot work says to choose another.

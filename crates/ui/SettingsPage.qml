@@ -27,10 +27,16 @@ Window {
     // The page shown: "" is the home page.
     property string view: ""
     readonly property var titles: ({
-        ai: qsTr("AI"), providers: qsTr("Who answers"), voice: qsTr("Voice"), languages: qsTr("Language"),
-        model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Replies"), controls: qsTr("Pointer and shortcuts"),
+        ai: qsTr("AI provider and key"), providers: qsTr("Choose a provider"), voice: qsTr("Voice and microphone"),
+        languages: qsTr("Spoken language"), model: qsTr("Model"), speech: qsTr("How well it hears you"), replies: qsTr("Reply text"),
+        keyboard: qsTr("Keyboard shortcuts"), pointer: qsTr("Highdive's pointer"), permissions: qsTr("Permissions"),
         instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
+    // The pages with two ways in go back the way they came. A row to return to is kept by the page it opened.
+    property string aiFrom: ""
+    property string modelFrom: ""
+    property string providersFrom: ""
+    property var openers: ({})
 
     // The first-start guide: the step shown, or "" outside it. A step reuses the settings pages.
     property string guide: ""
@@ -40,7 +46,7 @@ Window {
     // Only GNOME Wayland has something to allow. X11 and Windows have no such step.
     readonly property var guideSteps: controlsPage.gnomeWayland ? ["ai", "permissions", "voice", "try"] : ["ai", "voice", "try"]
     readonly property int guideAt: guideSteps.indexOf(guide)
-    readonly property bool guideDeeper: ["model", "speech", "languages"].includes(view)
+    readonly property bool guideDeeper: ["model", "speech", "languages"].includes(view) || (view === "providers" && providersFrom === "model")
     // Whether this step needs nothing more, so that going on skips nothing.
     readonly property bool stepDone: guide === "ai" ? setupComplete
         : guide === "permissions" ? controlsPage.ready
@@ -66,24 +72,29 @@ Window {
 
     function go(to, step) {
         problem = ""
+        const opener = activeFocusItem
         // Leaving a field saves it; if that is refused, stay and show why.
         start.forceActiveFocus()
         if (problem !== "") return
-        const from = view, deeper = to !== "" && above(from) !== to
+        const from = view, up = from !== "" && above(from) === to, deeper = to !== "" && !up
+        if (deeper && from !== "providers") {
+            if (to === "ai") aiFrom = from
+            if (to === "model") modelFrom = from
+            if (to === "providers") providersFrom = from
+            openers[to] = opener
+        }
         if (step !== undefined) guide = step
         view = to
         scroller.contentY = 0
-        const row = ({ ai: aiRow, providers: aiRow, voice: voiceRow, replies: repliesRow, controls: controlsRow,
-            instructions: instructionsRow, memory: memoryRow })[from]
         // The guide has no Back beside its title: its title takes the focus, and a screen reader says it.
-        const up = guide !== "" ? heading : backButton
-        const target = to === "" ? row : above(from) === to ? ({ model: aiPage.modelItem, speech: voicePage.modelItem, languages: voicePage.languageItem })[from] || up
-            : up
+        const header = guide !== "" ? heading : backButton
+        let target = up ? openers[from] : to === "" ? null : header
+        if (!target || !target.visible) target = to === "" ? from === "" ? null : modelRow : header
         if (target) target.forceActiveFocus()
         if (!reduced && from !== to) { slide.from = deeper ? 28 : -28; arrive.restart() }
     }
     function above(of) {
-        return ({ languages: "voice", speech: "voice", model: "ai", providers: chosen ? "ai" : "" })[of] || ""
+        return ({ languages: "voice", speech: "voice", ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
     }
     function back() {
         if (view === "") visible = false
@@ -124,7 +135,7 @@ Window {
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
-        teach_me: false, approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
+        approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
         subtitle_background: "#161c26", subtitle_size: 24, show_guide: false, update_automatically: true
     })
@@ -199,7 +210,7 @@ Window {
         if (needsModel && config.model.trim() === "")
             return qsTr("Choose a model that can see pictures and use tools.")
         if (capped && config.daily_spend_cap_cents === 0)
-            return qsTr("Set a daily spend cap above $0. Requests are blocked while it is $0.")
+            return qsTr("Requests are blocked while the daily limit is $0. Raise it or turn it off under Safety, on the first page of Settings.")
         if (!usesKey) {
             if (modelState === "error")
                 return qsTr("%1 could not list models. Check the error and retry.").arg(providerTitle)
@@ -215,14 +226,14 @@ Window {
     }
     // The same in a word or two, beside the model on the home page.
     readonly property string modelText: {
-        if (!chosen) return qsTr("Choose one")
-        if (setupComplete) return config.model !== "" ? config.model : qsTr("Default model")
+        if (!chosen) return qsTr("Choose a provider first")
+        if (setupComplete) return config.model !== "" ? config.model : qsTr("Recommended")
         if (working) return qsTr("Checking…")
         if (custom && config.base_url.trim() === "") return qsTr("Needs an address")
         if (usesKey && !custom && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
         if (needsModel && config.model.trim() === "") return qsTr("Choose a model")
         if (capped && config.daily_spend_cap_cents === 0) return qsTr("Daily limit is $0")
-        if (usesKey) return config.model !== "" ? config.model : qsTr("Default model")
+        if (usesKey) return config.model !== "" ? config.model : qsTr("Recommended")
         return qsTr("Not connected")
     }
 
@@ -312,7 +323,7 @@ Window {
         // Asked for again while it is open, it stays where the user is.
         const afresh = !visible || !!section
         if (section) guide = ""
-        if (afresh) { view = section || ""; start.forceActiveFocus(); scroller.contentY = 0 }
+        if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
         // In the middle, where the logo was: Windows and GNOME would leave a new window in a corner or at a side.
         if (!visible) {
             // On X11 the available height is that of all the screens together.
@@ -479,6 +490,25 @@ Window {
         requestKey(page, config.engine, "remove", "")
     }
 
+    function commitCap() {
+        const raw = capField.text.trim()
+        if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+            showProblem(qsTr("The daily spend cap must be dollars and cents, such as 25 or 12.50."))
+            return
+        }
+        const cents = Math.round(Number(raw) * 100)
+        if (!isFinite(cents) || cents < 0 || cents > 9007199254740991) {
+            showProblem(qsTr("The daily spend cap is too large."))
+            return
+        }
+        if (cents === config.daily_spend_cap_cents) {
+            capField.text = (cents / 100).toFixed(2)
+            return
+        }
+        apply({ daily_spend_cap_cents: String(cents) })
+    }
+    onReloaded: capField.text = (Math.max(0, config.daily_spend_cap_cents) / 100).toFixed(2)
+
     // A user close hides just this page. A daemon disconnect must let Qt exit.
     property bool shuttingDown: false
     // Qt gives up quitting when a window refuses to close, as this one otherwise does.
@@ -568,13 +598,6 @@ Window {
         Item {
             id: start
             focus: true
-        }
-
-        // Sees every press and takes none.
-        Item {
-            anchors.fill: parent
-            z: 9
-            PointHandler { onActiveChanged: { page.pressed = Date.now(); if (active) page.byKeys = false } }
         }
 
         Item {
@@ -706,56 +729,90 @@ Window {
                 Column {
                     visible: page.view === ""
                     width: parent.width
-                    spacing: 22
+                    spacing: 14
 
                     SettingsSection {
                         width: parent.width
+                        title: qsTr("AI")
 
                         NavRow {
-                            id: aiRow
+                            id: modelRow
                             glyph: "spark"
-                            title: qsTr("AI")
-                            hint: page.chosen ? page.providerTitle : ""
+                            title: qsTr("Model")
                             value: page.modelText
                                 + (page.setupComplete && page.hears(page.config.engine, page.config.model) ? qsTr(" · Audio") : "")
                             wanting: !page.setupComplete && !page.working
+                            onOpened: page.go(page.chosen ? "model" : "providers")
+                        }
+                        NavRow {
+                            id: aiRow
+                            glyph: "key"
+                            title: qsTr("AI provider and key")
+                            value: page.chosen ? page.providerTitle : qsTr("Not chosen")
+                            wanting: !page.chosen || (page.custom && page.config.base_url.trim() === "")
+                                || (page.usesKey && !page.custom && !page.environmentKeyInBar && ["missing", "unavailable"].includes(page.keyStateKind))
                             onOpened: page.go(page.chosen ? "ai" : "providers")
-                        }
-                        NavRow {
-                            id: voiceRow
-                            glyph: "mic"
-                            title: qsTr("Voice")
-                            value: voicePage.summary
-                            wanting: voicePage.missing !== ""
-                            onOpened: page.go("voice")
-                        }
-                        NavRow {
-                            id: repliesRow
-                            glyph: "bubble"
-                            title: qsTr("Replies")
-                            value: page.config.spoken_replies && voicePage.canSpeak ? qsTr("On screen and spoken") : qsTr("On screen")
-                            onOpened: page.go("replies")
-                        }
-                        NavRow {
-                            id: controlsRow
-                            glyph: "keyboard"
-                            title: qsTr("Pointer and shortcuts")
-                            onOpened: page.go("controls")
                         }
                     }
 
                     SettingsSection {
                         width: parent.width
+                        title: qsTr("Talking")
 
                         NavRow {
-                            id: instructionsRow
+                            glyph: "mic"
+                            title: qsTr("Voice and microphone")
+                            value: voicePage.missing !== "" ? voicePage.missing : voicePage.languageTitle
+                            hint: voicePage.does
+                            wanting: voicePage.missing !== ""
+                            onOpened: page.go("voice")
+                        }
+                        NavRow {
+                            glyph: "bubble"
+                            title: qsTr("Reply text")
+                            value: replyPage.summary
+                            onOpened: page.go("replies")
+                        }
+                    }
+
+                    SettingsSection {
+                        width: parent.width
+                        title: qsTr("Controls")
+
+                        NavRow {
+                            glyph: "keyboard"
+                            title: qsTr("Keyboard shortcuts")
+                            hint: qsTr("Talk, type and stop")
+                            onOpened: page.go("keyboard")
+                        }
+                        NavRow {
+                            glyph: "pointer"
+                            title: qsTr("Highdive's pointer")
+                            value: controlsPage.speedName
+                            onOpened: page.go("pointer")
+                        }
+                        NavRow {
+                            visible: controlsPage.linux
+                            glyph: "shield"
+                            title: qsTr("Permissions")
+                            value: controlsPage.summary
+                            wanting: controlsPage.lacking
+                            onOpened: page.go("permissions")
+                        }
+                    }
+
+                    SettingsSection {
+                        width: parent.width
+                        title: qsTr("About you")
+
+                        NavRow {
                             glyph: "pencil"
                             title: qsTr("Custom instructions")
+                            hint: qsTr("How it should work and answer")
                             value: page.config.custom_instructions.trim() !== "" ? qsTr("Set") : qsTr("None")
                             onOpened: page.go("instructions")
                         }
                         NavRow {
-                            id: memoryRow
                             glyph: "bookmark"
                             title: qsTr("Memory")
                             value: page.config.memory ? qsTr("On") : qsTr("Off")
@@ -765,6 +822,7 @@ Window {
 
                     SettingsSection {
                         width: parent.width
+                        title: qsTr("Safety")
 
                         SwitchRow {
                             readonly property bool asks: page.config.approvals === "dangerous"
@@ -776,10 +834,29 @@ Window {
                             onToggled: page.apply({ approvals: asks ? "never" : "dangerous" })
                         }
                         SwitchRow {
-                            title: qsTr("Teach me")
-                            hint: qsTr("It shows you where to click instead of clicking.")
-                            checked: page.config.teach_me
-                            onToggled: page.apply({ teach_me: page.config.teach_me ? "false" : "true" })
+                            visible: page.capped
+                            title: qsTr("Limit daily spending")
+                            hint: checked ? "" : qsTr("Off: Highdive never stops you. Your provider bills what you use.")
+                            checked: page.config.daily_spend_cap_cents >= 0
+                            onToggled: page.apply({ daily_spend_cap_cents: checked ? "-1" : "500" })
+                        }
+                        SettingRow {
+                            visible: page.capped && page.config.daily_spend_cap_cents >= 0
+                            title: qsTr("Daily limit")
+                            hint: page.config.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.")
+                                : page.provider.counted ? qsTr("Highdive stops for the day at this amount.")
+                                : qsTr("Counts only requests whose cost %1 reports.").arg(page.providerTitle)
+                            hintColor: page.config.daily_spend_cap_cents === 0 ? "#ffbe6b" : "#8f96a4"
+
+                            Field {
+                                id: capField
+                                implicitWidth: 104
+                                prefix: "$"
+                                label: qsTr("Daily limit in US dollars")
+                                placeholder: "5.00"
+                                invalid: page.config.daily_spend_cap_cents === 0
+                                onAccepted: page.commitCap()
+                            }
                         }
                     }
 
@@ -807,9 +884,9 @@ Window {
                     controller: page
                 }
                 AppearanceSettings {
+                    id: replyPage
                     width: parent.width
                     controller: page
-                    voice: voicePage
                 }
                 ControlsSettings {
                     id: controlsPage
@@ -893,7 +970,7 @@ Window {
             height: 36
 
             SettingsButton {
-                visible: page.view !== "providers" || page.guideAt > 0
+                visible: page.view !== "providers" || page.guideAt > 0 || page.guideDeeper
                 kind: "ghost"
                 label: qsTr("Back")
                 onClicked: page.back()

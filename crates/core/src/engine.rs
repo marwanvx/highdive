@@ -89,7 +89,8 @@ pub trait ToolHost {
     }
 }
 
-pub const NO_PROVIDER: &str = "Choose a provider in Settings → Provider. Nothing was sent.";
+pub const NO_PROVIDER: &str =
+    "Choose a provider in Settings → AI provider and key. Nothing was sent.";
 
 #[derive(Debug)]
 pub enum EngineError {
