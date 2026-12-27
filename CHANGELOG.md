@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- With the microphone on, stopping to think no longer sends half a sentence: one that ends in "and", "to" or a comma waits up to 2.5 seconds for the rest, and Deepgram no longer ends a request at a pause shorter than the local engines allow.
 - Highdive shows where it acts with an orange pointer of its own, which replaces the circle around a control. Your pointer stays as it is. On GNOME Wayland it needs the updated extension.
 - Drawings on a scaled screen on X11 and Windows are now where they should be.
 - The "Teach me" switch is gone. Ask to be shown how to do something and Highdive points it out; an old `teach_me` line in your settings file is ignored.

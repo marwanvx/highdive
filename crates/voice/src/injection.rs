@@ -594,7 +594,7 @@ fn split(inputs: Vec<Input>, tail: turn::Tail) -> usize {
     produce(inputs.into_iter().map(Ok), None, turns, None, |packet| {
         // As the decoder would after each partial.
         if packet.kind == Kind::Audio && packet.quiet >= 4 {
-            hints.set(packet.turn, tail);
+            hints.set(packet.turn, tail, false);
         }
         ended += usize::from(packet.kind == Kind::End);
         Ok(())
@@ -654,9 +654,16 @@ fn a_hold_with_the_microphone_on_is_one_utterance_and_listening_goes_on() {
 }
 
 #[test]
-fn an_engine_that_ends_turns_decides_in_place_of_the_pause() {
+fn an_engine_that_ends_turns_still_waits_out_a_short_pause() {
     use turn::Tail;
-    for (tail, turns_made) in [(Tail::Unknown, 1), (Tail::Ended, 2)] {
+    for (ms, said, turns_made) in [
+        // With no word from the engine the fallback is longer than all the silence here.
+        (1500, None, 0),
+        // The server heard an end at 640 ms; the words say how much longer to give the speaker.
+        (900, Some(Tail::Finished), 1),
+        (1500, Some(Tail::Finished), 2),
+        (1500, Some(Tail::Unfinished), 1),
+    ] {
         let turns = Turns {
             engine_ends: true,
             ..open()
@@ -664,27 +671,49 @@ fn an_engine_that_ends_turns_decides_in_place_of_the_pause() {
         let hints = turns.hints.clone();
         let mut ended = 0;
         produce(
-            paused(1500).into_iter().map(Ok),
+            paused(ms).into_iter().map(Ok),
             None,
             turns,
             None,
             |packet| {
-                // The server notices a pause.
-                if packet.kind == Kind::Audio && packet.quiet == 40 {
-                    hints.set(packet.turn, tail);
+                if packet.kind == Kind::Audio
+                    && packet.quiet >= 40
+                    && let Some(tail) = said
+                {
+                    hints.set(packet.turn, tail, true);
                 }
                 ended += usize::from(packet.kind == Kind::End);
                 Ok(())
             },
         )
         .unwrap();
-        // With no word from the engine the fallback is longer than all the silence here.
-        assert_eq!(
-            ended,
-            if tail == Tail::Ended { turns_made } else { 0 },
-            "{tail:?}"
-        );
+        // The turn under way when the input ends is closed by no packet.
+        assert_eq!(ended, turns_made, "{ms} ms {said:?}");
     }
+}
+
+#[test]
+fn noise_after_the_engine_ended_a_turn_does_not_keep_it_open() {
+    let turns = Turns {
+        engine_ends: true,
+        ..open()
+    };
+    let hints = turns.hints.clone();
+    let mut ended = 0;
+    // Sound that the gate takes for voice, without a quiet frame long enough to count.
+    let audio = speech();
+    let at = onset(&audio);
+    let inputs = audio[..at + 30]
+        .iter()
+        .cloned()
+        .chain((0..20).flat_map(|_| audio[at..at + 30].to_vec()));
+    produce(inputs.map(Ok), None, turns, None, |packet| {
+        hints.set(packet.turn, turn::Tail::Finished, true);
+        ended += usize::from(packet.kind == Kind::End);
+        Ok(())
+    })
+    .unwrap();
+    assert!(ended >= 1);
 }
 
 #[test]

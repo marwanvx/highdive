@@ -95,7 +95,7 @@ Speech recognition is off on a new install, and the microphone is open only whil
 
 There are two ways to talk, with every engine:
 
-- **Mic button**: click it and wait for "Mic on". Each request ends when you pause. Click again to turn the mic off; what you were saying is still sent.
+- **Mic button**: click it and wait for "Mic on". Each request ends when you pause; if it stops on a word such as "and" or "to", Highdive waits longer for the rest. Click again to turn the mic off; what you were saying is still sent.
 - **Talk key** (default Super+Alt+Space): hold it, speak and release. It needs no click.
 
 The talk key needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use the button there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:

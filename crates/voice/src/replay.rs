@@ -430,3 +430,91 @@ fn partials_vs_final() {
     }
     eprintln!("{}", log.lock().unwrap().join("\n"));
 }
+
+/// Turns of speech that end as `texts` say, one after the other.
+struct Says(std::collections::VecDeque<&'static str>);
+impl super::Engine for Says {
+    fn begin(&mut self) -> super::Result<Box<dyn super::Utterance + '_>> {
+        Ok(Box::new(Said(self.0.pop_front().unwrap_or_default())))
+    }
+}
+struct Said(&'static str);
+impl super::Utterance for Said {
+    fn feed(&mut self, _: &[f32]) -> super::Result<()> {
+        Ok(())
+    }
+    fn update(&mut self) -> super::Result<String> {
+        Ok(String::new())
+    }
+    fn finish(self: Box<Self>) -> super::Result<String> {
+        Ok(self.0.into())
+    }
+}
+
+/// What is sent, and how long after the last turn's speech, for turns `gap` apart.
+fn sent_for(texts: &[&'static str], gap: std::time::Duration) -> Vec<(String, bool)> {
+    let mut engine = Recognizer::around(Box::new(Says(texts.iter().copied().collect())));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let turns = texts.len() as u64;
+    let producer = std::thread::spawn(move || {
+        for turn in 1..=turns {
+            if turn > 1 {
+                std::thread::sleep(gap);
+            }
+            let end = Instant::now();
+            for n in 0..32 {
+                let packet = super::Packet {
+                    voiced: n < 30,
+                    ..super::Packet::marker(super::Kind::Audio, end, turn)
+                };
+                tx.send(Some(packet)).unwrap();
+            }
+            tx.send(Some(super::Packet::marker(super::Kind::End, end, turn)))
+                .unwrap();
+        }
+        // An open microphone: no end of input while the decoder could still be waiting.
+        std::thread::sleep(super::FRAME_TIME * 200);
+        tx.send(None).unwrap();
+    });
+    let mut finals = Vec::new();
+    engine
+        .decode(rx, false, |r| {
+            let waited = r.speech_end.elapsed() >= super::FRAME_TIME * 100;
+            finals.push((r.text, waited));
+            Ok(())
+        })
+        .unwrap();
+    producer.join().unwrap();
+    finals
+}
+
+#[test]
+fn a_sentence_that_asks_for_more_waits_for_it() {
+    let soon = std::time::Duration::from_millis(300);
+    let late = std::time::Duration::from_millis(2800);
+    let sent = |text: &str, waited| (text.to_owned(), waited);
+    // The next turn joins it.
+    assert_eq!(
+        sent_for(&["Open the folder and", "show the report."], soon),
+        [sent("Open the folder and show the report.", false)]
+    );
+    // Nothing follows: sent once the unfinished wait is over, and not before.
+    assert_eq!(
+        sent_for(&["Open the folder and"], soon),
+        [sent("Open the folder and", true)]
+    );
+    assert_eq!(
+        sent_for(&["Send it to", "Ann."], late),
+        [sent("Send it to", true), sent("Ann.", false)]
+    );
+    // A stop is never swallowed by the words before it.
+    assert_eq!(
+        sent_for(&["Send it to", "Stop."], soon),
+        [sent("Stop.", false)]
+    );
+    // A finished sentence is not held up.
+    assert_eq!(
+        sent_for(&["Open the folder."], soon),
+        [sent("Open the folder.", false)]
+    );
+}
