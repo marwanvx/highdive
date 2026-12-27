@@ -73,6 +73,15 @@ What a daily limit covers:
 | `talk_hotkey` | `"Super+Alt+Space"` | Hold to talk; always available beside the microphone button. |
 | `spoken_replies` | `true` | Speak replies when a voice is installed. |
 
+Live conversation:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `live_model` | `""` | `""` (off), `gemini-live-1`, `gpt-live-1.2` or `gemini-live-duplex-1`. It uses the Gemini or OpenAI key saved under Model, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
+| `live_screen` | `false` | Show the model the focused window while talking (Gemini models only). |
+
+`highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.
+
 ### Appearance
 
 | Key | Default | Values and effect |

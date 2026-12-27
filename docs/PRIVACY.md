@@ -34,6 +34,10 @@ Flux needs three things: you select it, you save a Deepgram key, and you hold th
 
 To end an active stream, turn the microphone off. To remove the saved key, use **Remove key** under Flux before switching to another speech model.
 
+## Live conversation
+
+Off by default. While a session is open (from the mic button until it ends), everything the microphone hears is streamed to Google or OpenAI, the maker of the chosen live model, including other people and sounds nearby. With **live screen** on, a picture of the focused window goes too, at most once a second; without it, one goes only when the model asks to look. Pictures are masked as [below](#what-the-images-hide). Highdive writes no audio or transcript to disk and asks both makers not to store the session; what they keep is set by their own terms. The connection check sends no audio.
+
 ## What the images hide
 
 A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. This is filtering, not a guarantee:

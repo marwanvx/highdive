@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Live conversation, off by default: talk with Gemini Live, GPT-Live or Gemini Live Duplex, which can act on your desktop and hand work to your AI model. Not yet tried with the real services.
 - Settings are easier to find your way in: **Model** is on the first page and opens the list, with **Change provider** at its end; **Keyboard shortcuts**, **Highdive's pointer**, **Reply text**, **Voice and microphone** and, on Linux, **Permissions** are rows of their own; the daily limit is under **Safety**.
 - On GNOME, turning the extension off no longer leaves a timer behind or runs a call that was still on its way.
 - A debug log for testers, off by default: **Record problems** in Settings, or `highdive debug log on`, writes what happened, never what was said, typed or on screen, to a small daily file you can send.
