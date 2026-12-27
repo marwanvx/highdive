@@ -171,13 +171,36 @@ test("how Highdive hears is one choice that leaves the task model alone", () => 
     // One key holds the choice, so picking one engine drops the other, in both directions.
     for (const [from, to] of [["tiny", "astra"], ["astra", "tiny"], ["astra", "deepgram-flux"], ["whisper", ""]])
         assert.deepEqual(select(from, to), { voice_model: to })
-    // A first choice of a local model gets the most accurate one, not the smallest.
-    const best = moonshineSizes => evaluate(voice, "readonly property string bestMoonshine:", { moonshineSizes })
-    assert.equal(best(["tiny", "medium"]), "medium")
-    assert.equal(best([]), "")
     // The local model's rows follow that same key, and a change restarts the listener.
-    assert.match(voice, /readonly property bool local: moonshine \|\| cfg\.voice_model === "whisper"/)
-    assert.match(source("Bar"), /JSON\.stringify\(\[c\.voice_model,/)
+    assert.match(voice, /readonly property bool local: cfg\.voice_model === "whisper" \|\| cfg\.voice_model === "gguf"/)
+    assert.match(source("Bar"), /JSON\.stringify\(\[c\.voice_model,.*c\.gguf_model/)
+})
+
+test("a local model is saved only after it was tried, and a cancel saves nothing", () => {
+    const voice = source("VoiceSettings")
+    const choice = { kind: "gguf", model: "/m/parakeet.gguf", download: ["voice", "download", "engine"] }
+    const run = (why, { trying = true, id, pending = choice } = {}) => {
+        const root = { pending, trying, slow: false, tryProblem: "", used: false, tried: false,
+            tryCommand: ["voice", "try", "gguf", "/m/parakeet.gguf"] }
+        const context = { ...root, id: id ?? JSON.stringify(trying ? root.tryCommand : choice.download), why }
+        // The function assigns to the page's properties, so give it an object to assign to.
+        const body = voice.split("    function picked(id, why) {\n")[1].split("\n    }")[0]
+        Function("page", "id", "why", "with (page) {" + body + "}")(Object.assign(context, {
+            usePending: () => { context.used = true }, tryPending: () => { context.tried = true },
+        }), context.id, why)
+        return context
+    }
+    assert.equal(run("").used, true)
+    assert.equal(run("This model is slow on this computer: a short sentence took 5 s").slow, true)
+    const failed = run("transcribe.cpp: gguf load error")
+    assert.deepEqual([failed.used, failed.slow, failed.tryProblem], [false, false, "Transcribe.cpp: gguf load error"])
+    // The download is followed by the try; a failed one is not.
+    assert.equal(run("", { trying: false }).tried, true)
+    assert.equal(run("the disk is full", { trying: false }).tried, false)
+    // Cancelled: forgotten before the child ends, which then reports nothing wrong.
+    assert.equal(run("", { pending: null }).used, false)
+    // Another download ending meanwhile is not this choice's try.
+    assert.equal(run("", { id: JSON.stringify(["ocr", "download", "en"]) }).used, false)
 })
 
 test("speech key results never settle an agent request or refresh its model list", () => {
@@ -199,19 +222,18 @@ test("the language page says why English is used instead and what a language lac
     const languages = [{ code: "ko", name: "Korean" }, { code: "en", name: "English" }]
     const notes = (info, language, languageRow, os = "linux") => {
         const context = { Qt: { platform: { os } }, cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info },
-            languageRow, moonshine: true }
+            languageRow }
         context.languageName = code => languages.find(l => l.code === code)?.name ?? code
         return evaluate(voice, "function languageNotes()", context).map(String)
     }
-    assert.deepEqual(notes({ language: "en", unserved: "ko" }, ""), ["There is no local speech model for your system language (Korean), so English is used."])
+    assert.deepEqual(notes({ language: "en", unserved: "eo" }, ""), ["Highdive does not know your system language (eo), so English is used."])
     // Used as it is, the page already shows it beside "Language".
     assert.deepEqual(notes({ language: "en", unserved: null }, ""), [])
     // A chosen language needs no explanation of where it came from.
     assert.deepEqual(notes({ language: "en", unserved: null }, "en"), [])
     // What a language lacks is said plainly.
-    const korean = { name: "Korean", sizes: [], reflexes: false, voice: { published: false }, ocr: { installed: false, pinned: false } }
+    const korean = { name: "Korean", reflexes: false, voice: { published: false }, ocr: { installed: false, pinned: false } }
     const text = notes({ language: "ko" }, "ko", korean).join("\n")
-    assert.match(text, /Moonshine does not know Korean\. Use Whisper/)
     assert.match(text, /There is no voice for Korean yet/)
     assert.match(text, /say stop, cancel, yes and no in English/)
     // Windows has voices of its own, whatever Highdive publishes.

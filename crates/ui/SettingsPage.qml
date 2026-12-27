@@ -28,7 +28,7 @@ Window {
     property string view: ""
     readonly property var titles: ({
         ai: qsTr("AI provider and key"), providers: qsTr("Choose a provider"), voice: qsTr("Voice and microphone"),
-        languages: qsTr("Spoken language"), model: qsTr("Model"), speech: qsTr("How well it hears you"), replies: qsTr("Reply text"),
+        languages: qsTr("Spoken language"), model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Reply text"),
         keyboard: qsTr("Keyboard shortcuts"), pointer: qsTr("Highdive's pointer"), permissions: qsTr("Permissions"),
         instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
@@ -133,7 +133,7 @@ Window {
     // Until the first read, the config.toml defaults.
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
-        voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base",
+        voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base", gguf_model: "",
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,

@@ -1297,12 +1297,13 @@ case "$*" in
     cat <<EOF
 {"setting":"","language":"en","auto":true,"unserved":null,
  "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
-   "sizes":[{"size":"tiny","installed":true,"bytes":1},{"size":"medium","installed":true,"bytes":1}],
    "voice":{"published":true,"installed":true,"bytes":1},
    "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
- "whisper":{"model":"","sizes":[],"program":{"bytes":0,"error":null},"error":null}}
+ "whisper":{"model":"base","sizes":[{"size":"base","installed":true,"bytes":0}],"program":{"bytes":0,"error":null},"error":null},
+ "local":{"suggested":{"id":"base","name":"Whisper base","bytes":0,"installed":true,"path":"base"},"gguf":{"engine_bytes":0},"retired":false}}
 EOF
     ;;
+"setup voice found --json") echo '{"found":[]}' ;;
 models*) printf 'gpt-alpha\ngpt-beta\n' ;;
 "setup controls") echo on ;;
 *) exit 1 ;;
@@ -1362,13 +1363,13 @@ fn the_end_of_the_model_list_leads_to_another_provider_by_keyboard() {
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn hold_to_talk_is_one_setting_on_two_pages() {
-    let (_dir, mut ui) = bar_with_stub("voice_model = \"tiny\"\n", PAGES_STUB);
+    let (_dir, mut ui) = bar_with_stub("voice_model = \"whisper\"\n", PAGES_STUB);
     let (c, root, _, _) = connect();
     let page = open_settings(&mut ui, &c, root);
     // Keyboard shortcuts is the fifth row; Hold to talk comes first there.
     type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
     saved(&ui, r#"talk_hotkey = "F9""#);
-    // Voice and microphone, two rows up: Off, On this computer, Deepgram, Astra, how well it hears, then
+    // Voice and microphone, two rows up: Off, On this computer, the speech model, Deepgram, Astra, then
     // the same key, which can be recorded again here.
     type_keys(&c, &[ESCAPE]);
     shift_tab(&c);
@@ -2009,6 +2010,15 @@ touch "$XDG_RUNTIME_DIR/stopped"
 
 /// The real bar beside a `highdive` that is `script`.
 fn bar_with_stub(config: &str, script: &str) -> (tempfile::TempDir, Ui) {
+    bar_with_stub_seen(config, script, None)
+}
+
+/// The same with these desktop settings, as `Ui::with_appearance` writes them.
+fn bar_with_stub_seen(
+    config: &str,
+    script: &str,
+    appearance: Option<&str>,
+) -> (tempfile::TempDir, Ui) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("highdive-ui");
@@ -2016,7 +2026,11 @@ fn bar_with_stub(config: &str, script: &str) -> (tempfile::TempDir, Ui) {
     let listener = dir.path().join("highdive");
     std::fs::write(&listener, script).unwrap();
     std::fs::set_permissions(listener, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let ui = Ui::start_binary(config, &[], binary);
+    let env: &[_] = match appearance {
+        Some(_) => &[("GSETTINGS_BACKEND", "keyfile")],
+        None => &[],
+    };
+    let ui = Ui::launch(Some(config), env, binary, appearance);
     (dir, ui)
 }
 
@@ -2179,29 +2193,44 @@ esac
     });
 }
 
-/// A `highdive` for the Voice page: English, Moonshine Tiny not installed, and whatever
-/// `whisper_model` says does not exist.
+/// A `highdive` for the Voice page: English, Parakeet suggested. Files in the runtime folder say what
+/// is on the computer: `found` (the list), `installed`, and how a download or a try goes.
 const VOICE_STUB: &str = r#"#!/bin/sh
 D="$XDG_RUNTIME_DIR"
 case "$*" in
 "setup voice languages --json")
-    I=false; [ -e "$D/installed" ] && I=true
-    M=$(sed -n 's/^whisper_model = "\(.*\)"$/\1/p' "$XDG_CONFIG_HOME/highdive/config.toml")
+    I=false; B=762000000; [ -e "$D/installed" ] && I=true && B=0
+    C="$XDG_CONFIG_HOME/highdive/config.toml"
+    G=$(sed -n 's/^gguf_model = "\(.*\)"$/\1/p' "$C")
+    W=$(sed -n 's/^whisper_model = "\(.*\)"$/\1/p' "$C")
+    E=null; [ -n "$G" ] && [ ! -e "$G" ] && E='"gone"'
+    GONE=false; [ "$E" != null ] && GONE=true
     cat <<EOF
 {"setting":"en","language":"en","auto":false,"unserved":null,
  "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
-   "sizes":[{"size":"tiny","installed":$I,"bytes":40000000},{"size":"medium","installed":false,"bytes":1}],
    "voice":{"published":false,"installed":false,"bytes":0},
    "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
- "whisper":{"model":"$M","sizes":[],"program":{"bytes":0,"error":null},"error":"there is no file at $M"}}
+ "whisper":{"model":"$W","program":{"bytes":0,"error":null},"error":null,"sizes":[
+   {"size":"tiny","installed":false,"bytes":78000000},{"size":"base","installed":false,"bytes":148000000},
+   {"size":"small","installed":false,"bytes":488000000},{"size":"medium","installed":false,"bytes":1500000000},
+   {"size":"large-v3-turbo","installed":false,"bytes":1600000000}]},
+ "local":{"suggested":{"id":"parakeet","name":"Parakeet","bytes":$B,"installed":$I,"path":"$D/parakeet.gguf"},
+   "gguf":{"model":"$G","name":null,"file":"${G##*/}","error":$E,"gone":$GONE,"engine_bytes":0},"retired":false}}
 EOF
     ;;
-"setup voice download tiny en --json-progress")
+"setup voice found --json")
+    if [ -e "$D/found" ]; then cat "$D/found"; else echo '{"found":[]}'; fi ;;
+"setup voice download parakeet --json-progress")
     if [ -e "$D/fail" ]; then echo "highdive: the disk is full" >&2; exit 1; fi
     echo '{"done":1,"total":4}'
-    if [ -e "$D/finish" ]; then touch "$D/installed"; exit 0; fi
+    if [ -e "$D/finish" ]; then touch "$D/installed" "$D/parakeet.gguf"; exit 0; fi
     echo $$ > "$D/pid"
     exec sleep 30
+    ;;
+"setup voice try "*)
+    if [ -e "$D/slow" ]; then
+        echo "highdive: This model is slow on this computer: a short sentence took 5 s" >&2; exit 1
+    fi
     ;;
 *) exit 1 ;;
 esac
@@ -2217,18 +2246,16 @@ fn open_voice(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed() {
-    let (_dir, mut ui) = bar_with_stub(
-        "voice_model = \"tiny\"\nvoice_language = \"en\"\n",
-        VOICE_STUB,
-    );
+fn a_model_download_starts_on_a_click_cancels_fails_readably_and_is_saved_after_its_try() {
+    let (_dir, mut ui) = bar_with_stub("voice_language = \"en\"\n", VOICE_STUB);
     let (c, root, w, h) = connect();
     let page = open_voice(&mut ui, &c, root);
-    shoot(&c, root, geometry(&c, page), "voice");
+    pause(500);
+    shoot_page(&c, root, page, "nothing-found");
     let file = |name: &str| ui._runtime.path().join(name);
     assert!(!file("pid").exists(), "nothing downloads without a click");
-    // Off, On this computer, Deepgram, Astra, the speech model, then Download.
-    type_keys(&c, &[TAB; 6]);
+    // Off, On this computer, then Download.
+    type_keys(&c, &[TAB; 3]);
     type_keys(&c, &text_keys(" "));
     let pid = until("the download", || {
         std::fs::read_to_string(file("pid"))
@@ -2237,29 +2264,100 @@ fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed(
     });
     let running = PathBuf::from("/proc").join(pid.trim());
     pause(300);
+    shoot_page(&c, root, page, "downloading");
     // The same button now cancels.
     type_keys(&c, &text_keys(" "));
     until("the cancelled child to end", || {
         (!running.exists()).then_some(())
     });
+    pause(500);
     let g = geometry(&c, page);
     let red = |shot: &[u8]| reddish(shot, w, g);
     assert_eq!(red(&screen(&c, root, w, h)), 0, "a cancel is not an error");
+    assert!(!ui.config_text().contains("voice_model = \"gguf\""));
     std::fs::write(file("fail"), "").unwrap();
-    pause(500);
     type_keys(&c, &text_keys(" "));
     until("why it failed", || {
         (red(&screen(&c, root, w, h)) > 2).then_some(())
     });
     std::fs::remove_file(file("fail")).unwrap();
     std::fs::write(file("finish"), "").unwrap();
-    // Installed, there is nothing left to press: the button goes.
-    let buttons = |shot: &[u8]| count(shot, w, g, [0x26, 0x2a, 0x33]);
-    let before = buttons(&screen(&c, root, w, h));
     type_keys(&c, &text_keys(" "));
-    until("the installed state", || {
-        (buttons(&screen(&c, root, w, h)) + 1000 < before).then_some(())
-    });
+    saved(&ui, r#"voice_model = "gguf""#);
+    assert!(ui.config_text().contains("parakeet.gguf"));
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_found_model_is_used_only_when_it_is_quick_enough_or_the_user_insists() {
+    let (_dir, mut ui) = bar_with_stub("voice_language = \"en\"\n", VOICE_STUB);
+    let file = |name: &str| ui._runtime.path().join(name);
+    std::fs::write(
+        file("found"),
+        r#"{"found":[{"path":"/m/a.gguf","name":"Parakeet TDT 0.6B v3","app":"Handy","gguf":true,"bytes":1,"engine_bytes":0,"knows":true},
+{"path":"/m/ggml-small.bin","name":"Whisper Small","app":"Vibe","gguf":false,"bytes":1,"engine_bytes":0,"knows":true},
+{"path":"/m/ggml-tiny.en.bin","name":"Whisper Tiny (English only)","app":"Buzz","gguf":false,"bytes":1,"engine_bytes":0,"knows":true}]}"#,
+    )
+    .unwrap();
+    std::fs::write(file("slow"), "").unwrap();
+    let (c, root, _, _) = connect();
+    let page = open_voice(&mut ui, &c, root);
+    pause(500);
+    shoot_page(&c, root, page, "one-found");
+    // Off, On this computer, "Use it", "Other models".
+    type_keys(&c, &[TAB; 4]);
+    type_keys(&c, &[RETURN]);
+    pause(700);
+    shoot_page(&c, root, page, "several-found");
+    type_keys(&c, &[ESCAPE]);
+    pause(700);
+    // Back on "Other models"; "Use it" is one before it.
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    pause(900);
+    shoot_page(&c, root, page, "too-slow");
+    assert!(!ui.config_text().contains("voice_model = \"gguf\""));
+    // "Keep what I had", the smaller model, "Use it anyway".
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, r#"gguf_model = "/m/a.gguf""#);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn an_old_setting_and_a_file_that_is_gone_are_said_on_the_voice_page() {
+    for (name, config) in [
+        (
+            "old-moonshine",
+            "voice_model = \"medium\"\nvoice_language = \"en\"\n",
+        ),
+        (
+            "file-gone",
+            "voice_model = \"gguf\"\ngguf_model = \"/nowhere/a.gguf\"\nvoice_language = \"en\"\n",
+        ),
+    ] {
+        let (_dir, mut ui) = bar_with_stub(config, VOICE_STUB);
+        let (c, root, w, h) = connect();
+        let page = open_voice(&mut ui, &c, root);
+        let g = geometry(&c, page);
+        until(name, || {
+            (count(&screen(&c, root, w, h), w, g, [0xff, 0xbe, 0x6b]) > 20).then_some(())
+        });
+        shoot_page(&c, root, page, name);
+    }
+    // The narrowest the window goes, in the desktop's large text.
+    let (_dir, mut ui) = bar_with_stub_seen(
+        "voice_language = \"en\"\n",
+        VOICE_STUB,
+        Some("[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n"),
+    );
+    let (c, root, _, _) = connect();
+    let page = open_voice(&mut ui, &c, root);
+    c.configure_window(page, &ConfigureWindowAux::new().width(400))
+        .unwrap();
+    c.flush().unwrap();
+    pause(1200);
+    shoot_page(&c, root, page, "narrow-large-text");
 }
 
 /// Why no model could be listed is for the user to fix, so the page says how.
@@ -2315,31 +2413,25 @@ exit 1
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
+fn an_own_file_is_tried_from_its_path_field_before_it_is_saved() {
     let (_dir, mut ui) = bar_with_stub(
         "voice_model = \"whisper\"\nvoice_language = \"en\"\n",
         VOICE_STUB,
     );
-    let (c, root, w, h) = connect();
+    let (c, root, _, _) = connect();
     let page = open_voice(&mut ui, &c, root);
-    // The page of the speech model: the engine and five sizes, then "My own file".
-    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN]);
-    type_keys(&c, &[TAB; 7]);
+    // The page of the speech models: opened by the "Speech model" row, under "On this computer".
+    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
+    pause(700);
+    // "My own file" is the last row, so one back from the top of the page.
+    shift_tab(&c);
     type_keys(&c, &text_keys(" "));
-    shoot(&c, root, geometry(&c, page), "speech-model");
+    shoot_page(&c, root, page, "speech-model");
     pause(300);
     type_keys(&c, &[TAB]);
     type_keys(&c, &text_keys("/nowhere/mine.bin"));
-    type_keys(&c, &[TAB]);
-    until("the path in config.toml", || {
-        ui.config_text()
-            .contains(r#"whisper_model = "/nowhere/mine.bin""#)
-            .then_some(())
-    });
-    let g = geometry(&c, page);
-    until("why the file cannot be used", || {
-        (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
-    });
+    type_keys(&c, &[RETURN]);
+    saved(&ui, r#"whisper_model = "/nowhere/mine.bin""#);
 }
 
 /// The settings window, once it is up and has drawn what it asked for.

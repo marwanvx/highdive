@@ -93,6 +93,9 @@ mod ffi {
         #[qinvokable]
         #[cxx_name = "listVoiceLanguages"]
         fn list_voice_languages(self: Pin<&mut Preferences>, request: QString);
+        #[qinvokable]
+        #[cxx_name = "listFound"]
+        fn list_found(self: Pin<&mut Preferences>, request: QString);
 
         /// Whether a newer release is out, asked of `highdive setup update check`; answered by `updateChecked`.
         #[qinvokable]
@@ -163,6 +166,17 @@ mod ffi {
         #[qsignal]
         #[cxx_name = "voiceLanguagesListed"]
         fn voice_languages_listed(
+            self: Pin<&mut Preferences>,
+            request: QString,
+            report: QString,
+            problem: QString,
+        );
+
+        /// The speech models already on this computer as JSON (`setup voice found --json`), or why
+        /// there is no list.
+        #[qsignal]
+        #[cxx_name = "modelsFound"]
+        fn models_found(
             self: Pin<&mut Preferences>,
             request: QString,
             report: QString,
@@ -267,7 +281,7 @@ fn follow(download: &Download, mut progress: impl FnMut(f64, f64)) -> String {
             .lines()
             .last()
             .map(|l| l.trim_start_matches("highdive: ").to_owned())
-            .unwrap_or_else(|| format!("the download failed: {status}")),
+            .unwrap_or_else(|| format!("it stopped unexpectedly: {status}")),
         Err(e) => e.to_string(),
     }
 }
@@ -497,6 +511,21 @@ impl ffi::Preferences {
             let (report, problem) = setup_report(&["voice", "languages", "--json"]);
             let _ = gui.queue(move |prefs| {
                 prefs.voice_languages_listed(
+                    request.as_str().into(),
+                    report.as_str().into(),
+                    problem.as_str().into(),
+                )
+            });
+        });
+    }
+
+    fn list_found(self: std::pin::Pin<&mut Self>, request: ffi::QString) {
+        let gui = self.qt_thread();
+        let request = request.to_string();
+        std::thread::spawn(move || {
+            let (report, problem) = setup_report(&["voice", "found", "--json"]);
+            let _ = gui.queue(move |prefs| {
+                prefs.models_found(
                     request.as_str().into(),
                     report.as_str().into(),
                     problem.as_str().into(),

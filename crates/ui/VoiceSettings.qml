@@ -2,7 +2,7 @@ import QtQuick
 import Highdive
 
 // How Highdive hears and speaks ("voice"), with a page each for the local model ("speech") and the language
-// ("languages").
+// ("languages"). A local model is saved only after `highdive setup voice try` could run it.
 Column {
     id: root
     property var controller
@@ -30,7 +30,7 @@ Column {
     property string languageProblem: ""
 
     // The settings the report is about. Others change nothing in it, and it takes a process to make.
-    readonly property string languagesOf: [cfg.voice_language, cfg.voice_model, cfg.whisper_model].join("\n")
+    readonly property string languagesOf: [cfg.voice_language, cfg.voice_model, cfg.whisper_model, cfg.gguf_model].join("\n")
     property string languagesListedOf: ""
 
     function refreshLanguages() {
@@ -60,48 +60,135 @@ Column {
 
     readonly property var languageRow: languageInfo.languages.find(l => l.code === languageInfo.language)
     readonly property var whisper: languageInfo.whisper || ({ model: "", sizes: [], program: {}, error: null })
-    readonly property var sizeNames: ({ "tiny": qsTr("Small and fast"), "base": qsTr("Fast"), "small": qsTr("Balanced"),
-                                        "medium": qsTr("Bigger, more accurate"), "large-v3-turbo": qsTr("Biggest, most accurate") })
-    // Moonshine Medium (English only) leads its publisher's accuracy figures.
-    function sizeName(size) { return moonshine && size === "medium" ? qsTr("Most accurate") : sizeNames[size] || "" }
-    readonly property var moonshineSizes: languageRow ? languageRow.sizes.map(s => s.size) : ["tiny", "medium"]
-    // The sizes run from the smallest to the most accurate, and a first choice gets the latter.
-    readonly property string bestMoonshine: {
-        return moonshineSizes[moonshineSizes.length - 1] || ""
-    }
-    readonly property bool moonshine: ["tiny", "small", "medium"].includes(cfg.voice_model)
-    // The size that runs: the chosen one, else the nearest smaller published one.
-    readonly property var usedSize: {
-        if (!languageRow || !moonshine) return undefined
-        const rank = ["tiny", "small", "medium"]
-        const smaller = languageRow.sizes.filter(s => rank.indexOf(s.size) <= rank.indexOf(cfg.voice_model))
-        return smaller.length > 0 ? smaller[smaller.length - 1] : languageRow.sizes[0]
-    }
+    readonly property var suggested: (languageInfo.local || {}).suggested
+    readonly property var gguf: (languageInfo.local || {}).gguf || ({})
+    readonly property bool retired: ["tiny", "small", "medium"].includes(cfg.voice_model)
+    readonly property bool local: cfg.voice_model === "whisper" || cfg.voice_model === "gguf"
+
+    function isPath(text) { return /^(\/|[A-Za-z]:[\\\/]|\\\\)/.test(text) }
+    function fileName(path) { return path.split(/[\\\/]/).pop() }
+
     property bool ownWanted: false
-    readonly property bool ownFile: ownWanted || cfg.whisper_model.startsWith("/")
+    readonly property bool ownFile: isPath(cfg.whisper_model)
     readonly property var whisperSize: whisper.sizes.find(s => s.size === cfg.whisper_model)
 
-    // The sizes of the chosen engine: {size, installed, bytes}, the last two only when known.
-    readonly property var sizes: moonshine ? languageRow ? languageRow.sizes : moonshineSizes.map(size => ({ size: size }))
-        : ["tiny", "base", "small", "medium", "large-v3-turbo"].map(size => whisper.sizes.find(s => s.size === size) || { size: size })
-    readonly property string size: moonshine ? usedSize ? usedSize.size : cfg.voice_model : ownFile ? "own" : cfg.whisper_model
-    // The chosen size, when it is known to be missing.
-    readonly property var wanted: [moonshine ? usedSize : ownFile ? undefined : whisperSize].find(s => s && !s.installed)
-
-    function pickWhisper(id) {
-        ownWanted = id === "own"
-        if (!ownWanted && id !== cfg.whisper_model) controller.apply({ whisper_model: id })
+    // The model in the settings, in words.
+    readonly property string modelName: cfg.voice_model === "gguf"
+        ? suggested && suggested.id === "parakeet" && cfg.gguf_model === suggested.path ? "Parakeet"
+            : gguf.name || gguf.file || qsTr("None")
+        : ownFile ? fileName(cfg.whisper_model) : qsTr("Whisper %1").arg(cfg.whisper_model.replace(/-/g, " "))
+    // Why the model in the settings cannot run, apart from a download.
+    readonly property string broken: cfg.voice_model === "gguf" ? cfg.gguf_model === "" ? qsTr("No model is chosen.") : gguf.error || ""
+        : cfg.voice_model === "whisper" && ownFile && whisper.model === cfg.whisper_model ? whisper.error || "" : ""
+    // What it still needs to fetch, with the command that does.
+    readonly property var wanted: {
+        if (broken !== "") return undefined
+        if (cfg.voice_model === "gguf" && gguf.engine_bytes > 0)
+            return { bytes: gguf.engine_bytes, command: ["voice", "download", "engine"] }
+        if (cfg.voice_model === "whisper" && !ownFile && whisperSize && !whisperSize.installed)
+            return { bytes: whisperSize.bytes, command: ["whisper", "download", whisperSize.size] }
+        return undefined
     }
 
-    function commitWhisperPath() {
-        const path = whisperPath.text.trim()
-        if (path === "") return
-        if (!path.startsWith("/")) {
-            controller.showProblem(qsTr("Enter the full path to the model file, starting with /."))
+    // The speech models already on this computer. The folders are looked at only while a page that
+    // shows them is open.
+    property var found: []
+    property bool foundListed: false
+    property int foundRequest: 0
+    readonly property bool looking: controller.visible && (controller.view === "voice" || controller.view === "speech")
+    onLookingChanged: if (looking) findModels()
+    function findModels() {
+        foundListed = false
+        foundRequest += 1
+        voiceInfo.listFound(String(foundRequest))
+    }
+
+    // A way to get a local model: the setting that names it, and what to fetch first, if anything.
+    function foundChoice(model) {
+        // Highdive's own downloads keep their short names.
+        const own = model.app === "Highdive" && /ggml-(tiny|base|small|medium|large-v3-turbo)\.bin$/.exec(model.path)
+        return { kind: model.gguf ? "gguf" : "whisper", model: own ? own[1] : model.path, name: model.name, app: model.app,
+                 bytes: model.engine_bytes,
+                 download: model.engine_bytes > 0 ? model.gguf ? ["voice", "download", "engine"] : ["whisper", "download", "program"] : null }
+    }
+    function whisperChoice(size) {
+        const row = whisper.sizes.find(s => s.size === size) || { installed: false, bytes: 0 }
+        return { kind: "whisper", model: size, name: qsTr("Whisper %1").arg(size.replace(/-/g, " ")), app: "",
+                 bytes: row.installed ? 0 : row.bytes, download: row.installed ? null : ["whisper", "download", size] }
+    }
+    readonly property var suggestedChoice: !suggested ? undefined : suggested.id !== "parakeet" ? whisperChoice(suggested.id)
+        : { kind: "gguf", model: suggested.path, name: suggested.name, app: "", bytes: suggested.bytes,
+            download: suggested.installed ? null : ["voice", "download", "parakeet"] }
+    readonly property var usable: found.find(m => m.knows)
+    // What the page offers someone without a working local model.
+    readonly property var offer: usable ? foundChoice(usable) : suggestedChoice
+    // "On this computer" was picked while something else is on.
+    property bool wantsLocal: false
+    readonly property bool offering: !pending && !wanted && (cfg.voice_model === "" || retired || broken !== "" || wantsLocal)
+
+    // The choice being fetched or tried. The settings change only when the try went well.
+    property var pending: null
+    property bool trying: false
+    property string tryProblem: ""
+    property bool slow: false
+    readonly property var tryCommand: pending ? ["voice", "try", pending.kind, pending.model] : []
+
+    function pick(choice) {
+        cancelPick()
+        const current = choice.kind === cfg.voice_model && choice.model === (choice.kind === "gguf" ? cfg.gguf_model : cfg.whisper_model)
+        if (current && !choice.download) return
+        pending = choice
+        if (choice.download) startDownload(choice.download)
+        else tryPending()
+    }
+    function tryPending() {
+        trying = true
+        startDownload(tryCommand)
+    }
+    function cancelPick() {
+        const running = pending ? trying ? tryCommand : pending.download : null
+        // Forgotten first: a cancelled child reports as one that went well.
+        pending = null
+        trying = false
+        slow = false
+        tryProblem = ""
+        if (running) cancelDownload(running)
+    }
+    function usePending() {
+        const choice = pending
+        cancelPick()
+        wantsLocal = false
+        const changes = { voice_model: choice.kind }
+        changes[choice.kind === "gguf" ? "gguf_model" : "whisper_model"] = choice.model
+        controller.apply(changes)
+    }
+    function picked(id, why) {
+        if (!pending) return
+        if (!trying) {
+            if (why === "" && pending.download && id === JSON.stringify(pending.download)) tryPending()
             return
         }
-        if (path === cfg.whisper_model) refreshLanguages()
-        else controller.apply({ whisper_model: path })
+        if (id !== JSON.stringify(tryCommand)) return
+        trying = false
+        if (why === "") usePending()
+        else if (why.startsWith("This model is slow")) { slow = true; tryProblem = why }
+        else tryProblem = why.charAt(0).toUpperCase() + why.slice(1)
+    }
+    // A smaller model than one that was slow.
+    readonly property var smaller: !pending || !slow || pending.model === "tiny" ? undefined
+        : whisperChoice(pending.model === "base" ? "tiny" : "base")
+
+    function commitPath() {
+        const path = ownPath.text.trim()
+        if (path === "") return
+        if (!isPath(path)) {
+            controller.showProblem(qsTr("Enter the full path to the model file."))
+            return
+        }
+        const gguf = path.toLowerCase().endsWith(".gguf")
+        const program = !gguf && whisper.program.bytes > 0
+        pick({ kind: gguf ? "gguf" : "whisper", model: path, name: fileName(path), app: "", bytes: 0,
+               download: gguf && root.gguf.engine_bytes > 0 ? ["voice", "download", "engine"] : program ? ["whisper", "download", "program"] : null })
     }
 
     // Downloads by their command: running, done, total and why one failed.
@@ -128,10 +215,8 @@ Column {
         const row = languageRow
         const notes = []
         if (cfg.voice_language === "" && info.unserved)
-            notes.push(qsTr("There is no local speech model for your system language (%1), so English is used.").arg(languageName(info.unserved)))
+            notes.push(qsTr("Highdive does not know your system language (%1), so English is used.").arg(info.unserved))
         if (!row) return notes
-        if (moonshine && row.sizes.length === 0)
-            notes.push(qsTr("Moonshine does not know %1. Use Whisper.").arg(row.name))
         // Windows has voices of its own: the page about replies says when one is missing.
         if (!row.voice.published && Qt.platform.os !== "windows")
             notes.push(qsTr("There is no voice for %1 yet, so replies stay on screen.").arg(row.name))
@@ -159,7 +244,7 @@ Column {
 
     readonly property var cfg: controller.config
     function syncFields() {
-        whisperPath.text = cfg.whisper_model.startsWith("/") ? cfg.whisper_model : ""
+        ownPath.text = cfg.voice_model === "gguf" ? cfg.gguf_model : ownFile ? cfg.whisper_model : ""
     }
 
     Connections {
@@ -169,7 +254,7 @@ Column {
             if (root.languagesListedOf !== root.languagesOf) root.refreshLanguages()
         }
         // Something may be installed while the window is closed.
-        function onVisibleChanged() { root.languagesListedOf = "" }
+        function onVisibleChanged() { root.languagesListedOf = ""; root.wantsLocal = false }
     }
 
     Component.onCompleted: syncFields()
@@ -182,11 +267,17 @@ Column {
             if (report !== "") root.languageInfo = JSON.parse(report)
             else root.languagesListedOf = ""
         }
+        onModelsFound: function(request, report, why) {
+            if (request !== String(root.foundRequest)) return
+            root.found = report === "" ? [] : JSON.parse(report).found
+            root.foundListed = true
+        }
         onDownloadProgress: function(id, done, total) {
             root.setJob(id, { running: true, done: done, total: total })
         }
         onDownloadFinished: function(id, why) {
             root.setJob(id, { running: false, problem: why })
+            root.picked(id, why)
             root.refreshLanguages()
         }
     }
@@ -195,9 +286,10 @@ Column {
     readonly property string missing: {
         if (flux) return keyStateKind === "missing" ? qsTr("Needs a key") : keyStateKind === "unavailable" ? qsTr("Key could not be read") : ""
         if (astra) return aiHears || aiUnknown ? "" : qsTr("Needs an Audio model")
+        if (retired) return qsTr("Choose a speech model again")
         if (!local) return ""
-        if (!moonshine && whisper.program.error) return qsTr("Needs the Whisper program")
-        return wanted ? qsTr("Needs a download") : !moonshine && ownFile && whisper.error ? qsTr("Needs a model file") : ""
+        if (cfg.voice_model === "whisper" && whisper.program.error) return qsTr("Needs the Whisper program")
+        return wanted ? qsTr("Needs a download") : broken !== "" ? qsTr("Needs a model file") : ""
     }
     // What is on, for the home page.
     readonly property string does: {
@@ -219,17 +311,83 @@ Column {
         return ""
     }
 
-    readonly property bool local: moonshine || cfg.voice_model === "whisper"
     // What the chosen model still needs, on both pages it matters on.
     component Fetch: DownloadRow {
-        visible: !!root.wanted
+        visible: !!root.wanted && !root.pending
         name: qsTr("Not on this computer yet")
         bytes: root.wanted ? root.wanted.bytes : 0
         size: root.controller.sizeText(bytes)
-        command: !root.wanted ? [] : root.moonshine ? ["voice", "download", root.wanted.size, root.languageInfo.language] : ["whisper", "download", root.wanted.size]
+        command: root.wanted ? root.wanted.command : []
         jobs: root.jobs
         onStart: command => root.startDownload(command)
         onCancel: command => root.cancelDownload(command)
+    }
+
+    // The offer, and then the choice on its way: its download, the try, and why it did not work. One row
+    // with one main button all along, so that keyboard focus stays on it.
+    component Offer: SettingRow {
+        id: row
+        readonly property var choice: root.pending || root.offer || ({})
+        readonly property var job: root.pending && root.pending.download ? root.jobs[JSON.stringify(root.pending.download)] || ({}) : ({})
+        readonly property bool fetching: !!root.pending && !root.trying && root.tryProblem === ""
+        readonly property real fraction: job.total > 0 ? Math.min(1, job.done / job.total) : 0
+        readonly property string failed: fetching && !job.running && job.problem ? job.problem : ""
+        readonly property bool here: !!root.usable
+        readonly property string size: root.controller.sizeText(choice.bytes || 0)
+
+        visible: !!root.pending || root.offering && root.foundListed && !!root.offer
+        stacked: root.tryProblem !== ""
+        title: root.tryProblem !== "" ? root.slow ? qsTr("This model is slow on this computer") : qsTr("This model did not work")
+            : root.pending ? root.pending.name
+            : here ? qsTr("Use the speech model you already have") : qsTr("Speak to Highdive")
+        hint: root.tryProblem !== "" ? root.slow ? root.smaller ? qsTr("%1 is smaller, so it answers sooner.").arg(root.smaller.name) : ""
+                                                 : qsTr("%1. Nothing was changed.").arg(root.tryProblem.replace(/\.$/, ""))
+            : root.trying ? qsTr("Trying it on this computer…")
+            : failed !== "" ? failed.charAt(0).toUpperCase() + failed.slice(1)
+            : fetching ? qsTr("%1 % of %2").arg(Math.floor(fraction * 100)).arg(size)
+            : here ? choice.download ? qsTr("Found in %1. Needs a %2 download.").arg(choice.app).arg(size)
+                                     : qsTr("Found in %1. Nothing to download.").arg(choice.app)
+            : choice.download ? qsTr("Free, and your voice stays on this computer. %1 download.").arg(size)
+                              : qsTr("Free, and your voice stays on this computer.")
+        hintColor: root.tryProblem !== "" ? root.slow ? "#ffbe6b" : "#ff8f8a" : failed !== "" ? "#ff8f8a" : "#8f96a4"
+
+        Flow {
+            width: row.under ? parent.width : implicitWidth
+            spacing: 8
+            SettingsButton {
+                kind: root.pending || root.tryProblem !== "" ? "secondary" : "primary"
+                label: root.tryProblem !== "" ? root.slow ? qsTr("Keep what I had") : qsTr("Close")
+                    : row.failed !== "" ? qsTr("Try again")
+                    : root.pending ? qsTr("Cancel")
+                    : row.here || !row.choice.download ? qsTr("Use it") : qsTr("Download")
+                fraction: row.fetching && row.failed === "" ? row.fraction : 0
+                Accessible.name: qsTr("%1: %2").arg(label).arg(row.title)
+                onClicked: row.failed !== "" ? root.startDownload(root.pending.download)
+                    : root.pending ? root.cancelPick() : root.pick(root.offer)
+            }
+            SettingsButton {
+                visible: root.tryProblem !== "" && !!root.smaller
+                kind: "primary"
+                label: !root.smaller ? "" : root.smaller.download
+                    ? qsTr("Get %1 (%2)").arg(root.smaller.name).arg(root.controller.sizeText(root.smaller.bytes))
+                    : qsTr("Use %1").arg(root.smaller.name)
+                onClicked: root.pick(root.smaller)
+            }
+            SettingsButton {
+                visible: root.slow
+                label: qsTr("Use it anyway")
+                onClicked: root.usePending()
+            }
+        }
+    }
+
+    component Gone: SettingRow {
+        visible: (root.retired || root.broken !== "") && !root.pending
+        title: root.retired ? qsTr("Choose a speech model again")
+            : root.gguf.gone ? qsTr("The speech model file is gone") : qsTr("This model cannot be used")
+        hint: root.retired ? qsTr("Highdive no longer uses Moonshine, so the microphone does not start.")
+            : root.gguf.gone ? qsTr("It was at %1. Choose a model again.").arg(root.cfg.gguf_model) : root.broken
+        hintColor: "#ffbe6b"
     }
 
     component Note: Text {
@@ -269,10 +427,28 @@ Column {
         }
         OptionRow {
             title: qsTr("On this computer")
-            subtitle: qsTr("Free. Needs a download; your voice stays on this computer.")
-            selected: root.local
-            onPicked: if (!root.local) root.selectModel(root.bestMoonshine || "whisper")
+            subtitle: qsTr("Free. Your voice stays on this computer.")
+            selected: root.local || root.retired
+            onPicked: {
+                if (root.local || root.pending) return
+                // Something that needs no download is used at once; else the offer below says what does.
+                if (root.offer && !root.offer.download) root.pick(root.offer)
+                else root.wantsLocal = true
+            }
         }
+        Gone {}
+        SettingRow {
+            visible: root.offering && (!root.foundListed || !root.offer)
+            title: qsTr("Looking for speech models on this computer…")
+        }
+        Offer {}
+        NavRow {
+            visible: root.local || root.offering || !!root.pending
+            title: root.local ? qsTr("Speech model") : qsTr("Other models")
+            value: root.local ? root.modelName : ""
+            onOpened: root.controller.go("speech")
+        }
+        Fetch {}
         OptionRow {
             title: "Deepgram"
             subtitle: qsTr("Needs your Deepgram key; your voice goes to Deepgram.")
@@ -298,15 +474,6 @@ Column {
             onSave: root.keyRequest("save")
             onRemove: root.keyRequest("remove")
         }
-
-        NavRow {
-            visible: root.local
-            title: qsTr("How well it hears you")
-            value: qsTr("%1 (%2)").arg(root.size === "own" ? qsTr("My own file") : root.sizeName(root.size))
-                .arg(root.moonshine ? "Moonshine" : "Whisper")
-            onOpened: root.controller.go("speech")
-        }
-        Fetch { visible: root.local && !!root.wanted }
 
         HoldToTalk {
             visible: root.cfg.voice_model !== ""
@@ -360,78 +527,93 @@ Column {
     }
 
     SettingsSection {
-        visible: root.controller.view === "speech"
+        visible: root.controller.view === "speech" && (root.retired || root.broken !== "" || !!root.pending || !!root.wanted)
         width: parent.width
 
+        Gone {}
+        // Only what was picked here: the offer itself is on the page before this one.
+        Offer { visible: !!root.pending }
+        Fetch {}
+    }
+
+    SettingsSection {
+        visible: root.controller.view === "speech"
+        width: parent.width
+        title: qsTr("On this computer")
+
         SettingRow {
-            visible: root.moonshineSizes.length > 0
-            title: root.moonshine ? "Moonshine" : "Whisper"
-            hint: root.moonshine ? qsTr("Quick to answer.") : qsTr("Slower. Any language.")
-
-            Choice {
-                label: qsTr("Speech engine")
-                value: root.moonshine ? "moonshine" : "whisper"
-                options: [{ id: "moonshine", label: "Moonshine" }, { id: "whisper", label: "Whisper" }]
-                onPicked: id => root.selectModel(id === "whisper" ? id : root.bestMoonshine)
-            }
+            visible: !root.foundListed || root.found.length === 0
+            title: root.foundListed ? qsTr("No speech model found") : qsTr("Looking for speech models on this computer…")
         }
-
         Repeater {
-            model: root.sizes
+            model: root.found
             delegate: OptionRow {
                 required property var modelData
-                title: root.moonshine && modelData.size === "medium" ? qsTr("Most accurate, recommended")
-                    : root.sizeName(modelData.size)
-                detail: modelData.installed ? qsTr("Installed") : modelData.bytes > 0 ? root.controller.sizeText(modelData.bytes) : ""
-                selected: modelData.size === root.size
-                onPicked: root.moonshine ? root.selectModel(modelData.size) : root.pickWhisper(modelData.size)
+                readonly property var choice: root.foundChoice(modelData)
+                title: modelData.name
+                subtitle: modelData.knows ? qsTr("Found in %1").arg(modelData.app)
+                    : qsTr("Found in %1. It does not know %2.").arg(modelData.app).arg(root.languageRow ? root.languageRow.name : "")
+                detail: choice.bytes > 0 ? qsTr("Needs %1").arg(root.controller.sizeText(choice.bytes)) : ""
+                selected: choice.kind === root.cfg.voice_model
+                    && choice.model === (choice.kind === "gguf" ? root.cfg.gguf_model : root.cfg.whisper_model)
+                onPicked: root.pick(choice)
             }
         }
+    }
+
+    SettingsSection {
+        visible: root.controller.view === "speech"
+        width: parent.width
+        title: qsTr("Download")
 
         OptionRow {
-            visible: !root.moonshine
-            title: qsTr("My own file")
-            selected: root.size === "own"
-            onPicked: root.pickWhisper("own")
+            visible: !!root.suggested && root.suggested.id === "parakeet"
+            title: "Parakeet"
+            detail: !root.suggested ? "" : root.suggested.installed ? qsTr("Installed") : root.controller.sizeText(root.suggested.bytes)
+            selected: !root.ownWanted && !!root.suggested && root.cfg.voice_model === "gguf" && root.cfg.gguf_model === root.suggested.path
+            onPicked: root.pick(root.suggestedChoice)
         }
-
-        SettingRow {
-            readonly property bool checked: root.cfg.whisper_model.startsWith("/") && root.whisper.model === root.cfg.whisper_model
-            visible: !root.moonshine && root.ownFile
-            stacked: true
-            title: qsTr("Path of the model file")
-            hint: !checked ? "" : root.whisper.error || qsTr("This file can be used.")
-            hintColor: root.whisper.error ? "#ff8f8a" : "#7fe0b0"
-
-            Field {
-                id: whisperPath
-                width: parent.width
-                label: qsTr("Path of your Whisper model file")
-                placeholder: "/home/you/models/ggml-model.bin"
-                onAccepted: root.commitWhisperPath()
+        Repeater {
+            model: ["tiny", "base", "small", "medium", "large-v3-turbo"]
+            delegate: OptionRow {
+                required property string modelData
+                readonly property var choice: root.whisperChoice(modelData)
+                title: choice.name
+                detail: !choice.download ? qsTr("Installed") : choice.bytes > 0 ? root.controller.sizeText(choice.bytes) : ""
+                selected: !root.ownWanted && root.cfg.voice_model === "whisper" && root.cfg.whisper_model === modelData
+                onPicked: root.pick(choice)
             }
         }
-
-        Fetch {}
-
-        DownloadRow {
-            visible: !root.moonshine && root.ownFile && root.whisper.program.bytes > 0
-            name: qsTr("Whisper program")
-            why: qsTr("Runs your file")
-            bytes: root.whisper.program.bytes || 0
-            size: root.controller.sizeText(bytes)
-            command: ["whisper", "download", "program"]
-            jobs: root.jobs
-            onStart: command => root.startDownload(command)
-            onCancel: command => root.cancelDownload(command)
+        OptionRow {
+            title: qsTr("My own file")
+            selected: root.ownWanted || root.cfg.voice_model === "whisper" && root.ownFile
+            onPicked: root.ownWanted = true
         }
-
         SettingRow {
-            visible: !root.moonshine && !!root.whisper.program.error && !(root.whisper.program.bytes > 0)
+            visible: root.ownWanted || root.cfg.voice_model === "whisper" && root.ownFile
+            stacked: true
+            title: qsTr("Path of the model file")
+            hint: qsTr("A Whisper .bin file or a .gguf speech model. Use only a file you trust.")
+
+            Field {
+                id: ownPath
+                width: parent.width
+                label: qsTr("Path of your speech model file")
+                placeholder: Qt.platform.os === "windows" ? "C:\\Models\\model.gguf" : "/home/you/models/model.gguf"
+                onAccepted: root.commitPath()
+            }
+        }
+        SettingRow {
+            visible: root.cfg.voice_model === "whisper" && !!root.whisper.program.error && !(root.whisper.program.bytes > 0)
             title: qsTr("Whisper program")
             hint: root.whisper.program.error || ""
             hintColor: "#ffbe6b"
         }
+    }
+
+    Note {
+        visible: root.controller.view === "speech"
+        text: qsTr("Parakeet TDT 0.6B v3 is by NVIDIA, under CC BY 4.0, converted to GGUF by handy-computer.")
     }
 
     SettingsSection {

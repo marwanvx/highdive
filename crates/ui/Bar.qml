@@ -578,7 +578,7 @@ Window {
     // works without the button. It reads these once: a change restarts it, between utterances.
     readonly property string listenSettings: {
         const c = preferencesWindow.config
-        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.talk_hotkey])
+        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.gguf_model, c.talk_hotkey])
     }
     property string listensWith: ""
     // A listener should be running. After a second crash it stays down until a click or a new setting.
