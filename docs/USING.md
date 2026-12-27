@@ -131,7 +131,7 @@ What differs from the rest of this page:
 
 - Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
 - The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works once a voice model is chosen.
-- While an administrator window, a permission prompt or the lock screen is in front, the bar says it is waiting. The task goes on when you are back in another window. Double Escape does not work over an administrator window; use Stop.
+- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. Windows does not let Highdive control an app that runs as administrator: start that app without administrator rights if Highdive should work in it. Double Escape does not work over an administrator window; use Stop.
 - Highdive does not act on a picture taken before you last typed or clicked; it looks again.
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
 - Reading text inside pictures needs Tesseract (`winget install UB-Mannheim.TesseractOCR`), then `highdive setup ocr download`.

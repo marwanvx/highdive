@@ -118,6 +118,7 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
             TaskEvent::Approve { .. } => "approve".into(),
             TaskEvent::Annotate { .. } => "annotate".into(),
             TaskEvent::Answer { text } => format!("answer {text}"),
+            TaskEvent::Waiting { text } => format!("waiting {text}"),
             TaskEvent::End(e) => format!("end {:?}", e.kind),
         })
         .collect()
@@ -1818,4 +1819,44 @@ async fn a_reply_overtaken_by_a_late_message_is_still_shown() {
     let seen = statuses(&mut bar, "done").await;
     assert_eq!(told(&seen, "answer"), ["The first reply."]);
     assert_eq!(first.await.unwrap().kind, EndKind::Done);
+}
+
+#[tokio::test]
+async fn a_wait_for_the_user_is_shown_once_and_taken_back_also_by_a_stop() {
+    struct Held(Link);
+    impl Session for Held {
+        async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
+            let mut wait = self.0.waiting();
+            wait.tell("Unlock the screen.");
+            wait.tell("Unlock the screen.");
+            if request == "stop me" {
+                std::future::pending::<()>().await;
+            }
+            Ok(Outcome::Said("done waiting".into()))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let worker = worker(|link: Link| async { Ok(Held(link)) });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    wait_for_daemon(&path);
+    for (request, end) in [("go", "end Said"), ("stop me", "end Stopped")] {
+        let mut bar = subscribe(&path).await;
+        let stopper = path.clone();
+        let stop = request == "stop me";
+        let stopping = tokio::spawn(async move {
+            if stop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                halt_at(&stopper, false).await.unwrap();
+            }
+        });
+        let (events, _, _) = ask(&path, request, true).await;
+        stopping.await.unwrap();
+        assert_eq!(
+            texts(&events),
+            ["waiting Unlock the screen.", "waiting ", end]
+        );
+        let shown = statuses(&mut bar, if stop { "stopped" } else { "done" }).await;
+        assert_eq!(told(&shown, "waiting"), ["Unlock the screen.", ""]);
+    }
 }

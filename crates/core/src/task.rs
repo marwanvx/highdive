@@ -177,6 +177,11 @@ pub enum TaskEvent {
     Answer {
         text: String,
     },
+    /// The task is held up by something only the user can do; an empty text means the wait is
+    /// over.
+    Waiting {
+        text: String,
+    },
     /// The trusted prompt: the client answers with `approve` and this `id`, and silence is a no.
     Approve {
         text: String,

@@ -193,6 +193,15 @@ impl Link {
         end
     }
 
+    /// What the task waits for the user to do, shown until the returned value is dropped.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))] // Windows holds tasks up so far.
+    pub(crate) fn waiting(&self) -> Waiting {
+        Waiting {
+            link: self.clone(),
+            told: "",
+        }
+    }
+
     /// Waits for the client's answer without holding the runtime, so a stop (or the Escape watcher)
     /// on the same thread still runs; no client, no answer, no time, a stop or a pause is a no.
     fn approve(&self, preview: &Preview) -> impl Future<Output = bool> + Send + use<> {
@@ -265,6 +274,29 @@ impl Link {
                     },
                 });
             })
+    }
+}
+
+/// A wait that only the user can end. Dropping it says it is over, also when a stop dropped the
+/// task in the middle of it.
+pub(crate) struct Waiting {
+    link: Link,
+    told: &'static str,
+}
+
+impl Waiting {
+    /// Say what is waited for, unless that was said already.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub(crate) fn tell(&mut self, text: &'static str) {
+        if std::mem::replace(&mut self.told, text) != text {
+            self.link.event(TaskEvent::Waiting { text: text.into() });
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.tell("");
     }
 }
 

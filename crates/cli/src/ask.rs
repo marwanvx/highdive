@@ -28,7 +28,9 @@ fn show(event: &TaskEvent) {
         TaskEvent::Result { ok: true, text } => println!("  {}", plain(text)),
         TaskEvent::Result { ok: false, text } => println!("  failed: {}", plain(text)),
         TaskEvent::Answer { text } => println!("{}", plain(text)),
-        TaskEvent::Progress { .. }
+        TaskEvent::Waiting { text } if !text.is_empty() => println!("{}", plain(text)),
+        TaskEvent::Waiting { .. }
+        | TaskEvent::Progress { .. }
         | TaskEvent::Approve { .. }
         | TaskEvent::Annotate { .. }
         | TaskEvent::End(_) => {}

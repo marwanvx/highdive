@@ -102,7 +102,7 @@ pub(crate) struct WindowsDesktop {
 fn waiting(block: Block) -> &'static str {
     match block {
         Block::HigherRights => {
-            "Waiting: an administrator window is in front, and Windows does not let Highdive control it. Do that step yourself; the task goes on when you are back in another window."
+            "Waiting: the app in front runs as administrator, and Windows does not let Highdive control it. Do that step yourself, or close the app and start it again without administrator rights. The task goes on when you switch to another window."
         }
         Block::SecureScreen => {
             "Waiting: Windows is showing a permission prompt or another protected screen. Answer it and the task goes on."
@@ -115,13 +115,9 @@ impl WindowsDesktop {
     /// Windows swallows what is sent to an administrator window, a permission prompt or a locked
     /// screen, so nothing is looked at or aimed until the user is back. Stop drops this wait.
     async fn unblocked(&self) {
-        let mut told = false;
+        let mut wait = self.link.waiting();
         while let Some(block) = self.win32.blocked(self.win32.focused()) {
-            if !std::mem::replace(&mut told, true) {
-                self.link.event(TaskEvent::Risky {
-                    text: waiting(block).into(),
-                });
-            }
+            wait.tell(waiting(block));
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }

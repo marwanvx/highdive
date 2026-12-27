@@ -28,7 +28,7 @@ Messages are one JSON object per line. A request line must fit in 4096 bytes and
 
 ## Tasks
 
-`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `answer` (the agent's words while its task goes on), `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
+`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `answer` (the agent's words while its task goes on), `waiting`, `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
 
 One task runs and one request may wait behind it. A further one ends as `failed` with "The agent is busy", so background noise cannot queue stale commands. A client that hangs up stops its own task only. A queued request whose client hangs up never runs.
 
@@ -86,7 +86,7 @@ Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting appro
 | `heard` | A transcript or local command result (`done`) |
 | `retry` | Nothing may act. Empty text means audio was lost; otherwise it is what was heard. |
 | `speecherror`, `talktimedout` | Local speech problem, talk key held too long |
-| `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed`; `answer` carries the agent's words while its task goes on |
+| `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed`; `answer` carries the agent's words while its task goes on; `waiting` says what only the user can do before it goes on, and with an empty text that the wait is over |
 | `approval` | The open prompt; id 0 closes it |
 | `annotate` | Shapes for the overlay |
 | `open` | Show Settings or the text box |

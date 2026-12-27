@@ -154,6 +154,7 @@ impl Trace {
             }
             TaskEvent::Risky { .. } => "risk_notice",
             TaskEvent::Answer { .. } => "answer",
+            TaskEvent::Waiting { .. } => "waiting",
             TaskEvent::Approve { .. } => "approval",
             TaskEvent::Annotate { .. } => return,
             TaskEvent::End(e) => match e.kind {
@@ -551,7 +552,8 @@ pub enum VoiceEvent {
         text: String,
     },
     /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or
-    /// question; `answer` carries the agent's words while its task goes on.
+    /// question; `answer` carries the agent's words while its task goes on, and `waiting` what the
+    /// task waits for the user to do (empty once that is over).
     Status {
         state: String,
         text: String,
@@ -1035,6 +1037,7 @@ impl VoiceBus {
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
             TaskEvent::Answer { text } => ("answer", text.clone()),
+            TaskEvent::Waiting { text } => ("waiting", text.clone()),
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.succeeded()) {
                 (Asked, _) => ("question", e.text.clone()),
