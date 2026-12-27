@@ -1,0 +1,288 @@
+//! Carries one [`Protocol`] over its WebSocket: opening, audio, keep-alive, reconnecting, closing.
+//! Every wait has a limit, and nothing but audio is ever sent twice or queued without bound.
+use super::{Command, Decoded, Event, Failure, Protocol};
+use futures_util::{SinkExt, StreamExt};
+use highdive_core::debuglog::{self, Entry};
+use serde_json::Value;
+use std::time::Duration;
+use tokio::{
+    sync::mpsc,
+    time::{Instant, interval, sleep, timeout},
+};
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::{Error, Message, client::IntoClientRequest, http::HeaderValue},
+};
+
+const CONNECT: Duration = Duration::from_secs(10);
+/// For the server's first word.
+pub(crate) const READY: Duration = Duration::from_secs(10);
+const SEND: Duration = Duration::from_secs(5);
+const PING: Duration = Duration::from_secs(5);
+/// With pings answered, this much quiet means the connection is gone.
+const DEAF: Duration = Duration::from_secs(20);
+const CLOSE: Duration = Duration::from_secs(3);
+const RECONNECTS: u32 = 3;
+
+fn record(what: &'static str, code: Option<u16>) {
+    debuglog::record(Entry::Live { what, code });
+}
+
+enum Left {
+    Done,
+    /// The connection went; try again if the maker allows.
+    Lost(Failure),
+    Failed(Failure),
+}
+
+pub struct Wire {
+    /// Audio is dropped when this is full: old sound is worth nothing.
+    pub audio: mpsc::Receiver<Vec<i16>>,
+    pub commands: mpsc::UnboundedReceiver<Command>,
+    pub events: mpsc::Sender<Event>,
+}
+
+/// Runs the session until [`Command::End`] (or a dropped sender) or a failure.
+pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), Failure> {
+    // ring, as for downloads: no C++ build. An Err means a provider is already installed.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let mut reconnects = 0;
+    let mut started = false;
+    loop {
+        match connection(&mut *protocol, &mut wire, &mut started).await {
+            Left::Done => return Ok(()),
+            Left::Failed(why) => return Err(why),
+            Left::Lost(why) => {
+                // A first connection that never worked is not a lost one.
+                if !started || reconnects == RECONNECTS || !protocol.resume() {
+                    return Err(why);
+                }
+                reconnects += 1;
+                record("reconnect", None);
+                sleep(Duration::from_millis(300) * reconnects).await;
+                // What was said meanwhile is gone.
+                while wire.audio.try_recv().is_ok() {}
+            }
+        }
+    }
+}
+
+fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, Failure> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(CONNECT))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .into();
+    let mut request = agent.post(url).header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    let mut response = request
+        .send(body.to_string())
+        .map_err(|_| Failure::Network)?;
+    let status = response.status().as_u16();
+    let text = response.body_mut().read_to_string().unwrap_or_default();
+    let body: Value = serde_json::from_str(&text).unwrap_or_default();
+    if status >= 300 {
+        let code = body["error"]["code"].as_str().unwrap_or_default();
+        return Err(Failure::from_status(status, code));
+    }
+    Ok(body)
+}
+
+fn refused(error: Error) -> Failure {
+    match error {
+        Error::Http(response) => {
+            let body = response.body().as_deref().unwrap_or_default();
+            let body: Value = serde_json::from_slice(body).unwrap_or_default();
+            let code = body["error"]["code"].as_str().unwrap_or_default();
+            Failure::from_status(response.status().as_u16(), code)
+        }
+        _ => Failure::Network,
+    }
+}
+
+/// What a close frame says, read only for these words.
+fn closed_because(reason: &str) -> Option<Failure> {
+    let reason = reason.to_ascii_lowercase();
+    [
+        ("api key", Failure::Key),
+        ("quota", Failure::Limit),
+        ("rate limit", Failure::Limit),
+        ("billing", Failure::Credit),
+        ("credit", Failure::Credit),
+        ("not found", Failure::Model),
+    ]
+    .into_iter()
+    .find_map(|(word, why)| reason.contains(word).then_some(why))
+}
+
+async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut bool) -> Left {
+    let (url, headers) = protocol.socket();
+    if let Some((address, body)) = protocol.create() {
+        let headers = headers.clone();
+        let made = tokio::task::spawn_blocking(move || post(&address, &headers, &body)).await;
+        match made.unwrap_or(Err(Failure::Network)) {
+            Ok(response) => {
+                if let Err(why) = protocol.created(&response) {
+                    return Left::Failed(why);
+                }
+            }
+            Err(why) => return Left::Lost(why),
+        }
+    }
+    let Ok(mut request) = url.into_client_request() else {
+        return Left::Failed(Failure::Network);
+    };
+    for (name, value) in headers {
+        let Ok(mut value) = HeaderValue::from_str(&value) else {
+            return Left::Failed(Failure::Key);
+        };
+        value.set_sensitive(true);
+        request.headers_mut().insert(name, value);
+    }
+    let mut socket = match timeout(CONNECT, connect_async_with_config(request, None, true)).await {
+        Ok(Ok((socket, _))) => socket,
+        Ok(Err(error)) => {
+            let why = refused(error);
+            return if why == Failure::Network || why == Failure::Busy {
+                Left::Lost(why)
+            } else {
+                Left::Failed(why)
+            };
+        }
+        Err(_) => return Left::Lost(Failure::Network),
+    };
+    macro_rules! send {
+        ($message:expr) => {
+            match timeout(SEND, socket.send($message)).await {
+                Ok(Ok(())) => {}
+                _ => return Left::Lost(Failure::Network),
+            }
+        };
+    }
+    for text in protocol.opening() {
+        send!(Message::Text(text.into()));
+    }
+    let mut ready = false;
+    let mut trouble = None;
+    let mut heard = Instant::now();
+    let opened = Instant::now();
+    let mut ping = interval(PING);
+    loop {
+        let decoded = tokio::select! {
+            message = socket.next() => {
+                heard = Instant::now();
+                match message {
+                    Some(Ok(Message::Text(text))) => protocol.decode(&text),
+                    Some(Ok(Message::Binary(bytes))) => {
+                        protocol.decode(&String::from_utf8_lossy(&bytes))
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        let code = frame.as_ref().map(|f| u16::from(f.code));
+                        record("closed", code);
+                        let why = frame.and_then(|f| closed_because(&f.reason)).or(trouble);
+                        return match why {
+                            Some(why) if why.fatal() => Left::Failed(why),
+                            why if !ready => Left::Failed(why.unwrap_or(Failure::Closed)),
+                            why => Left::Lost(why.unwrap_or(Failure::Closed)),
+                        };
+                    }
+                    Some(Ok(_)) => continue,
+                    _ => return Left::Lost(trouble.unwrap_or(Failure::Network)),
+                }
+            }
+            command = wire.commands.recv() => match command {
+                None | Some(Command::End) => break,
+                Some(command) => {
+                    for text in protocol.encode(&command) {
+                        send!(Message::Text(text.into()));
+                    }
+                    continue;
+                }
+            },
+            audio = wire.audio.recv(), if ready => {
+                // The sender is gone with the session.
+                let Some(audio) = audio else { break };
+                let text = protocol.audio(&audio);
+                send!(Message::Text(text.into()));
+                continue;
+            }
+            _ = ping.tick() => {
+                if !ready && opened.elapsed() >= READY {
+                    return Left::Failed(trouble.unwrap_or(Failure::Silent));
+                }
+                if heard.elapsed() >= DEAF {
+                    return Left::Lost(Failure::Silent);
+                }
+                send!(Message::Ping(Default::default()));
+                continue;
+            }
+            () = sleep(READY.saturating_sub(opened.elapsed())), if !ready => {
+                return Left::Failed(trouble.unwrap_or(Failure::Silent));
+            }
+        };
+        for item in decoded {
+            let event = match item {
+                Decoded::Event(Event::Ready) if ready => continue,
+                Decoded::Event(event) => event,
+                Decoded::Reconnect => {
+                    record("server_reconnect", None);
+                    let _ = timeout(SEND, socket.close(None)).await;
+                    return Left::Lost(Failure::Closed);
+                }
+                Decoded::Closed => {
+                    record("server_closed", None);
+                    return Left::Failed(trouble.unwrap_or(Failure::Closed));
+                }
+                Decoded::Trouble(why) => {
+                    record("server_error", None);
+                    if !ready || why.fatal() {
+                        return Left::Failed(why);
+                    }
+                    trouble = Some(why);
+                    continue;
+                }
+            };
+            // Any sign of life from a server that accepted us is a start.
+            if !ready {
+                ready = true;
+                *started = true;
+                record("ready", None);
+                if wire.events.send(Event::Ready).await.is_err() {
+                    return Left::Done;
+                }
+            }
+            if event != Event::Ready && wire.events.send(event).await.is_err() {
+                // The session is gone: close properly, so nothing goes on billing.
+                wire.commands.close();
+            }
+        }
+    }
+    // Ask the maker to end the session, and take its last usage counts.
+    for text in protocol.closing() {
+        send!(Message::Text(text.into()));
+    }
+    let _ = timeout(CLOSE, async {
+        while let Some(Ok(message)) = socket.next().await {
+            let Message::Text(text) = message else {
+                continue;
+            };
+            for item in protocol.decode(&text) {
+                match item {
+                    Decoded::Event(cost @ Event::Cost(_)) => {
+                        let _ = wire.events.try_send(cost);
+                    }
+                    Decoded::Closed => return,
+                    _ => {}
+                }
+            }
+        }
+    })
+    .await;
+    let _ = timeout(Duration::from_millis(500), socket.close(None)).await;
+    record("closed_by_us", None);
+    Left::Done
+}

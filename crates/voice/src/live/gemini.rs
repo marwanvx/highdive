@@ -1,0 +1,270 @@
+//! Gemini Live 1 and Live Duplex over the Live Interactions WebSocket. Fields and names are those
+//! of Google's documents and SDK (python-genai 3.12.0).
+use super::{
+    Call, Command, Decoded, Event, Failure, Protocol, Setup, base64, pcm_base64, pcm_from,
+};
+use serde_json::{Value, json};
+
+const HOST: &str = "generativelanguage.googleapis.com";
+/// The revision Google's SDK sends on the socket.
+const REVISION: &str = "2026-05-20";
+
+pub struct Gemini {
+    model: &'static str,
+    key: String,
+    setup: Setup,
+    base: Option<String>,
+    interaction: String,
+    /// The transcripts that are the user's.
+    users: Vec<String>,
+    /// Token cost so far, of `usage_update` deltas.
+    spent: u64,
+    closing: bool,
+}
+
+impl Gemini {
+    pub fn new(model: &'static str, key: String, setup: Setup, base: Option<&str>) -> Self {
+        Self {
+            model,
+            key,
+            setup,
+            base: base.map(|b| b.trim_end_matches('/').to_owned()),
+            interaction: String::new(),
+            users: Vec::new(),
+            spent: 0,
+            closing: false,
+        }
+    }
+
+    fn duplex(&self) -> bool {
+        self.model.contains("duplex")
+    }
+
+    /// Duplex reports cumulative seconds and tokens; Live 1 the tokens of each turn.
+    fn cost(&mut self, usage: &Value, total: bool) -> Option<u64> {
+        let n = |key: &str| usage[key].as_f64().unwrap_or(0.) as u64;
+        if self.duplex() {
+            // Nano-USD: $0.09 and $0.105 a minute, $1.50 and $7.50 a million tokens.
+            let cost = n("total_audio_seconds") * 1_500_000
+                + n("total_audio_video_seconds") * 1_750_000
+                + n("total_input_tokens") * 1_500
+                + (n("total_output_tokens") + n("total_thought_tokens")) * 7_500;
+            return (cost > 0).then_some(cost);
+        }
+        // Text, audio and pictures in; text and audio out. Unsorted tokens count as audio.
+        let split = |key: &str, all: u64, rate: fn(&str) -> u64, rest: u64| {
+            let mut counted = 0;
+            let mut cost = 0;
+            for part in usage[key].as_array().into_iter().flatten() {
+                let tokens = part["tokens"].as_u64().unwrap_or(0);
+                let modality = part["modality"].as_str().unwrap_or_default();
+                counted += tokens;
+                cost += tokens * rate(&modality.to_ascii_lowercase());
+            }
+            cost + all.saturating_sub(counted) * rest
+        };
+        let input = split(
+            "input_tokens_by_modality",
+            n("total_input_tokens"),
+            |m| match m {
+                "text" => 750,
+                "image" | "video" => 1_000,
+                _ => 3_000,
+            },
+            3_000,
+        );
+        let output = split(
+            "output_tokens_by_modality",
+            n("total_output_tokens"),
+            |m| if m == "text" { 4_500 } else { 12_000 },
+            12_000,
+        );
+        let turn = input + output + n("total_thought_tokens") * 4_500;
+        if turn == 0 {
+            return None;
+        }
+        // A final report may be the session's total rather than one more turn.
+        self.spent = if total {
+            self.spent.max(turn)
+        } else {
+            self.spent + turn
+        };
+        Some(self.spent)
+    }
+
+    fn one(&mut self, event: &Value, out: &mut Vec<Decoded>) {
+        let text = |key: &str| event[key].as_str().unwrap_or_default();
+        let kind = text("event_type");
+        match kind {
+            "interaction.created" | "interaction.connected" => {
+                out.push(Decoded::Event(Event::Ready));
+            }
+            "output.audio.append" => {
+                let pcm = pcm_from(text("data"));
+                if !pcm.is_empty() {
+                    out.push(Decoded::Event(Event::Audio(pcm)));
+                }
+            }
+            "output.interrupted" => out.push(Decoded::Event(Event::Interrupted)),
+            "output.transcript.start" if text("source") == "user" => {
+                // Bounded: a turn has one, and old ones never speak again.
+                if self.users.len() > 32 {
+                    self.users.remove(0);
+                }
+                self.users.push(text("transcript_id").to_owned());
+            }
+            "output.transcript.delta" if text("transcription_type") != "interim" => {
+                let words = text("text").to_owned();
+                if !words.is_empty() {
+                    let user = self.users.iter().any(|id| id == text("transcript_id"));
+                    out.push(Decoded::Event(if user {
+                        Event::Heard(words)
+                    } else {
+                        Event::Said(words)
+                    }));
+                }
+            }
+            "function_call" => out.push(Decoded::Event(Event::Call(Call {
+                id: text("call_id").to_owned(),
+                name: text("name").to_owned(),
+                args: event["arguments"].clone(),
+            }))),
+            "usage_update" | "interaction.status_update" => {
+                let usage = match &event["usage"] {
+                    Value::Null if kind == "usage_update" => event,
+                    usage => usage,
+                };
+                if let Some(cost) = self.cost(usage, false) {
+                    out.push(Decoded::Event(Event::Cost(cost)));
+                }
+            }
+            "interaction.requires_reconnection" => out.push(Decoded::Reconnect),
+            "interaction.completed" | "interaction.cancelled" | "interaction.canceled" => {
+                if let Some(cost) = self.cost(&event["usage"], true) {
+                    out.push(Decoded::Event(Event::Cost(cost)));
+                }
+                out.push(Decoded::Closed);
+            }
+            "error" => {
+                let code = event["error"]["code"].as_str().unwrap_or_default();
+                let failure = Failure::from_code(code).or_else(|| {
+                    let number = event["error"]["code"].as_u64()?;
+                    Some(Failure::from_status(number as u16, ""))
+                });
+                out.push(Decoded::Trouble(failure.unwrap_or(Failure::Busy)));
+            }
+            // Steps, media states, transcript ends and whatever is new.
+            _ => {}
+        }
+    }
+}
+
+impl Protocol for Gemini {
+    fn maker(&self) -> &'static str {
+        "Google"
+    }
+
+    fn output_rate(&self) -> u32 {
+        24000
+    }
+
+    fn takes_news(&self) -> bool {
+        !self.duplex()
+    }
+
+    fn create(&self) -> Option<(String, Value)> {
+        if !self.interaction.is_empty() {
+            return None;
+        }
+        let base = match &self.base {
+            Some(base) => base.replacen("ws", "http", 1),
+            None => format!("https://{HOST}"),
+        };
+        let body = json!({
+            "model": self.model,
+            "store": false,
+            "system_instruction": self.setup.instructions,
+            "tools": self.setup.tools,
+            "generation_config": {
+                "audio_config": {"input_stream": "audio/pcm;rate=16000"},
+            },
+        });
+        Some((format!("{base}/v1beta/interactions"), body))
+    }
+
+    fn created(&mut self, response: &Value) -> Result<(), Failure> {
+        self.interaction = response["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or(Failure::Rejected)?
+            .to_owned();
+        Ok(())
+    }
+
+    fn socket(&self) -> (String, Vec<(&'static str, String)>) {
+        let base = self.base.clone().unwrap_or_else(|| format!("wss://{HOST}"));
+        (
+            format!("{base}/v1beta/interactions/live"),
+            vec![
+                ("x-goog-api-key", self.key.clone()),
+                ("api-revision", REVISION.into()),
+            ],
+        )
+    }
+
+    fn opening(&mut self) -> Vec<String> {
+        vec![json!({"event_type": "interaction.connect", "id": self.interaction}).to_string()]
+    }
+
+    fn audio(&mut self, pcm: &[i16]) -> String {
+        json!({"event_type": "input.audio.append", "data": pcm_base64(pcm)}).to_string()
+    }
+
+    fn encode(&mut self, command: &Command) -> Vec<String> {
+        let message = match command {
+            Command::Picture(jpeg) => json!({
+                "event_type": "input.video.append",
+                "mime_type": "image/jpeg",
+                "data": base64(jpeg),
+            }),
+            Command::Result { call, ok, text } => json!({
+                "event_type": "function_result",
+                "call_id": call.id,
+                "name": call.name,
+                "is_error": !ok,
+                "result": {"output": text},
+            }),
+            // Duplex takes no text mid-session, and what a silent update does is not documented.
+            Command::News {
+                text, speak: true, ..
+            } if !self.duplex() => json!({
+                "event_type": "input",
+                "content": [{"type": "text", "text": text}],
+            }),
+            Command::News { .. } | Command::End => return Vec::new(),
+        };
+        vec![message.to_string()]
+    }
+
+    fn decode(&mut self, frame: &str) -> Vec<Decoded> {
+        let Ok(value) = serde_json::from_str::<Value>(frame) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        match value["events"].as_array() {
+            Some(events) => events.iter().for_each(|e| self.one(e, &mut out)),
+            None => self.one(&value, &mut out),
+        }
+        out
+    }
+
+    fn closing(&mut self) -> Vec<String> {
+        self.closing = true;
+        vec![json!({"event_type": "interaction.complete"}).to_string()]
+    }
+
+    /// The same interaction is attached again.
+    fn resume(&mut self) -> bool {
+        !self.closing && !self.interaction.is_empty()
+    }
+}

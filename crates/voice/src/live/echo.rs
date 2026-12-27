@@ -117,8 +117,10 @@ mod tests {
     fn onsets(audio: &[f32]) -> usize {
         let mut gate = Gate::default();
         audio
-            .chunks_exact(FRAME_SIZE)
-            .filter(|f| gate.push((*f).try_into().unwrap()) == Some(Event::Onset))
+            .as_chunks::<FRAME_SIZE>()
+            .0
+            .iter()
+            .filter(|f| gate.push(**f) == Some(Event::Onset))
             .count()
     }
 
