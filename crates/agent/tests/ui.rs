@@ -2620,6 +2620,47 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
     assert_eq!(width(&c), idle, "heard words widened the bar");
 }
 
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_answer_stays_while_the_task_goes_on_and_a_wait_for_the_user_is_shown() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let reply = |c: &RustConnection| window(c, root, "Highdive reply");
+    status(
+        &mut ui,
+        "answer",
+        "The total is 42. I am still saving the file.",
+    );
+    until("the answer", || reply(&c));
+    for state in ["checking", "capturing", "model", "working"] {
+        status(&mut ui, state, "");
+    }
+    pause(900);
+    assert!(reply(&c).is_some(), "the next step took the answer away");
+    assert!(stop_shown(&c, bar), "the task goes on");
+    // A task that ends without a last word leaves it too; Stop does not.
+    status(&mut ui, "stopped", "");
+    until("the answer to go", || reply(&c).is_none().then_some(()));
+
+    status(&mut ui, "working", "click {}");
+    status(&mut ui, "waiting", "Enter your password in the window.");
+    until("amber", || {
+        (painted(&c, bar, (0, 0, 400, 60), AMBER) > 100).then_some(())
+    });
+    until("what to do", || reply(&c));
+    pause(5000);
+    assert!(reply(&c).is_some() && stop_shown(&c, bar), "it stays");
+    shoot_all(&c, root, "en/15-waiting");
+    status(&mut ui, "waiting", "");
+    until("the text to go", || reply(&c).is_none().then_some(()));
+    until("work again", || {
+        (painted(&c, bar, (0, 0, 400, 60), AMBER) < 50).then_some(())
+    });
+    assert!(stop_shown(&c, bar));
+}
+
 /// The top of the screen, as `shoot` keeps it.
 fn shoot_all(c: &RustConnection, root: Window, name: &str) {
     let g = geometry(c, root);

@@ -103,7 +103,9 @@ On Windows the same QML gets a small native part ([ui/src/windows](../../crates/
 
 Every way of closing the bar asks the daemon to stop the task as the bar ends ([main.rs](../../crates/ui/src/main.rs)). The tray icon ([Tray.qml](../../crates/ui/Tray.qml)) is Qt's own, loaded by the bar; without a tray, or without its QML module, the bar runs without it.
 
-The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card, with high contrast, or when frames come too slowly, the same bar is drawn plainly.
+The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card or with high contrast the same bar is drawn plainly. So it is when frames stay too slow for two seconds; then it draws at 30 a second at most, and a later task tries the light again, after 30 seconds at first and then each time twice as long, up to 10 minutes.
+
+The words of a message or of speech never widen the bar, and the pointer's buttons take room only while it is there. While a task runs, the bar keeps the room its recent step names needed, so that it does not move with each one, and lets the rest go at most every eight seconds. An `answer` status is shown like a reply while the task goes on and stays through its next steps. A `waiting` status shows **Waiting for you** and its text until an empty `waiting` or another state.
 
 While a speech model is chosen, the bar runs `highdive listen --bar` on a pipe it holds, so the listener dies with the bar even after a crash. The listener binds the talk shortcut and opens the microphone only while the shortcut is held or the microphone button is on. The type shortcut is held by a second helper, `highdive type-key`, as long as the bar runs. `highdive type` works from any desktop shortcut.
 
