@@ -1,6 +1,6 @@
 # Desktops and languages
 
-On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](../README.md#from-source). Windows is an [untested preview](#windows).
+On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](../README.md#from-source). Windows is a [preview](#windows).
 
 ## Desktops
 
@@ -13,7 +13,7 @@ Evidence levels: **CI** means automated tests in isolated sessions, **checked on
 | GNOME 45 to 49 Wayland | Declared | Code only; see [GNOME Shell versions](#gnome-shell-versions) |
 | KDE Plasma Wayland | No | Highdive has no source of window positions and focus there |
 | Sway, Hyprland, River, labwc, Wayfire, niri, COSMIC and other Wayland desktops | No | Same reason |
-| [Windows](#windows) 10 (2004 or newer) and 11 | Untested preview | CI on Windows Server 2025; never run on a Windows 10 or 11 PC |
+| [Windows](#windows) 10 (2004 or newer) and 11 | Preview | CI on Windows Server 2025; earlier versions tried by hand on a PC |
 | macOS | No | Not supported |
 
 On an unsupported Wayland desktop the agent refuses to start and names it, and `highdive doctor` fails with the same message. A Wayland session that names no desktop is tried as GNOME. The choice follows the session type (`XDG_SESSION_TYPE`, then `WAYLAND_DISPLAY`, then `DISPLAY`) and `XDG_CURRENT_DESKTOP`.
@@ -22,7 +22,7 @@ The bar runs through X11 or XWayland on every Linux desktop, so that it does not
 
 ## Windows
 
-**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. The [release](https://github.com/marwanvx/highdive/releases/latest) has a per-user installer. If you have a PC, please run [the one-hour check](WINDOWS-CHECK.md).
+**Preview: it has been used on Windows PCs, but far less than on Linux.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. The [release](https://github.com/marwanvx/highdive/releases/latest) has a per-user installer. If you have a PC, please run [the one-hour check](WINDOWS-CHECK.md).
 
 CI on Windows Server 2025 runs whole tasks with a scripted model, not a real provider, tests capture, input, controls, the key watch and the bar on one screen, and installs, upgrades and removes the installer.
 

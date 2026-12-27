@@ -131,7 +131,7 @@ The same page lists every memory with its date, and edits or deletes them one at
 
 ## Windows
 
-An [untested preview](COMPATIBILITY.md#windows). Run `Highdive-<version>-windows-x64-setup.exe`: it installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place.
+A [preview](COMPATIBILITY.md#windows). Run `Highdive-<version>-windows-x64-setup.exe`: it installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place.
 
 It is not signed, so Windows SmartScreen warns about an unknown publisher, and antivirus software may warn or block. Check the file against its `.sha256` before you run it.
 

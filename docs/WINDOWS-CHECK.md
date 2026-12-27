@@ -1,6 +1,6 @@
 # Try Highdive on a Windows PC
 
-About an hour, no developer knowledge needed. Highdive for Windows is an **untested preview**: it has never run on a Windows 10 or 11 PC, only on a server copy of Windows. It uses your mouse and keyboard, so close anything private, do not try it on work that matters, and watch it while it works.
+About an hour, no developer knowledge needed. Highdive for Windows is a **preview**: it has been used far less than on Linux. It uses your mouse and keyboard, so close anything private, do not try it on work that matters, and watch it while it works.
 
 You need a Windows 11 or Windows 10 PC and an account or API key with an AI provider (the provider may charge you). A microphone, a second screen and a laptop help; skip what you do not have and write "skipped".
 
