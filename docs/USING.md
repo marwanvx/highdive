@@ -113,10 +113,6 @@ These spoken commands run locally when they are the whole sentence: stop, cancel
 
 Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. Settings → Replies says what is missing and can download the voice.
 
-## Teach me
-
-Turn on **Teach me** in Settings to have Highdive point at what you should do without doing it. It reads and draws but does not click, type, launch or change files.
-
 ## Custom instructions
 
 **Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose, from your next request. With the ChatGPT plan (Codex) that request starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.

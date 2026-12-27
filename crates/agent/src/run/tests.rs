@@ -298,8 +298,6 @@ fn reading_the_clipboard_asks_writing_ordinary_text_does_not_and_secrets_never_r
         )
         .ok
     );
-    t.set_teach_me(true);
-    assert!(!run(&mut t, "clipboard_write", r#"{"text":"no"}"#).ok);
     assert_eq!(*s.clipboard.lock().unwrap(), "hello");
     assert_eq!(*s.approvals.lock().unwrap(), 1, "only the read asked");
     assert!(events(&s).is_empty());
@@ -1822,48 +1820,6 @@ fn annotate_refuses_a_stale_id_an_outside_point_and_a_stopped_task() {
 }
 
 #[test]
-fn teach_me_refuses_every_act_and_still_shows() {
-    let (mut t, s) = tools(true);
-    offer(&s, vec![button("Save", 100)]);
-    t.set_teach_me(true);
-    run(&mut t, "screenshot", "{}");
-    run(&mut t, "elements", "");
-    for (name, args) in [
-        ("click", r#"{"element":"1"}"#),
-        ("click", r#"{"at":{"x":100,"y":60}}"#),
-        ("move", r#"{"at":{"x":100,"y":60}}"#),
-        ("type_text", r#"{"text":"hello"}"#),
-        ("type_text", r#"{"element":"1","text":"hello"}"#),
-        ("press_keys", r#"{"keys":["ctrl","l"]}"#),
-        ("scroll", r#"{"direction":"down"}"#),
-        ("open_url", r#"{"url":"https://example.com"}"#),
-        ("open_app", r#"{"name":"firefox"}"#),
-        ("volume", r#"{"action":"up"}"#),
-    ] {
-        let r = run(&mut t, name, args);
-        assert!(!r.ok && r.text.contains("teach-me"), "{name}: {}", r.text);
-    }
-    assert!(events(&s).is_empty(), "no input event was sent");
-    assert!(opened(&s).is_empty(), "nothing was opened");
-    assert!(s.controls.lock().unwrap().is_empty());
-    assert_eq!(*s.approvals.lock().unwrap(), 0, "refused, not asked");
-    assert!(
-        run(
-            &mut t,
-            "annotate",
-            r#"{"shape":"arrow","element":"1","text":"Click Save"}"#
-        )
-        .ok
-    );
-    assert!(drawn(&s).is_some());
-    assert!(run(&mut t, "screenshot", "{}").ok);
-    assert!(run(&mut t, "elements", "").ok);
-    t.set_teach_me(false);
-    assert!(run(&mut t, "click", r#"{"element":"1"}"#).ok);
-    assert_eq!(events(&s).len(), 2);
-}
-
-#[test]
 fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_are_refused() {
     let (mut t, s) = tools(true);
     let r = run(
@@ -1892,14 +1848,6 @@ fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_ar
     let r = run(&mut t, "set_subtitle_style", r#"{"size":20}"#);
     assert!(!r.ok && r.text.contains("stopped"), "{}", r.text);
     assert_eq!(s.style.lock().unwrap().size, 40);
-}
-
-#[test]
-fn teach_me_still_allows_the_subtitle_style() {
-    let (mut t, s) = tools(true);
-    t.set_teach_me(true);
-    assert!(run(&mut t, "set_subtitle_style", r#"{"size":30}"#).ok);
-    assert_eq!(s.style.lock().unwrap().size, 30);
 }
 
 #[test]
@@ -2003,10 +1951,7 @@ fn a_glide_obeys_the_executor_like_any_other_move() {
     t.set_glide(Duration::from_millis(320));
     assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
     events(&s);
-    // Teach-me and a stopped task refuse the first step: the pointer does not travel at all.
-    t.set_teach_me(true);
-    assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
-    t.set_teach_me(false);
+    // A stopped task refuses the first step: the pointer does not travel at all.
     t.supervisor().stop();
     assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
     assert!(events(&s).is_empty());
@@ -2200,13 +2145,6 @@ async fn full_access_never_overrides_hard_limits() {
             .await
             .is_err()
         );
-        t.set_teach_me(true);
-        assert!(
-            t.input(Target::Pointer, InputEvent::Click(Button::Left), None)
-                .await
-                .is_err()
-        );
-        t.set_teach_me(false);
         *s.context.lock().unwrap() = context(role, name);
         assert!(
             t.input(Target::Focused, InputEvent::Chord(vec![28]), None)

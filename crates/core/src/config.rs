@@ -198,8 +198,10 @@ pub(crate) struct Config {
     double_escape_ms: u64,
     speed: String,
     pointer_speed: String,
-    /// The agent shows with annotations and never acts: the executor refuses every input, open and control.
-    teach_me: bool,
+    /// The removed "Teach me" switch: read so that older files still load, never written. Not in
+    /// `LEGACY`, whose keys make `migrate` judge the old consent switches.
+    #[serde(skip_serializing)]
+    teach_me: serde::de::IgnoredAny,
     approvals: Approvals,
     /// `#rrggbb` text and background of the bar's subtitles, and the text size in pixels.
     subtitle_color: String,
@@ -254,7 +256,7 @@ impl Default for Config {
             double_escape_ms: 600,
             speed: "faster".into(),
             pointer_speed: "instant".into(),
-            teach_me: false,
+            teach_me: serde::de::IgnoredAny,
             approvals: Approvals::default(),
             subtitle_color: SubtitleStyle::default().color,
             subtitle_background: SubtitleStyle::default().background,
@@ -571,7 +573,6 @@ impl Speed {
 /// Consent is deliberately not included: it must be checked again before transmission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestSettings {
-    pub teach_me: bool,
     pub approvals: Approvals,
     pub glide: Duration,
     pub speed: Speed,
@@ -581,7 +582,6 @@ pub struct RequestSettings {
 impl Config {
     fn request_settings(&self) -> RequestSettings {
         RequestSettings {
-            teach_me: self.teach_me,
             approvals: self.approvals,
             glide: POINTER_SPEEDS
                 .iter()
@@ -834,12 +834,11 @@ mod tests {
     fn request_policy_is_one_snapshot_not_a_live_view() {
         let home = tempfile::tempdir().unwrap();
         let read = || load_from(home.path()).map(|c| c.request_settings());
-        let original = read().unwrap();
-        assert!(!original.teach_me);
+        assert_eq!(read().unwrap().approvals, Approvals::Dangerous);
         change_settings_in(
             home.path(),
             &[
-                ("teach_me".into(), "true".into()),
+                ("memory".into(), "true".into()),
                 ("approvals".into(), "never".into()),
                 ("pointer_speed".into(), "slow".into()),
                 ("speed".into(), "smarter".into()),
@@ -851,7 +850,6 @@ mod tests {
         assert_eq!(
             changed,
             RequestSettings {
-                teach_me: true,
                 approvals: Approvals::Never,
                 glide: Duration::from_millis(1500),
                 speed: Speed::Smarter,
@@ -944,7 +942,7 @@ mod tests {
     fn racing_first_load_keeps_a_config_that_was_just_published() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
-        let saved = "# user's settings\nteach_me = true\n";
+        let saved = "# user's settings\nmemory = true\n";
         // A different process published this after our initial NotFound.
         fs::write(&file, saved).unwrap();
         assert_eq!(publish_defaults(dir.path(), &file).unwrap(), saved);
@@ -962,8 +960,8 @@ mod tests {
         let daemon_lock = fs::File::open(&dir).unwrap();
         daemon_lock.try_lock().unwrap();
 
-        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
-        assert!(load_from(home.path()).unwrap().teach_me);
+        change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
+        assert!(load_from(home.path()).unwrap().memory);
         let lock = dir.join("config.lock").symlink_metadata().unwrap();
         assert!(lock.is_file());
         assert_eq!(lock.permissions().mode() & 0o077, 0);
@@ -975,7 +973,7 @@ mod tests {
         let original = load_from(home.path()).unwrap();
         let lock = edit_lock(&home.path().join("highdive"), "config.lock").unwrap();
         assert_eq!(load_from(home.path()).unwrap(), original);
-        let change = [("teach_me".into(), "true".into())];
+        let change = [("memory".into(), "true".into())];
         assert_eq!(
             change_settings_in(home.path(), &change).unwrap_err().kind(),
             io::ErrorKind::WouldBlock
@@ -983,7 +981,7 @@ mod tests {
         assert_eq!(load_from(home.path()).unwrap(), original);
         drop(lock);
         change_settings_in(home.path(), &change).unwrap();
-        assert!(load_from(home.path()).unwrap().teach_me);
+        assert!(load_from(home.path()).unwrap().memory);
     }
 
     #[test]
@@ -1077,7 +1075,7 @@ mod tests {
             "reading writes nothing"
         );
 
-        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
         let saved = fs::read_to_string(&file).unwrap();
         for kept in [
             "# my setup\n",
@@ -1092,6 +1090,30 @@ mod tests {
         let c = load_from(home.path()).unwrap();
         assert_eq!((c.engine.as_str(), c.daily_spend_cap_cents), ("", 0));
         assert!(change_settings_in(home.path(), &[("language".into(), "en".into())]).is_err());
+    }
+
+    #[test]
+    fn a_file_with_the_removed_teach_me_switch_keeps_everything() {
+        // What 0.2.2 wrote on first start, then saved with a provider, a comment and the switch.
+        for on in [false, true] {
+            let text = format!(
+                "# mine\nvoice_model = \"\"\nvoice_language = \"\"\nwhisper_model = \"base\"\nvoice_activation = \"hands-free\"\nspoken_replies = true\ntalk_hotkey = \"Super+Alt+Space\"\ntype_hotkey = \"Ctrl+Alt+Return\"\nengine = \"openai\" # chosen\nmodel = \"\"\nbase_url = \"\"\ndaily_spend_cap_cents = -1\ndouble_escape_ms = 600\nspeed = \"faster\"\npointer_speed = \"instant\"\nteach_me = {on} # was here\napprovals = \"dangerous\"\nsubtitle_color = \"#ffffff\"\nsubtitle_background = \"#000000\"\nsubtitle_size = 22\nreply_place = \"\"\nbar_place = \"\"\ncustom_instructions = \"\"\nmemory = false\nshow_guide = false\nupdate_automatically = true\n"
+            );
+            let home = tempfile::tempdir().unwrap();
+            fs::create_dir(home.path().join("highdive")).unwrap();
+            let file = home.path().join("highdive/config.toml");
+            fs::write(&file, &text).unwrap();
+            assert_eq!(load_from(home.path()).unwrap().engine, "openai");
+            change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                text.replace("memory = false", "memory = true")
+            );
+            assert_eq!(load_from(home.path()).unwrap().engine, "openai");
+            assert!(
+                change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).is_err()
+            );
+        }
     }
 
     #[test]
@@ -1367,7 +1389,7 @@ mod tests {
         };
         set(&[
             ("pointer_speed", "slow"),
-            ("teach_me", "true"),
+            ("memory", "true"),
             ("daily_spend_cap_cents", "250"),
             ("speed", "smarter"),
             ("engine", "gemini"),
@@ -1382,7 +1404,7 @@ mod tests {
         assert_eq!(
             (
                 c.pointer_speed.as_str(),
-                c.teach_me,
+                c.memory,
                 c.daily_spend_cap_cents,
                 c.speed.as_str(),
                 c.engine.as_str()
@@ -1392,7 +1414,7 @@ mod tests {
         // Each of these must leave the file exactly as it is, even when other keys in the same call were fine.
         for bad in [
             vec![("pointer_speed", "ludicrous")],
-            vec![("teach_me", "maybe")],
+            vec![("memory", "maybe")],
             vec![("daily_spend_cap_cents", "2.5")],
             vec![("speed", "smarter"), ("nonsense", "1")],
             vec![("speed", "smarter"), ("engine", "claude")],
@@ -1483,7 +1505,7 @@ mod tests {
             "typo=true",
             "double_escape_ms=-1",
             "double_escape_ms=9000",
-            "teach_me='yes'",
+            "memory='yes'",
             "speed='fastest'",
             "pointer_speed='warp'",
             "reply_place='500'",
@@ -1511,14 +1533,14 @@ mod tests {
         fs::create_dir(home.path().join("highdive")).unwrap();
         fs::write(&real, "# mine\n").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
         assert!(link.is_symlink());
         let text = fs::read_to_string(&real).unwrap();
         assert!(
-            text.contains("# mine") && text.contains("teach_me = true"),
+            text.contains("# mine") && text.contains("memory = true"),
             "{text}"
         );
-        assert!(load_from(home.path()).unwrap().teach_me);
+        assert!(load_from(home.path()).unwrap().memory);
     }
 
     /// Another program holds config.toml without sharing it, as a virus scanner does.
@@ -1535,7 +1557,7 @@ mod tests {
             options.read(true).share_mode(0);
             options.open(&file).unwrap()
         };
-        let save = || change_settings_in(home.path(), &[("teach_me".into(), "true".into())]);
+        let save = || change_settings_in(home.path(), &[("memory".into(), "true".into())]);
         let holder = held();
         assert!(save().is_err(), "saved while the file was held");
         drop(holder);
@@ -1547,7 +1569,7 @@ mod tests {
         });
         save().unwrap();
         release.join().unwrap();
-        assert!(load_from(home.path()).unwrap().teach_me);
+        assert!(load_from(home.path()).unwrap().memory);
     }
 
     /// Held so that reading works and replacing does not.
@@ -1567,8 +1589,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
             drop(holder);
         });
-        change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).unwrap();
+        change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
         release.join().unwrap();
-        assert!(load_from(home.path()).unwrap().teach_me);
+        assert!(load_from(home.path()).unwrap().memory);
     }
 }

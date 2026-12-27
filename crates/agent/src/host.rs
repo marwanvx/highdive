@@ -182,10 +182,6 @@ impl<D: Desktop> Host<D> {
         self.tools.memory_current(on)
     }
 
-    pub fn set_teach_me(&mut self, on: bool) {
-        self.tools.set_teach_me(on);
-    }
-
     pub fn set_glide(&mut self, glide: std::time::Duration) {
         self.tools.set_glide(glide);
     }

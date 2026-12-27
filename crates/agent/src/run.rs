@@ -412,8 +412,6 @@ pub struct Tools<D> {
     /// The memory tool's file; None while memory is off.
     memory: Option<memory::Remembering>,
     remembered: Option<Box<dyn Fn(String) + Send>>,
-    /// Teach-me mode: the executor refuses every effect except looking and drawing.
-    teach_me: bool,
     approvals: highdive_core::Approvals,
     announce: Box<dyn FnMut(&Preview) + Send>,
     /// Something of ours is on the overlay, to take down at the next action.
@@ -485,7 +483,6 @@ impl<D: Desktop> Tools<D> {
             text_dispatch: None,
             progress: None,
             style: Box::new(highdive_core::change_subtitle_style),
-            teach_me: false,
             memory: None,
             remembered: None,
             approvals: highdive_core::Approvals::default(),
@@ -561,11 +558,6 @@ impl<D: Desktop> Tools<D> {
     pub fn with_marker(mut self) -> Self {
         self.marker = true;
         self
-    }
-
-    /// Switch teach-me mode (config `teach_me`), read by the daemon before each task.
-    pub fn set_teach_me(&mut self, on: bool) {
-        self.teach_me = on;
     }
 
     /// How long a pointer move takes (config `pointer_speed`), read by the daemon before each task.
@@ -792,9 +784,8 @@ impl<D: Desktop> Tools<D> {
             target: target.clone(),
             effect: effect.clone(),
         };
-        let teach_refusal = self.teach_me && !effect.teaches();
         let memory = matches!(effect, Effect::Memory(_));
-        let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
+        let mut executor = Executor::new(target, effect);
         let state = self.supervisor.state();
         if state != State::Running {
             executor.pause();
@@ -890,9 +881,6 @@ impl<D: Desktop> Tools<D> {
             Err(Blocked::Deny) => Err(match state {
                 State::Paused => "paused by the user".into(),
                 State::Stopped => "stopped by the user".into(),
-                State::Running if teach_refusal => {
-                    "teach-me mode: the user does this; show them with annotate instead".into()
-                }
                 State::Running => {
                     self.phase(Phase::PolicyDenied);
                     "refused by the safety policy".into()

@@ -53,7 +53,6 @@ What a daily limit covers:
 | Key | Default | Values and effect |
 |---|---|---|
 | `approvals` | `"dangerous"` | `dangerous` asks before risky actions; `never` sends them at once and shows them. See [Safety](SAFETY.md). |
-| `teach_me` | `false` | Highdive points and explains but does not act. |
 | `custom_instructions` | `""` | Your own words on how to work and answer, sent with every conversation. At most 4000 characters. |
 | `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |

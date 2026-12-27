@@ -111,7 +111,6 @@ impl<D: Desktop> CodexSession<D> {
 impl<D: Desktop> Session for CodexSession<D> {
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         let settings = highdive_core::request_settings()?;
-        self.host.set_teach_me(settings.teach_me);
         self.host.set_approvals(settings.approvals);
         self.host.set_glide(settings.glide);
         self.codex.set_speed(settings.speed);
@@ -284,7 +283,6 @@ fn apply_request_settings<E: Engine, D: Desktop>(
     agent: &mut Agent<E, D>,
     settings: RequestSettings,
 ) -> io::Result<()> {
-    agent.tools.set_teach_me(settings.teach_me);
     agent.tools.set_approvals(settings.approvals);
     agent.tools.set_glide(settings.glide);
     agent.set_spend_cap_cents(settings.cap_cents)
@@ -883,7 +881,6 @@ mod tests {
 
     fn settings(approvals: Approvals, glide: Duration, cap_cents: u64) -> RequestSettings {
         RequestSettings {
-            teach_me: false,
             approvals,
             glide,
             cap_cents,
