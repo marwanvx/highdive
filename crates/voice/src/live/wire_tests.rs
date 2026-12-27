@@ -737,6 +737,27 @@ async fn a_socket_that_opens_and_says_nothing_is_given_up() {
 }
 
 #[tokio::test]
+async fn the_check_is_ready_or_says_why_and_leaves_no_session() {
+    let mut server = Server::start(None).await;
+    let check = tokio::spawn(super::socket::check(model(
+        "gpt-live-1.2",
+        &server.base,
+        true,
+    )));
+    server.next().await;
+    server.message().await;
+    server.say(fixture!("openai/server.session.started.json"));
+    assert_eq!(server.message().await["type"], "session.close");
+    server.say(fixture!("openai/server.session.closed.json"));
+    check.await.unwrap().unwrap();
+    assert!(matches!(server.next().await, Saw::Gone));
+
+    let server = Server::start(Some(Refuse(401, "invalid_api_key"))).await;
+    let check = super::socket::check(model("gemini-live-1", &server.base, false));
+    assert_eq!(check.await, Err(Failure::Key));
+}
+
+#[tokio::test]
 async fn an_uneven_line_loses_and_reorders_nothing() {
     let (server, mut link) = gpt().await;
     let say = server.say.clone();

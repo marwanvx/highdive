@@ -2,6 +2,7 @@
 mod apps;
 mod ask;
 mod commands;
+mod live;
 mod router;
 mod setup;
 mod update;
@@ -469,6 +470,7 @@ fn main() -> ExitCode {
         }
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
+        [cmd, mode] if cmd == "setup" && mode == "live-check" => live::check(),
         [cmd, mode] if cmd == "setup" && mode == "voice" => setup::try_model(None),
         [cmd, mode, action, kind, model]
             if cmd == "setup" && mode == "voice" && action == "try" =>
@@ -581,7 +583,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice found [--json] | setup voice try <whisper|gguf> <model> | setup voice download <parakeet|engine|tts> [language] | setup whisper download <size> | setup ocr download [language] | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice found [--json] | setup voice try <whisper|gguf> <model> | setup voice download <parakeet|engine|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup live-check | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

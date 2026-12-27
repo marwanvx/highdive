@@ -677,7 +677,7 @@ fn settings_value(
     shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
         "max_instructions": MAX_INSTRUCTIONS,
-        // Whether each model's key is saved is asked of the keyring by `highdive live models`.
+        // Whether each model's key is saved is asked of the keyring like any provider's.
         "live_models": crate::live::MODELS.iter().map(|m| serde_json::json!({
             "id": m.id,
             "name": m.name,

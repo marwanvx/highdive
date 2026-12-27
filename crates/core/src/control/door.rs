@@ -176,6 +176,11 @@ pub async fn task_at(
     run_at(path, Request::Live { request }, on_event).await
 }
 
+/// The running daemon's socket.
+pub fn control_path() -> io::Result<std::path::PathBuf> {
+    Ok(crate::daemon::runtime_dir()?.join("control.sock"))
+}
+
 /// What a client compares to learn that Stop was pressed since it last asked.
 pub async fn context_at(path: &Path) -> io::Result<super::InputContext> {
     let reply = timeout(

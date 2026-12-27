@@ -57,6 +57,13 @@ pub const MODELS: [Model; 3] = [
     },
 ];
 
+impl Model {
+    /// Whether it hands work over instead of calling the tools.
+    pub fn delegates(&self) -> bool {
+        self.provider == "openai"
+    }
+}
+
 pub fn model(id: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.id == id)
 }

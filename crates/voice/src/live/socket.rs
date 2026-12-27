@@ -67,6 +67,35 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
     }
 }
 
+/// Open a session, wait for its start, and end it at once: the check before first use. Gives what
+/// the maker says that cost.
+pub async fn check(protocol: Box<dyn Protocol>) -> Result<u64, Failure> {
+    let mut link = open(protocol);
+    let mut cost = 0;
+    let mut ready = false;
+    let ended = timeout(CONNECT + READY, async {
+        while let Some(event) = link.events.recv().await {
+            match event {
+                Event::Ready => {
+                    ready = true;
+                    let _ = link.commands.send(Command::End);
+                }
+                Event::Cost(total) => cost = total,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    if ended.is_err() {
+        link.done.abort();
+    }
+    match (ready, link.done.await) {
+        (true, _) => Ok(cost),
+        (false, Ok(Err(why))) => Err(why),
+        (false, _) => Err(Failure::Silent),
+    }
+}
+
 /// Runs the session until [`Command::End`] (or a dropped sender) or a failure.
 pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), Failure> {
     // ring, as for downloads: no C++ build. An Err means a provider is already installed.
