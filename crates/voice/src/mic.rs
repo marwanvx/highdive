@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-type Item = std::result::Result<Input, cpal::Error>;
+pub(crate) type Item = std::result::Result<Input, cpal::Error>;
 
 /// Feedback only. Reject DC bias and smooth energy before sampling the meter for the UI.
 #[derive(Default)]
@@ -135,7 +135,7 @@ const PATIENCE: Duration = if cfg!(windows) {
 };
 
 #[cfg(not(windows))]
-fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
+pub(crate) fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
     let device = cpal::default_host()
         .default_input_device()
         .ok_or("no default microphone")?;
@@ -143,7 +143,7 @@ fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
 }
 
 #[cfg(windows)]
-fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
+pub(crate) fn open(tx: SyncSender<Item>, hiccup: Arc<AtomicBool>) -> Result<cpal::Stream> {
     use crate::windows::microphone_blocked;
     // Asked first: a blocked microphone opens on some versions and then records only silence.
     if microphone_blocked() {
@@ -199,7 +199,7 @@ fn moved(kind: ErrorKind) -> bool {
 /// What the stream, the talk key and the mic button send. The device is opened before the input
 /// that needs it is passed on, and closed once neither does. A moved device is reopened, with a gap
 /// where audio is missing; a stream that goes silent ends listening instead of waiting forever.
-fn follow<S>(
+pub(crate) fn follow<S>(
     rx: Receiver<Item>,
     patience: Duration,
     idle: Duration,

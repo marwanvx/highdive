@@ -3,6 +3,7 @@
 //! (see docs/architecture/voice.md).
 use serde_json::Value;
 
+pub mod devices;
 pub mod echo;
 pub mod gemini;
 pub mod openai;
