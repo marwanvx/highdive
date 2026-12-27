@@ -2,7 +2,9 @@
 
 **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send Deepgram your speech. Choosing under Voice that your AI model hears you directly is the consent to send your provider what you say. A new install has none of these, so no request, screenshot or speech is sent.
 
-Speech recognition with Moonshine or Whisper, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
+Speech recognition with a model on this computer, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
+
+While **Settings → Voice and microphone** or the setup guide's voice step is open, Highdive looks for speech models that other apps already downloaded: in the model folders of Highdive, Handy, Buzz, Vibe, OpenWhispr, Whispering, Voxtype, Vocalinux, hyprwhspr, Speech Note and the Hugging Face cache, in your Downloads folder and, on Linux, in system whisper.cpp packages. It lists those folders one level deep and reads the header of model files. Nothing is copied, moved or sent.
 
 ## Your provider
 

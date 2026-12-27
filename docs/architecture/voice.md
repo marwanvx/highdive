@@ -17,7 +17,7 @@ There are two ways to talk. A held talk key makes one utterance, sent on release
 | nothing either way, or the engine gives none | 1.1 s |
 | ends in a comma, conjunction, article or filler | 2.5 s |
 
-It also grows, up to 2.5 s, to half as long again as the longest pause already spoken through, and by 256 ms after 8 s of speech. Local engines seldom have text before a request ends (Moonshine decodes only closed lines, whisper.cpp only whole utterances), so the finished text is judged too: one that asks for more is held until 2.5 s after the speech, and what is said meanwhile joins it. A spoken control such as "stop" is never joined to it. A key press while the microphone is on turns the sentence under way, or the next one, into a held utterance; listening goes on after release.
+It also grows, up to 2.5 s, to half as long again as the longest pause already spoken through, and by 256 ms after 8 s of speech. Local engines seldom have text before a request ends (they decode whole utterances), so the finished text is judged too: one that asks for more is held until 2.5 s after the speech, and what is said meanwhile joins it. A spoken control such as "stop" is never joined to it. A key press while the microphone is on turns the sentence under way, or the next one, into a held utterance; listening goes on after release.
 
 An utterance is at most 5 minutes, and what was heard by then is sent. A local engine gets a long one in parts, cut at a pause after 45 s (at 55 s without one), and the text is joined.
 
@@ -35,16 +35,18 @@ On Windows the listener holds the talk key with the low-level keyboard hook desc
 
 | Engine | Where | Gives |
 |---|---|---|
-| Moonshine | local, streaming | text, with partials |
+| transcribe.cpp (`.gguf` models) | local, one decode per utterance | text |
 | whisper.cpp | local, one decode per utterance | text |
 | Deepgram Flux | cloud | text, with partials |
 | AI model (`astra`) | your AI provider | the recording itself |
 
 Every engine works with the talk key and the mic button.
 
-**Moonshine** gives partial text during speech. Partials start once a first final has measured the decode cost, and are skipped when they would delay the final, which always gets all the audio. It takes recognition hints: the English command phrases (English only) and up to 256 application names. Hints bias recognition and grant nothing. A size not published for a language gives way to the nearest published one, with a note on stderr.
+**A local model gives no text while you speak**, so captions while speaking need Flux. A spoken "stop" must still act quickly: 192 ms into the first pause of an utterance with under 1.5 s of voice, the decoder reads it once, shows that text, and uses it as the final if no voice follows. If voice resumes, the text is dropped and the whole utterance is decoded at its end, so a stop is never lost or joined to earlier words.
 
-**whisper.cpp** runs `whisper-cli` for each utterance on up to four threads, loading the model every time, which is slow on older machines. The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
+**transcribe.cpp** ([`transcribe.rs`](../../crates/voice/src/transcribe.rs)) runs `.gguf` speech models in the listener through the C API of version 0.6.0, on up to four CPU threads; its GPU module is not installed. The library's version and struct sizes are checked before a struct is passed. The model stays loaded and is freed after 10 minutes with the microphone closed. Where the model has vocabulary boosting it is given the command phrases and up to 256 application names. A transcript the library reports as cut short or repeating is an error, so half a command never acts. `HIGHDIVE_TRANSCRIBE_LIB` points at another trusted build of the same version.
+
+**whisper.cpp** runs `whisper-cli` for each utterance on up to four threads, loading the model every time (about 4 % of its time). The program is taken from `HIGHDIVE_WHISPER_CLI`, else Highdive's own download, else `PATH`. An English-only model (`.en`) is refused for other languages.
 
 **Flux** is used only when chosen and a `deepgram` key is saved; that choice is the consent to send audio. Each utterance has its own connection to [Flux](https://developers.deepgram.com/docs/flux/quickstart), opened when the talk key goes down or, with the microphone on, at local speech onset; no audio leaves before local speech detection (and a connection older than 5 s when speech starts is replaced). It sends 16 kHz audio with model-improvement opt-out and the recognition vocabulary as `keyterm` parameters. English uses `flux-general-en-v1.5`, other languages `flux-general-multi-v1.5` with a `language_hint`. With the microphone on, a request ends when Flux's turn detection (`eot_threshold` 0.8, `eot_timeout_ms` 7000) says so and the quiet on this computer has lasted as long as the table above gives for its words. Audio keeps flowing until then, so speech that resumes joins the request. An end that Flux keeps for 2.5 s wins even if the local gate still hears sound. A held key ends with `ForceEndTurn` on release; turns the server ends during the hold are joined. There is no fallback to local recognition and no retry. See [privacy](../PRIVACY.md).
 
@@ -52,11 +54,9 @@ Every engine works with the talk key and the mic button.
 
 **Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz.
 
-Settings offers Moonshine Medium (English only) first, as the most accurate local model by [its publisher's figures](https://moonshine-voice.readthedocs.io/en/latest/models/accuracy/). Highdive has not measured it against Whisper.
-
 ## From text to action
 
-Moonshine returns no probabilities, so a final is checked for plausibility ([`confidence.rs`](../../crates/voice/src/confidence.rs)): enough speech (250 ms), a believable rate of characters per second, no word dominating, few odd characters. A doubtful final does nothing, even if it is a command. The check does not catch a fluent hallucination, and any other plausible sentence goes to the agent.
+The local engines give Highdive no probabilities, so a final is checked for plausibility ([`confidence.rs`](../../crates/voice/src/confidence.rs)): enough speech (250 ms), a believable rate of characters per second, no word dominating, few odd characters. A doubtful final does nothing, even if it is a command. The check does not catch a fluent hallucination, and any other plausible sentence goes to the agent.
 
 Reflexes are stop, cancel, pause, yes and no, matched as the whole utterance against English and the voice language ([phrase tables](../../crates/core/src/reflexes)). Stop, cancel and pause also act on partial text, so a partial that equals one halts early. When nothing was running, the sentence goes on: "stop the music" is a request. They never wait for a model. A spoken yes never approves; see [safety](../SAFETY.md).
 
@@ -64,15 +64,17 @@ A final is dropped if Stop was used or the pending question changed since the ut
 
 A new phrase needs a measured reason and must be unmistakable on its own. A new language needs a row in [`languages.tsv`](../../crates/core/src/languages.tsv), pinned speech and OCR files, and a [phrase table](../../crates/core/src/reflexes) registered in [`commands.rs`](../../crates/core/src/commands.rs); tests check that they agree. Add its approval words too ([safety](../SAFETY.md#what-is-detected-and-in-which-language)). Non-English tables have no native-speaker review.
 
+## Models already on the computer
+
+[`found.rs`](../../crates/voice/src/found.rs) lists, only while the Voice page is open, the folders where known apps keep speech models (Highdive, Handy, Buzz, Vibe, OpenWhispr, Whispering, Voxtype, Vocalinux, hyprwhspr, Speech Note, the Hugging Face cache, Downloads and, on Linux, system whisper.cpp packages), one level deep. Of each file only the header is read, to tell a Whisper `ggml` file from a `.gguf` speech model and from other files with the same first bytes; only what an engine here can load is offered. Nothing is copied or moved. A model file is input to a native parser, so it is loaded only after the user picks it.
+
+A picked model is first tried by `highdive setup voice try`, a process of its own, on a short bundled English clip: a crash in a speech library ends only that process. The setting changes only if it answered. A second run of the clip over 3 s is called slow (with the pause that ends a request, an answer would start 4 s after the last word) and a smaller model is offered; after 120 s the try gives up.
+
 ## Model files
 
-Only setup commands and Settings buttons download; the daemon and recognizer never do. Every file is pinned by SHA-256 to what its vendor publishes, in the `*.sha256` manifests beside the code (the `whisper-cli` builds in `whisper.rs`). A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches.
+Only setup commands and Settings buttons download; the daemon and recognizer never do. Every file is pinned by SHA-256 to what its vendor publishes: the `*.sha256` manifests beside the code, the `whisper-cli` builds in `whisper.rs`, the transcribe.cpp builds in `transcribe.rs` and the Parakeet file in `models.rs`. A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches. Locations are in [configuration](../CONFIGURATION.md#files-and-keyring).
 
-Locations are in [configuration](../CONFIGURATION.md#files-and-keyring). Moonshine models use the folder layout of Moonshine's own Python package, so copies it fetched are found.
-
-The Moonshine library comes from the official wheel: Linux x86-64 or aarch64, Windows x86-64. `HIGHDIVE_MOONSHINE_LIB` points at another trusted build.
-
-`highdive setup voice` replays two computer-made English clips on each installed Moonshine model and recommends the most accurate one whose 90th-percentile time from end of speech to text, including the pause that ends a request, is within 1.8 s. If none is that fast, it recommends the fastest. It only advises and never writes the configuration.
+The model Highdive suggests is Parakeet TDT 0.6B v3 by NVIDIA, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to GGUF by [handy-computer](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf), when the spoken language is one of its 25; otherwise Whisper small on a CPU with AVX2 and Whisper base without. Highdive has not measured the accuracy or speed of these models.
 
 ## Spoken replies
 

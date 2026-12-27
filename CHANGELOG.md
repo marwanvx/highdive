@@ -4,6 +4,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Speech on your computer no longer uses Moonshine, which got most words wrong. If you used it, choose a speech model again in **Settings → Voice and microphone**; the files it downloaded stay where they are.
+- Highdive uses the speech models other apps already downloaded (Handy, Buzz, Vibe and others), and suggests one to download if you have none: Parakeet by NVIDIA, or Whisper. A choice is tried on your computer before it is saved.
+- Text no longer appears while you speak with a model on your computer; live captions now need Deepgram.
 - Settings are easier to find your way in: **Model** is on the first page and opens the list, with **Change provider** at its end; **Keyboard shortcuts**, **Highdive's pointer**, **Reply text**, **Voice and microphone** and, on Linux, **Permissions** are rows of their own; the daily limit is under **Safety**.
 - On GNOME, turning the extension off no longer leaves a timer behind or runs a call that was still on its way.
 - A debug log for testers, off by default: **Record problems** in Settings, or `highdive debug log on`, writes what happened, never what was said, typed or on screen, to a small daily file you can send.

@@ -88,7 +88,7 @@ Speech recognition is off on a new install, and the microphone is open only whil
 
 1. Pick how Highdive hears you, and download the model if asked:
    - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **Model**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
-   - **On this computer**, with Moonshine (quick) or Whisper (slower, almost any language, or your own ggml file) under **How well it hears you**. The bigger the model, the faster the computer it needs. Not every [language](COMPATIBILITY.md) has a Moonshine model.
+   - **On this computer**. If a speech model that another app downloaded is found, **Use it** takes that one; otherwise **Download** fetches one (Parakeet, or Whisper for languages it does not know) after showing its size. The choice is tried on a short bundled clip first, and nothing changes if it does not work. **Other models** (later **Speech model**) lists what was found, the Whisper sizes and your own `.bin` or `.gguf` file. Text appears after you stop speaking.
    - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md) Highdive knows. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from a daily limit.
 2. Leave **Spoken language** on Automatic (your system language), or change it.
 3. To change the talk key, click the shortcut beside **Hold to talk** and press the new keys. It is also under **Keyboard shortcuts**, with the key that opens the text box and **Stop with Escape**.
