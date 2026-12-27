@@ -1,5 +1,5 @@
 // Run: gjs -m gnome-extension/test.js
-import {MAX_LABEL, MAX_MS, STROKE, at, bounds, clip, lifetime, paint, parse, place} from './overlay.js';
+import {MAX_LABEL, MAX_MS, POINTER_BOX, STROKE, at, bounds, clip, lifetime, paint, paintPointer, parse, place} from './overlay.js';
 import {XML, atTarget, captured, clientRect, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
@@ -190,13 +190,28 @@ paint(half.cr, shapes, [bx, by], 0.5);
 eq(half.calls.filter(c => c[0] === 'lineTo').length, 2 * 64, 'half drawn is half the strokes, and no arrow head yet');
 eq(half.calls.find(c => c[0] === 'rectangle').slice(1), [304, 307, 35, 24], 'half a highlight');
 
+// Our pointer: the tip exactly at the spot, and all its ink (with the widest stroke) inside what is masked.
+for (const [ring, arcs] of [[1, 0], [0.999, 1]]) {
+    const own = recorder();
+    paintPointer(own.cr, [100, 200], ring);
+    const points = own.calls.filter(c => c[0] === 'moveTo' || c[0] === 'lineTo');
+    eq(points[0].slice(1), [100, 202], 'the shadow lies under the tip');
+    eq(points.some(c => c[1] === 100 && c[2] === 200), true, 'the tip is at the spot');
+    eq(own.calls.filter(c => c[0] === 'arc').length, arcs, 'a ring only while it grows');
+    const [left, top, width, height] = POINTER_BOX;
+    const reach = [...points.map(c => [c[1] - 100, c[2] - 200, 4.5]),
+        ...own.calls.filter(c => c[0] === 'arc').flatMap(c => [[-c[3], -c[3], 2.25], [c[3], c[3], 2.25]])];
+    eq(reach.every(([x, y, m]) => x - m >= left && y - m >= top && x + m <= left + width && y + m <= top + height), true, 'ink inside the box');
+}
+
 // The drawing never asks for input: the interface has no input or event method, only draw, clear and where.
 eq(/<method name="Annotate">/.test(XML) && /<method name="Overlays">/.test(XML) && /<method name="ClearAnnotations"\/>/.test(XML), true, 'drawing methods');
-// The user's pointer is never drawn over or hidden: there is no pointer shape, only the two calls that
-// note where the agent used it and put it back, and no input method.
+// The model cannot draw our pointer: it is no shape, it has calls of its own. The user's pointer is never
+// hidden, and no call takes input.
 let drewPointer = true;
 try { parse('[{"kind":"pointer","x":100,"y":50}]'); } catch { drewPointer = false; }
-eq(drewPointer, false, 'no agent cursor shape');
+eq(drewPointer, false, 'no pointer shape');
+eq(['Point', 'HidePointer', 'RemovePointer'].every(name => XML.includes(`<method name="${name}"`)), true, 'pointer methods');
 eq(/<method name="Redraw"\/>/.test(XML), true, 'redraw method');
 eq(/<method name="PointerAt">/.test(XML) && /<method name="PointerRelease"\/>/.test(XML), true, 'pointer use methods');
 eq(/<signal name="PointerTakeover"\/>/.test(XML), true, 'takeover signal');

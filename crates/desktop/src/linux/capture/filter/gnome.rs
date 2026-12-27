@@ -27,7 +27,7 @@ async fn bounded<T, F: Future<Output = T>>(work: impl FnMut() -> F) -> Option<T>
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
 /// The version this Highdive ships, in `gnome-extension/metadata.json`.
-pub const SHIPPED_VERSION: u32 = 10;
+pub const SHIPPED_VERSION: u32 = 11;
 /// The first bridge that puts the user's pointer back after the agent used it and reports the
 /// user's own motion during that time. Bridge 6 hid the native pointer instead; it is never used.
 pub const POINTER_RESTORE_VERSION: u32 = 7;
@@ -145,6 +145,8 @@ const COMMIT_VERSION: u32 = 9;
 const COMMIT_CHARS: usize = 1000;
 
 const OVERLAY_VERSION: u32 = 4;
+/// The first bridge that draws Highdive's own pointer.
+const POINTER_CUE_VERSION: u32 = 11;
 
 /// `Meta.WindowType` of the pop-ups an XWayland application opens: menu, drop-down menu, pop-up menu,
 /// tooltip and combo box list. A Wayland application's are part of its window.
@@ -509,6 +511,33 @@ impl Shell {
             .0
             .call_method(Some(SHELL), PATH, Some(IFACE), "Annotate", &body);
         sent.await.map(drop).map_err(overlay_error)
+    }
+
+    /// Highdive's own pointer, which the Shell draws and reports with its overlays. An older bridge
+    /// that is still loaded has none, and the task goes on without it.
+    pub async fn show_pointer(&self, cue: highdive_core::overlay::Cue) -> io::Result<()> {
+        use highdive_core::overlay::Cue;
+        if self.2 < POINTER_CUE_VERSION {
+            return Ok(());
+        }
+        let call = |method| (Some(SHELL), PATH, Some(IFACE), method);
+        let sent = match cue {
+            Cue::Point { x, y, ms, click } => {
+                let (to, path, iface, method) = call("Point");
+                self.0
+                    .call_method(to, path, iface, method, &(x, y, ms, click))
+                    .await
+            }
+            Cue::Hide { on } => {
+                let (to, path, iface, method) = call("HidePointer");
+                self.0.call_method(to, path, iface, method, &on).await
+            }
+            Cue::Gone => {
+                let (to, path, iface, method) = call("RemovePointer");
+                self.0.call_method(to, path, iface, method, &()).await
+            }
+        };
+        sent.map(drop).map_err(overlay_error)
     }
 
     /// The agent's input moves the one seat pointer to (x, y). The first call of a use notes where
@@ -1174,6 +1203,21 @@ mod tests {
         fn overlays(&self) -> Vec<Box4> {
             vec![(5, 6, 7, 8)]
         }
+
+        fn point(&self, x: i32, y: i32, ms: u32, click: bool) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("point {x} {y} {ms} {click}"));
+        }
+
+        fn hide_pointer(&self, on: bool) {
+            self.0.lock().unwrap().push(format!("hide {on}"));
+        }
+
+        fn remove_pointer(&self) {
+            self.0.lock().unwrap().push("gone".into());
+        }
     }
 
     #[tokio::test]
@@ -1212,6 +1256,44 @@ mod tests {
             ]
         );
         assert_eq!(shell.overlays().await.unwrap(), [rect((5, 6, 7, 8))]);
+    }
+
+    #[tokio::test]
+    async fn our_pointer_goes_to_the_extension_and_an_older_one_is_never_asked() {
+        use highdive_core::overlay::Cue;
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = Builder::unix_stream(a)
+            .p2p()
+            .server(zbus::Guid::generate())
+            .serve_at(PATH, Drawing(calls.clone()));
+        let (server, c) = tokio::join!(server.build(), Builder::unix_stream(b).p2p().build());
+        let _server = server.unwrap();
+        let connection = c.unwrap();
+        let cues = [
+            Cue::Point {
+                x: -30,
+                y: 40,
+                ms: 180,
+                click: true,
+            },
+            Cue::Hide { on: true },
+            Cue::Gone,
+        ];
+        // The extension of the last release stays loaded until the next login.
+        let old = Shell(connection.clone(), None, SHIPPED_VERSION - 1);
+        let new = Shell(connection, None, SHIPPED_VERSION);
+        for cue in cues {
+            old.show_pointer(cue).await.unwrap();
+        }
+        assert!(calls.lock().unwrap().is_empty());
+        for cue in cues {
+            new.show_pointer(cue).await.unwrap();
+        }
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["point -30 40 180 true", "hide true", "gone"]
+        );
     }
 
     #[tokio::test]

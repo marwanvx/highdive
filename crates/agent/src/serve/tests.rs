@@ -117,6 +117,7 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
             TaskEvent::Result { ok, .. } => format!("result {ok}"),
             TaskEvent::Approve { .. } => "approve".into(),
             TaskEvent::Annotate { .. } => "annotate".into(),
+            TaskEvent::Pointer { .. } => "pointer".into(),
             TaskEvent::Answer { text } => format!("answer {text}"),
             TaskEvent::Waiting { text } => format!("waiting {text}"),
             TaskEvent::End(e) => format!("end {:?}", e.kind),

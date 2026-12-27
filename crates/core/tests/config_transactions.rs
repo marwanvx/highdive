@@ -24,7 +24,7 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
             if role == "settings" {
                 retry(|| {
                     change_settings(&[
-                        ("teach_me".into(), (n % 2 != 0).to_string()),
+                        ("memory".into(), (n % 2 != 0).to_string()),
                         ("daily_spend_cap_cents".into(), n.to_string()),
                     ])
                 });
@@ -46,7 +46,7 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
     let file = dir.join("config.toml");
     fs::write(
         &file,
-        "# private setup\nteach_me = false # keep\ndaily_spend_cap_cents = 0\n",
+        "# private setup\nmemory = false # keep\ndaily_spend_cap_cents = 0\n",
     )
     .unwrap();
     #[cfg(unix)]
@@ -79,7 +79,7 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
             Ok(text) => {
                 let doc = text.parse::<toml::Table>().unwrap();
                 assert_eq!(
-                    doc["teach_me"].as_bool().unwrap(),
+                    doc["memory"].as_bool().unwrap(),
                     doc["daily_spend_cap_cents"].as_integer().unwrap() % 2 != 0
                 );
             }
@@ -99,7 +99,7 @@ fn concurrent_settings_and_subtitle_edits_preserve_both_changes() {
     let final_doc = text.parse::<toml::Table>().unwrap();
     assert_eq!(final_doc["daily_spend_cap_cents"].as_integer(), Some(31));
     assert_eq!(final_doc["subtitle_size"].as_integer(), Some(46));
-    assert!(text.starts_with("# private setup\nteach_me = true # keep\n"));
+    assert!(text.starts_with("# private setup\nmemory = true # keep\n"));
     #[cfg(unix)]
     assert_eq!(
         fs::metadata(file).unwrap().permissions().mode() & 0o777,

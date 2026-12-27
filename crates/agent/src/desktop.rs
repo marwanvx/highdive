@@ -3,7 +3,7 @@
 use crate::{image::Image, tools::Region};
 use highdive_core::{
     action::{Authorized, Context, Control, Display, Effect},
-    overlay::Shape,
+    overlay::{Cue, POINTER_BOX, Shape},
 };
 use highdive_desktop::{
     capture::filter::{Rect, Rotation, Scene, Transform},
@@ -11,7 +11,7 @@ use highdive_desktop::{
     elements::{Element, FieldQuery, FieldSample, Operability, Outcome},
     open_windows::Window,
 };
-use std::io;
+use std::{io, time::Duration};
 
 /// The monitors, and a rectangle of the focused window among them, in one coordinate space.
 pub type Screens = (Vec<Rect>, Rect);
@@ -113,7 +113,7 @@ pub(crate) struct Shown {
     pub(crate) window: u64,
     pub(crate) extent: (f64, f64),
     /// Drawings that were already up when this frame was taken: they are masked in it, so the
-    /// model never saw the pixels under them. A drawing made afterwards (the element ring) is
+    /// model never saw the pixels under them. A drawing made afterwards (Highdive's pointer) is
     /// not here, and input goes through it to the pixels the model did see.
     pub(crate) overlays: Vec<Rect>,
 }
@@ -376,6 +376,22 @@ pub trait Desktop: Send {
     }
     /// The user answered a question of ours: what they did to answer is not taking over.
     fn acknowledge(&mut self) {}
+    /// Show Highdive's own pointer at the authorized spot, without waiting for it to get there.
+    /// A desktop with no overlay shows none.
+    fn draw_pointer(
+        &mut self,
+        _authorized: Authorized,
+    ) -> impl Future<Output = io::Result<()>> + Send {
+        async { Ok(()) }
+    }
+    /// Keep Highdive's pointer out of sight while a picture is taken for the model, and bring it back.
+    fn hide_pointer(&mut self, _hidden: bool) -> impl Future<Output = ()> + Send {
+        async {}
+    }
+    /// The task ended, stopped or waits for the user: take Highdive's pointer down.
+    fn remove_pointer(&mut self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
     /// Only the executor can mint the authorization.
     fn dispatch(
         &mut self,
@@ -436,9 +452,130 @@ pub fn drawing(authorized: Authorized) -> io::Result<(Vec<Shape>, u32)> {
     }
 }
 
+/// An authorized move of Highdive's own pointer, as the renderers take it.
+pub fn pointing(authorized: Authorized) -> io::Result<Cue> {
+    match authorized.into_action().effect {
+        Effect::Display(Display::Pointer { x, y, ms, click }) => Ok(Cue::Point { x, y, ms, click }),
+        _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+/// How long a renderer is given to take the pointer off the screen before a picture.
+pub(crate) const HIDE: Duration = Duration::from_millis(50);
+
+/// What an adapter keeps about Highdive's own pointer. The samples that only detect change mask
+/// every place of its last move, the same in each of them, so its glide is never taken for the app
+/// reacting. Pictures for the model hide it instead: a mask would black out what was just operated.
+#[derive(Clone, Default)]
+pub struct Trail {
+    at: Option<(i32, i32)>,
+    boxes: Vec<Rect>,
+    hidden: Option<tokio::time::Instant>,
+}
+
+impl Trail {
+    pub fn cue(&mut self, cue: Cue) {
+        match cue {
+            Cue::Point { x, y, .. } => {
+                self.hidden = None;
+                if self.at == Some((x, y)) {
+                    return;
+                }
+                let (fx, fy) = self.at.replace((x, y)).unwrap_or((x, y));
+                let (left, top, width, height) = POINTER_BOX;
+                // Boxes this close together leave no gap along the way.
+                let steps = ((x - fx).abs().max((y - fy).abs()) / (width / 2) + 1).max(1);
+                self.boxes = (0..=steps)
+                    .map(|i| Rect {
+                        x: fx + (x - fx) * i / steps + left,
+                        y: fy + (y - fy) * i / steps + top,
+                        width,
+                        height,
+                    })
+                    .collect();
+            }
+            Cue::Hide { on } => self.hidden = on.then(tokio::time::Instant::now),
+            Cue::Gone => *self = Self::default(),
+        }
+    }
+
+    /// What a change-detection sample masks, in global logical pixels. Nothing while the pointer is
+    /// hidden: that sample is clean.
+    pub fn masks(&self) -> &[Rect] {
+        match self.hidden {
+            Some(_) => &[],
+            None => &self.boxes,
+        }
+    }
+
+    /// Wait out what is left of the time a hidden pointer needs to leave the screen.
+    pub async fn settle(&self) {
+        if let Some(since) = self.hidden {
+            tokio::time::sleep_until(since + HIDE).await;
+        }
+    }
+}
+
 pub fn focus_id(authorized: Authorized) -> io::Result<u64> {
     match authorized.into_action().effect {
         Effect::Control(Control::Focus { id, .. }) => Ok(id),
         _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point(x: i32, y: i32) -> Cue {
+        Cue::Point {
+            x,
+            y,
+            ms: 180,
+            click: false,
+        }
+    }
+
+    #[test]
+    fn samples_mask_the_whole_last_move_until_the_pointer_is_gone() {
+        let mut trail = Trail::default();
+        assert!(trail.masks().is_empty());
+        trail.cue(point(100, 100));
+        trail.cue(point(700, 400));
+        let covers = |trail: &Trail, x: i32, y: i32| {
+            trail
+                .masks()
+                .iter()
+                .any(|r| (r.x..r.x + r.width).contains(&x) && (r.y..r.y + r.height).contains(&y))
+        };
+        // Every place the tip passes, and what hangs below and right of it.
+        for i in 0..=60 {
+            let (x, y) = (100 + i * 10, 100 + i * 5);
+            assert!(
+                covers(&trail, x, y) && covers(&trail, x + 20, y + 24),
+                "{x} {y}"
+            );
+        }
+        assert!(!covers(&trail, 700, 100));
+        // A click ring at the same spot changes nothing a later sample is compared with.
+        let before = trail.masks().to_vec();
+        trail.cue(point(700, 400));
+        trail.cue(Cue::Hide { on: true });
+        trail.cue(Cue::Hide { on: false });
+        assert_eq!(trail.masks(), before);
+        trail.cue(Cue::Gone);
+        assert!(trail.masks().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_picture_waits_for_a_hidden_pointer_to_leave_the_screen_and_no_longer() {
+        let mut trail = Trail::default();
+        let began = tokio::time::Instant::now();
+        trail.settle().await;
+        assert_eq!(began.elapsed(), Duration::ZERO, "nothing to wait for");
+        trail.cue(Cue::Hide { on: true });
+        tokio::time::advance(Duration::from_millis(30)).await;
+        trail.settle().await;
+        assert_eq!(began.elapsed(), HIDE);
     }
 }

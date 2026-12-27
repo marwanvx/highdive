@@ -125,6 +125,13 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
         if let Some(note) = self.tools.begin_request(self.rounds) {
             request = format!("{request}\n{note}");
         }
+        let ran = self.run_rounds(request).await;
+        // However the rounds ended, the pointer of the task goes with them.
+        self.tools.release_marks().await;
+        ran
+    }
+
+    async fn run_rounds(&mut self, request: String) -> io::Result<Outcome> {
         let mut input = Input::Request(request);
         let mut asked_again = false;
         // Reserve a metered final response after the last action.
@@ -206,7 +213,6 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                     input = Input::Results(Vec::new());
                     continue;
                 }
-                self.tools.release_marks().await;
                 return Ok(self.tools.reply(text));
             };
             if self.tools.limited || round == self.rounds {

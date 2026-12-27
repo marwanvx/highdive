@@ -182,10 +182,6 @@ impl<D: Desktop> Host<D> {
         self.tools.memory_current(on)
     }
 
-    pub fn set_teach_me(&mut self, on: bool) {
-        self.tools.set_teach_me(on);
-    }
-
     pub fn set_glide(&mut self, glide: std::time::Duration) {
         self.tools.set_glide(glide);
     }
@@ -405,11 +401,9 @@ where
     request.push('\n');
     request.push_str(&capability);
     host.tools.phase(highdive_core::task::Phase::Round);
-    let reply = codex
-        .run(&request, view.as_ref(), host)
-        .await
-        .inspect_err(|_| host.tools.invalidate_view())?;
+    let reply = codex.run(&request, view.as_ref(), host).await;
     host.tools.release_marks().await;
+    let reply = reply.inspect_err(|_| host.tools.invalidate_view())?;
     if let Some(outcome) = host.tools.outcome() {
         return Ok(outcome);
     }

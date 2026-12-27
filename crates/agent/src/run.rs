@@ -395,6 +395,12 @@ pub struct Tools<D> {
     unreceived: bool,
     /// When the agent last sent input; only a window that takes focus soon after is adopted.
     input_at: Option<VerificationTime>,
+    /// Inputs that can change what is shown (pointer motion is not one), and how many there were
+    /// when `last` was taken.
+    inputs: u64,
+    looked: u64,
+    /// The last settle saw a change only under Highdive's own pointer.
+    under_only: bool,
     /// The view a group's replace must still show if it has to type after all.
     late: Option<Image>,
     /// Ids the model may use; a changed map invalidates them until it is shown again.
@@ -412,8 +418,6 @@ pub struct Tools<D> {
     /// The memory tool's file; None while memory is off.
     memory: Option<memory::Remembering>,
     remembered: Option<Box<dyn Fn(String) + Send>>,
-    /// Teach-me mode: the executor refuses every effect except looking and drawing.
-    teach_me: bool,
     approvals: highdive_core::Approvals,
     announce: Box<dyn FnMut(&Preview) + Send>,
     /// Something of ours is on the overlay, to take down at the next action.
@@ -424,11 +428,9 @@ pub struct Tools<D> {
     pub(crate) answering: bool,
     /// Something of that reply was shown.
     answered: bool,
-    /// Ring the element an accessibility action operates, so the user sees where the agent acts.
-    /// The user's pointer is never drawn over, hidden or replaced.
-    marker: bool,
-    /// Our ring is on the overlay, to take down at the next action.
-    ring: bool,
+    /// Where Highdive's own pointer is while it is up. It shows where the agent acts and never
+    /// hides, moves or replaces the user's.
+    own_pointer: Option<(i32, i32)>,
     /// Where the element being operated without the pointer is, for the checks around its approval.
     aim: Option<(f64, f64)>,
     /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
@@ -474,6 +476,9 @@ impl<D: Desktop> Tools<D> {
             launch_unfocused: false,
             unreceived: false,
             input_at: None,
+            inputs: 0,
+            looked: 0,
+            under_only: false,
             late: None,
             shown_window: None,
             elements: Elements::default(),
@@ -485,7 +490,6 @@ impl<D: Desktop> Tools<D> {
             text_dispatch: None,
             progress: None,
             style: Box::new(highdive_core::change_subtitle_style),
-            teach_me: false,
             memory: None,
             remembered: None,
             approvals: highdive_core::Approvals::default(),
@@ -494,8 +498,7 @@ impl<D: Desktop> Tools<D> {
             answer: None,
             answering: false,
             answered: false,
-            marker: false,
-            ring: false,
+            own_pointer: None,
             aim: None,
             glide: Duration::ZERO,
             pointer: None,
@@ -554,18 +557,6 @@ impl<D: Desktop> Tools<D> {
     ) -> Self {
         self.announce = Box::new(announce);
         self
-    }
-
-    /// Ring the element of every input done through accessibility, so the user sees where the agent
-    /// acts. Pointer input draws nothing: the user's own pointer shows it.
-    pub fn with_marker(mut self) -> Self {
-        self.marker = true;
-        self
-    }
-
-    /// Switch teach-me mode (config `teach_me`), read by the daemon before each task.
-    pub fn set_teach_me(&mut self, on: bool) {
-        self.teach_me = on;
     }
 
     /// How long a pointer move takes (config `pointer_speed`), read by the daemon before each task.
@@ -792,9 +783,8 @@ impl<D: Desktop> Tools<D> {
             target: target.clone(),
             effect: effect.clone(),
         };
-        let teach_refusal = self.teach_me && !effect.teaches();
         let memory = matches!(effect, Effect::Memory(_));
-        let mut executor = Executor::new(target, effect).teach_me(self.teach_me);
+        let mut executor = Executor::new(target, effect);
         let state = self.supervisor.state();
         if state != State::Running {
             executor.pause();
@@ -808,6 +798,7 @@ impl<D: Desktop> Tools<D> {
                     (self.announce)(&preview);
                 } else {
                     self.asked = true;
+                    self.remove_pointer().await;
                     // The answer may be clicked: hand the pointer back first, or the user's own
                     // mouse reads as a takeover.
                     self.release_pointer().await;
@@ -885,14 +876,12 @@ impl<D: Desktop> Tools<D> {
                 // The executor here lives for one effect, so the pause has to outlive it.
                 self.supervisor.pause();
                 self.handed_back = true;
+                self.remove_pointer().await;
                 Err("credentials and payments are for the user to do; stop and ask them".into())
             }
             Err(Blocked::Deny) => Err(match state {
                 State::Paused => "paused by the user".into(),
                 State::Stopped => "stopped by the user".into(),
-                State::Running if teach_refusal => {
-                    "teach-me mode: the user does this; show them with annotate instead".into()
-                }
                 State::Running => {
                     self.phase(Phase::PolicyDenied);
                     "refused by the safety policy".into()
@@ -1009,8 +998,10 @@ impl<D: Desktop> Tools<D> {
         at: Option<(f64, f64)>,
         on: Option<RiskElement>,
     ) -> Result<Option<highdive_desktop::adapters::HeldButton>, String> {
+        let motion = matches!(event, InputEvent::Move { .. });
         let authorized = self.authorize_input(target, event, at, on, false).await?;
         let sent = self.desktop.dispatch(authorized).await;
+        self.inputs += u64::from(!motion);
         self.input_at = Some(VerificationTime::now());
         sent.map_err(|e| e.to_string())
     }
@@ -1024,6 +1015,7 @@ impl<D: Desktop> Tools<D> {
             .authorize_input(Target::Element, event, spot, on, true)
             .await?;
         let sent = self.desktop.operate(authorized, &reach.item).await;
+        self.inputs += 1;
         self.input_at = Some(VerificationTime::now());
         match sent {
             Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(false),
@@ -1098,6 +1090,12 @@ impl<D: Desktop> Tools<D> {
             InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_))
         );
         self.aim = at.filter(|_| on_element);
+        let ring = match event {
+            InputEvent::Click(_) | InputEvent::DoubleClick(_) | InputEvent::Element(_) => {
+                at.or(self.pointer)
+            }
+            _ => None,
+        };
         // A click, drag or scroll lands where the pointer is, and answering may have moved it.
         let pointed = target == Target::Pointer && !matches!(event, InputEvent::Move { .. });
         let earlier = std::mem::take(&mut self.asked);
@@ -1125,6 +1123,10 @@ impl<D: Desktop> Tools<D> {
         self.check_input_window(expected.or(observed), current)?;
         if self.supervisor.state() != State::Running {
             return Err("stopped or paused by the user".into());
+        }
+        // The ring says it is sent; this also brings the pointer back after a question.
+        if let Some(spot) = ring {
+            self.point_in(spot, true, Duration::ZERO).await;
         }
         if is_text && let Some(report) = &self.text_dispatch {
             report();
@@ -1341,6 +1343,17 @@ impl<D: Desktop> Tools<D> {
     /// Wait until the window differs from the last screenshot and then holds still, or for the
     /// limit. A frame goes back only when it changed, so a quiet screen costs the model no image.
     async fn wait(&mut self, limit: Duration) -> Result<(String, Option<Image>), String> {
+        // Its frames are compared with the picture the model has, which shows no pointer.
+        self.hide_own_pointer(true).await;
+        let waited = self.watch_for_change(limit).await;
+        self.hide_own_pointer(false).await;
+        waited
+    }
+
+    async fn watch_for_change(
+        &mut self,
+        limit: Duration,
+    ) -> Result<(String, Option<Image>), String> {
         // A launch clears the previous baseline: then the first verified image is itself the change.
         let fresh = self.last.is_none() && self.frame_required;
         let start = VerificationTime::now();
@@ -1419,6 +1432,7 @@ impl<D: Desktop> Tools<D> {
         self.show(target);
         let image = view.image.clone();
         self.last = Some(view);
+        self.looked = self.inputs;
         self.watch.saw(self.shown_window, &image);
         Ok((format!("changed {}", stamp(self)), Some(image)))
     }
@@ -1757,6 +1771,7 @@ impl<D: Desktop> Tools<D> {
             Some(_) => Phase::CaptureFailed,
         });
         let view = result.inspect_err(|_| self.invalidate_view())?;
+        self.looked = self.inputs;
         Ok(&self.last.insert(view).image)
     }
 
@@ -1800,7 +1815,11 @@ impl<D: Desktop> Tools<D> {
             };
             let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
             self.desktop.clear_frame();
-            let (view, target) = self.desktop.capture(marks).await.map_err(deny)?;
+            // Hidden for the grab alone: any longer and the user sees it blink.
+            self.hide_own_pointer(true).await;
+            let taken = self.desktop.capture(marks).await;
+            self.hide_own_pointer(false).await;
+            let (view, target) = taken.map_err(deny)?;
             self.check_frame(&view)?;
             self.show(target);
             // A window that opened after the map was read has the numbers of the one before it.
@@ -1829,13 +1848,65 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
+    /// A sample with Highdive's own pointer off the screen, and so without the mask of its way.
+    async fn clean_sample(&mut self) -> Option<Image> {
+        self.hide_own_pointer(true).await;
+        let sample = self.baseline().await;
+        self.hide_own_pointer(false).await;
+        sample
+    }
+
+    /// Whether what lies under our pointer differs from the view the model last saw. That view is the
+    /// only clean picture from before: the samples mask that box, which is where a toggle changes.
+    async fn changed_under(&mut self, end: VerificationTime) -> bool {
+        // Only a view with no earlier input since shows what this input did there.
+        if self.inputs != self.looked + 1 {
+            return false;
+        }
+        let (Some((x, y)), Some(view)) = (self.own_pointer, &self.last) else {
+            return false;
+        };
+        let before = view.ordinary().clone();
+        let (w, h) = (f64::from(before.width) - 1., f64::from(before.height) - 1.);
+        let (Ok(a), Ok(b)) = (
+            self.desktop.locate(0., 0.).await,
+            self.desktop.locate(w, h).await,
+        ) else {
+            return false;
+        };
+        let (sx, sy) = ((b.0 - a.0) / w, (b.1 - a.1) / h);
+        // Twice the box: a scaled screen draws the pointer, and hides it from samples, that much larger.
+        let (left, top, width, height) = overlay::POINTER_BOX;
+        let under = Region {
+            x: (f64::from(x + 2 * left) - a.0) / sx,
+            y: (f64::from(y + 2 * top) - a.1) / sy,
+            w: f64::from(2 * width) / sx,
+            h: f64::from(2 * height) / sy,
+        };
+        self.hide_own_pointer(true).await;
+        let now = sample_before(end.max(VerificationTime::now() + STALL), self.baseline()).await;
+        self.hide_own_pointer(false).await;
+        let Some(Some(now)) = now else {
+            return false;
+        };
+        (before.width, before.height) == (now.width, now.height)
+            && before
+                .crop(&under)
+                .zip(now.crop(&under))
+                .is_some_and(|(before, now)| before.changed(&now, &[]))
+    }
+
     async fn ocr(&mut self, area: Area) -> Option<String> {
         self.observe().await.ok()?;
-        tokio::select! {
+        // The pointer rests on what was just operated, which may be what is read.
+        self.hide_own_pointer(true).await;
+        let read = tokio::select! {
             biased;
             _ = self.supervisor.stopped() => None,
             result = self.desktop.ocr(area) => result,
-        }
+        };
+        self.hide_own_pointer(false).await;
+        read
     }
 
     /// Which field has the keyboard, to know that typing goes where it was aimed.
@@ -1853,6 +1924,7 @@ impl<D: Desktop> Tools<D> {
         ignore: &[Region],
         dispatched: VerificationTime,
     ) -> Result<bool, String> {
+        self.under_only = false;
         let Some(before) = before.as_ref() else {
             return Ok(true);
         };
@@ -1870,6 +1942,8 @@ impl<D: Desktop> Tools<D> {
             end
         };
         let mut moved: Option<(Image, VerificationTime)> = None;
+        // A step between others stops at STEP_SETTLE anyway: looking would only cost it time.
+        let mut look = !self.quiet && !self.typing_on;
         loop {
             if self.supervisor.state() != State::Running {
                 return Err(INTERRUPTED.into());
@@ -1891,9 +1965,19 @@ impl<D: Desktop> Tools<D> {
                 _ => break,
             };
             // Any visible change counts as an effect; only a sizeable one restarts the wait.
+            if self.under_only && before.changed(&now, ignore) {
+                self.under_only = false;
+            }
             match &moved {
                 None if before.changed(&now, ignore) => {
                     moved = Some((now, VerificationTime::now()));
+                }
+                None if look && dispatched.elapsed() >= STEP_SETTLE => {
+                    look = false;
+                    if self.changed_under(end).await {
+                        self.under_only = true;
+                        moved = Some((now, VerificationTime::now()));
+                    }
                 }
                 Some((last, _)) if last.share_changed(&now) >= MOVING => {
                     moved = Some((now, VerificationTime::now()));
@@ -2151,6 +2235,7 @@ impl<D: Desktop> Tools<D> {
     }
 
     async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
+        self.point(spot, false).await;
         self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
@@ -2178,30 +2263,43 @@ impl<D: Desktop> Tools<D> {
         })
     }
 
-    /// Ring the element about to be operated. Only a drawing: the native pointer is untouched and
-    /// a ring that cannot be shown never blocks the action.
-    async fn mark(&mut self, element: &Element) -> Result<(), String> {
-        if !self.marker {
-            return Ok(());
+    /// Glide Highdive's own pointer to the spot, with a ring for a click, and do not wait for it.
+    /// Only a drawing: one that cannot be shown never blocks the action.
+    async fn point(&mut self, spot: (f64, f64), click: bool) {
+        self.point_in(spot, click, self.glide).await;
+    }
+
+    /// `travel`: how long the real pointer takes, so ours goes with it; zero when it jumps.
+    async fn point_in(&mut self, (x, y): (f64, f64), click: bool, travel: Duration) {
+        // On its first appearance it starts where the travelling real pointer does.
+        if self.own_pointer.is_none()
+            && !travel.is_zero()
+            && let Ok(Some(from)) = self.desktop.pointer_position().await
+        {
+            self.draw(from, false, 0).await;
         }
-        let r = element.rect;
-        let shapes = vec![Shape::Circle {
-            x: r.x,
-            y: r.y,
-            w: r.width,
-            h: r.height,
-        }];
-        overlay::check(&shapes)?;
-        let effect = Effect::Display(Display::Annotate {
-            shapes,
-            seconds: overlay::MAX_SECONDS,
-        });
-        let authorized = self
-            .gate(Target::Focused, effect, Context::default())
-            .await?;
-        self.ring = true;
-        let _ = self.desktop.annotate(authorized).await;
-        Ok(())
+        let ms = match travel.as_millis() as u32 {
+            0 => overlay::POINTER_GLIDE_MS,
+            ms => ms,
+        };
+        self.draw((x, y), click, ms).await;
+    }
+
+    async fn draw(&mut self, (x, y): (f64, f64), click: bool, ms: u32) {
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        let effect = Effect::Display(Display::Pointer { x, y, ms, click });
+        if let Ok(authorized) = self.gate(Target::Focused, effect, Context::default()).await {
+            // Even a call that failed may have left it up, so it is taken down later.
+            self.own_pointer = Some((x, y));
+            let _ = self.desktop.draw_pointer(authorized).await;
+        }
+    }
+
+    /// The task is over, stopped or waiting for the user.
+    async fn remove_pointer(&mut self) {
+        if self.own_pointer.take().is_some() {
+            self.desktop.remove_pointer().await;
+        }
     }
 
     pub(crate) async fn release_pointer(&mut self) {
@@ -2210,8 +2308,13 @@ impl<D: Desktop> Tools<D> {
 
     pub(crate) async fn release_marks(&mut self) {
         self.release_pointer().await;
-        if std::mem::take(&mut self.ring) && self.desktop.clear_annotations().await.is_err() {
-            highdive_core::note!("highdive: could not clear the agent marker");
+        self.remove_pointer().await;
+    }
+
+    /// Keep our pointer out of the picture that is about to be taken.
+    async fn hide_own_pointer(&mut self, hidden: bool) {
+        if self.own_pointer.is_some() {
+            self.desktop.hide_pointer(hidden).await;
         }
     }
 
@@ -2404,15 +2507,14 @@ impl<D: Desktop> Tools<D> {
             }
         }
         let said = |text: &str| Ok((text.to_string(), None));
-        if (self.drawn || self.ring) && (policy.effect() || policy == Policy::Move) {
-            self.ring = false;
+        if self.drawn && (policy.effect() || policy == Policy::Move) {
             self.drawn = false;
             let _ = self.desktop.clear_annotations().await;
         }
-        if matches!(policy, Policy::Finish | Policy::Handoff)
-            || matches!(call, Call::Annotate { .. })
-        {
+        if matches!(policy, Policy::Finish | Policy::Handoff) {
             self.release_marks().await;
+        } else if matches!(call, Call::Annotate { .. }) {
+            self.release_pointer().await;
         }
         match call {
             Call::SetSubtitleStyle {
@@ -2525,7 +2627,7 @@ impl<D: Desktop> Tools<D> {
                 let mut before = None;
                 let mut pressed = false;
                 if let Some(reach) = reach.as_ref().filter(|reach| reach.how.any()) {
-                    self.mark(&reach.item).await?;
+                    self.point(reach.spot, false).await;
                     before = self.baseline().await;
                     pressed = self
                         .input_via(reach, InputEvent::Click(Button::Left))
@@ -2575,6 +2677,8 @@ impl<D: Desktop> Tools<D> {
                 let (x, y) = route[route.len() - 1];
                 let button = button.unwrap_or_default().button();
                 let held = self.hold_keys(keys).await?;
+                // Ours goes with the drag, and is on its way before the sample is taken.
+                self.point_in((x, y), false, self.glide.max(DRAG)).await;
                 let before = self.baseline().await;
                 if let Some(button) = self
                     .input_on(
@@ -2648,7 +2752,7 @@ impl<D: Desktop> Tools<D> {
                         None => self.reach(&element, true).await?,
                     };
                     if plain && reach.how.edit {
-                        self.mark(&reach.item).await?;
+                        self.point(reach.spot, false).await;
                         let focused = self
                             .input_via(&reach, InputEvent::Click(Button::Left))
                             .await?
@@ -2736,7 +2840,12 @@ impl<D: Desktop> Tools<D> {
                 let settled = self.settle(&before, &[], VerificationTime::now()).await;
                 self.release_pointer().await;
                 // Between steps the wait is too short to tell.
-                if settled? || self.quiet {
+                let moved = settled?;
+                if moved && self.under_only && !self.quiet {
+                    said(
+                        "scroll sent; only the spot under the pointer changed (a highlight, or a small value there): look before scrolling again",
+                    )
+                } else if moved || self.quiet {
                     said("scrolled")
                 } else {
                     said(

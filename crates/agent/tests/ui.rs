@@ -429,6 +429,112 @@ fn annotations_are_drawn_click_through_and_masked_out_of_model_frames() {
     let _ = &ui.daemon;
 }
 
+/// The daemon speaks in the screen's own pixels: a drawing lands there on a scaled screen too.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_drawing_lands_on_its_pixels_on_a_scaled_screen() {
+    let mut ui = Ui::start_with("", &[("QT_SCALE_FACTOR", "2")]);
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Annotate {
+        shapes: vec![Shape::Highlight {
+            x: 100,
+            y: 100,
+            w: 50,
+            h: 20,
+        }],
+        seconds: 60,
+    });
+    let drawing = until("a drawing", || window(&c, root, "Highdive overlay"));
+    // Around 100..150, with a little margin.
+    let g = whole(&c, drawing);
+    assert!(
+        (60..=100).contains(&g.0) && (150..=190).contains(&(g.0 + g.2 as i16)),
+        "{g:?}"
+    );
+}
+
+/// Highdive's own pointer: its tip where it was sent, orange, click-through, masked like any drawing,
+/// hidden for a picture, and apart from the model's drawings. Scaled screens keep the tip in place.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn our_pointer_is_drawn_click_through_and_apart_from_the_drawings() {
+    use highdive_core::overlay::Cue;
+    for factor in [1, 2] {
+        let mut ui = Ui::start_with("", &[("QT_SCALE_FACTOR", &factor.to_string())]);
+        let (c, root, w, h) = connect();
+        let cue = |ui: &mut Ui, cue| ui.send(&VoiceEvent::Pointer { cue });
+        let point = Cue::Point {
+            x: 400,
+            y: 300,
+            ms: 180,
+            click: false,
+        };
+        cue(&mut ui, point);
+        // Just inside the tip, in the body of the arrow, in the screen's own pixels.
+        let (bx, by) = (400 + 9 * factor, 300 + 7 * factor);
+        until("our pointer", || {
+            let shot = screen(&c, root, w, h);
+            near(pixel(&shot, w, bx, by), STROKE).then_some(())
+        });
+        let win = window(&c, root, "Highdive pointer").expect("its own window");
+        let at = whole(&c, win);
+        assert_eq!(
+            (usize::from(at.0 as u16), usize::from(at.1 as u16)),
+            (400 - 24 * factor, 300 - 24 * factor),
+            "the tip is 24 from the corner, scaled"
+        );
+        assert!(
+            c.get_window_attributes(win)
+                .unwrap()
+                .reply()
+                .unwrap()
+                .override_redirect
+        );
+        let input = shape::get_rectangles(&c, win, shape::SK::INPUT)
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert!(input.rectangles.is_empty(), "{:?}", input.rectangles);
+        let own = X11::connect().unwrap().own_windows().unwrap();
+        assert!(
+            own.iter().any(|r| (r.x, r.y) == (at.0.into(), at.1.into())),
+            "masked like our other windows: {own:?}"
+        );
+
+        // A picture for the model is taken without it.
+        cue(&mut ui, Cue::Hide { on: true });
+        until("it to hide", || {
+            window(&c, root, "Highdive pointer").is_none().then_some(())
+        });
+        cue(&mut ui, Cue::Hide { on: false });
+        until("it to come back", || window(&c, root, "Highdive pointer"));
+
+        // The model's drawing comes and goes beside it.
+        ui.send(&VoiceEvent::Annotate {
+            shapes: vec![Shape::Highlight {
+                x: 100,
+                y: 100,
+                w: 50,
+                h: 20,
+            }],
+            seconds: 60,
+        });
+        until("a drawing", || window(&c, root, "Highdive overlay"));
+        ui.send(&VoiceEvent::Annotate {
+            shapes: vec![],
+            seconds: 0,
+        });
+        until("the drawing to go", || {
+            window(&c, root, "Highdive overlay").is_none().then_some(())
+        });
+        assert!(window(&c, root, "Highdive pointer").is_some());
+        cue(&mut ui, Cue::Gone);
+        until("our pointer to go", || {
+            window(&c, root, "Highdive pointer").is_none().then_some(())
+        });
+    }
+}
+
 /// The part of the window in use (its input shape), or all of it.
 fn geometry(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
     let whole = whole(c, w);

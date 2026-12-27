@@ -136,7 +136,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
 /// Whether a compositing manager owns `_NET_WM_CM_S<screen>` of `root`'s screen. Only then can the pixels of a
 /// 32-bit window be blended with what is behind it; with none, the server shows its colour channels as they are
 /// and nothing hidden can reach the frame. Any doubt counts as a compositor.
-fn compositor_runs(conn: &impl Connection, root: u32) -> io::Result<bool> {
+pub(crate) fn compositor_runs(conn: &impl Connection, root: u32) -> io::Result<bool> {
     let screen = conn
         .setup()
         .roots

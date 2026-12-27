@@ -156,7 +156,7 @@ impl Trace {
             TaskEvent::Answer { .. } => "answer",
             TaskEvent::Waiting { .. } => "waiting",
             TaskEvent::Approve { .. } => "approval",
-            TaskEvent::Annotate { .. } => return,
+            TaskEvent::Annotate { .. } | TaskEvent::Pointer { .. } => return,
             TaskEvent::End(e) => match e.kind {
                 crate::task::EndKind::Partial => "partial",
                 crate::task::EndKind::Stopped => "stopped",
@@ -580,6 +580,10 @@ pub enum VoiceEvent {
     Annotate {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
+    },
+    /// Highdive's own pointer, for the Qt overlay.
+    Pointer {
+        cue: crate::overlay::Cue,
     },
     Open {
         page: Page,
@@ -1006,7 +1010,10 @@ impl VoiceBus {
                 {
                     speech.say(Some(clip(text)));
                 }
-                if !matches!(event, TaskEvent::Annotate { .. }) {
+                if !matches!(
+                    event,
+                    TaskEvent::Annotate { .. } | TaskEvent::Pointer { .. }
+                ) {
                     let mut line = serde_json::to_vec(&event)?;
                     line.push(b'\n');
                     timeout(Duration::from_secs(2), writer.write_all(&line)).await??;
@@ -1045,6 +1052,10 @@ impl VoiceBus {
                     shapes: shapes.clone(),
                     seconds: *seconds,
                 });
+                return;
+            }
+            TaskEvent::Pointer { cue } => {
+                let _ = self.tx.send(VoiceEvent::Pointer { cue: *cue });
                 return;
             }
             TaskEvent::Call { text }
@@ -1763,6 +1774,17 @@ mod tests {
             seconds: 60,
         };
         assert!(full.frame().is_ok());
+        // Our pointer goes the same way.
+        let cue = crate::overlay::Cue::Point {
+            x: -1920,
+            y: 7,
+            ms: 180,
+            click: true,
+        };
+        bus.show(&TaskEvent::Pointer { cue });
+        let sent = bar.recv().await.unwrap();
+        assert!(matches!(sent, VoiceEvent::Pointer { cue: c } if c == cue));
+        assert!(sent.frame().is_ok());
     }
 
     fn bus() -> Arc<VoiceBus> {
