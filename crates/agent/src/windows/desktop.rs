@@ -181,9 +181,7 @@ impl WindowsDesktop {
         while self.win32.focused().is_none() && Instant::now() < end {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        if !local {
-            self.pointer.settle().await;
-        }
+        self.pointer.settle().await;
         let mut tries = 3;
         let (model, scene): (ModelFrame, Scene) = loop {
             let front = self.front()?;

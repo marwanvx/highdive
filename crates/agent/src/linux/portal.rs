@@ -524,9 +524,7 @@ impl<S: SceneSource> PortalDesktop<S> {
         marks: Vec<(u32, Bounds)>,
         local: bool,
     ) -> io::Result<(View, FrameTarget)> {
-        if !local {
-            self.pointer.settle().await;
-        }
+        self.pointer.settle().await;
         let trail = self.pointer.masks().to_vec();
         // Owned handles only: a closure borrowing self would not satisfy the Send future of the trait.
         let seen = Arc::new(Mutex::new(None));

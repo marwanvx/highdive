@@ -461,12 +461,12 @@ pub fn pointing(authorized: Authorized) -> io::Result<Cue> {
 }
 
 /// How long a renderer is given to take the pointer off the screen before a picture.
-const HIDE: Duration = Duration::from_millis(50);
+pub(crate) const HIDE: Duration = Duration::from_millis(50);
 
 /// What an adapter keeps about Highdive's own pointer. The samples that only detect change mask
 /// every place of its last move, the same in each of them, so its glide is never taken for the app
 /// reacting. Pictures for the model hide it instead: a mask would black out what was just operated.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Trail {
     at: Option<(i32, i32)>,
     boxes: Vec<Rect>,
@@ -499,9 +499,13 @@ impl Trail {
         }
     }
 
-    /// What a change-detection sample masks, in global logical pixels.
+    /// What a change-detection sample masks, in global logical pixels. Nothing while the pointer is
+    /// hidden: that sample is clean.
     pub fn masks(&self) -> &[Rect] {
-        &self.boxes
+        match self.hidden {
+            Some(_) => &[],
+            None => &self.boxes,
+        }
     }
 
     /// Wait out what is left of the time a hidden pointer needs to leave the screen.

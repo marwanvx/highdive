@@ -3296,3 +3296,17 @@ fn a_key_reads_as_its_keycap() {
         assert_eq!(key_label(key), want, "{key}");
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn our_pointer_is_not_taken_for_something_covering_the_next_step() {
+    // Two clicks on one spot, with something light there that a mask would turn black.
+    let steps: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(
+        r#"[{"op":"click","at":{"x":700,"y":500}},{"op":"click","at":{"x":700,"y":500}},{"op":"click","at":{"x":700,"y":500}}]"#,
+    )
+    .unwrap();
+    let (mut t, s) = tools(true);
+    *s.fixture.lock().unwrap() = Some(flat(Some((700, 500))));
+    t.frame().await.unwrap();
+    let r = t.group("1", &steps).await;
+    assert!(r.ok && r.text.starts_with("Ran 3 of 3"), "{}", r.text);
+}

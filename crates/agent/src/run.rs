@@ -1834,6 +1834,14 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
+    /// A sample with Highdive's own pointer off the screen, and so without the mask of its way.
+    async fn clean_sample(&mut self) -> Option<Image> {
+        self.hide_own_pointer(true).await;
+        let sample = self.baseline().await;
+        self.hide_own_pointer(false).await;
+        sample
+    }
+
     async fn ocr(&mut self, area: Area) -> Option<String> {
         self.observe().await.ok()?;
         // The pointer rests on what was just operated, which may be what is read.

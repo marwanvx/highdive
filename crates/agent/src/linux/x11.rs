@@ -70,9 +70,7 @@ impl X11Desktop {
     }
 
     async fn grab(&mut self, model_target: bool) -> io::Result<(FrameTarget, Image)> {
-        if model_target {
-            self.pointer.settle().await;
-        }
+        self.pointer.settle().await;
         let generation = self.x11.layout()?.generation();
         let mut scene = self.x11.model_scene(generation)?;
         // The focused window is the frame, so that no part of the picture is spent on black.

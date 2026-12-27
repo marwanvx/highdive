@@ -48,6 +48,8 @@ pub(crate) struct Shared {
     pub pointer: Arc<Mutex<Option<(f64, f64)>>>,
     /// The overlay draws, then answers with an error (a call that timed out after it took effect).
     pub draw_fails: Arc<Mutex<bool>>,
+    /// Masks our pointer's way out of samples, as the real adapters do.
+    pub trail: Arc<Mutex<crate::desktop::Trail>>,
     pub fixture: Arc<Mutex<Option<Image>>>,
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
@@ -147,6 +149,52 @@ pub(crate) struct Fake {
     shown: Option<u64>,
 }
 
+impl Fake {
+    async fn screen_sample(&mut self) -> io::Result<Image> {
+        wait_for_sample(&self.shared.peek_delays).await;
+        if *self.shared.quiet.lock().unwrap() {
+            return Err(highdive_desktop::capture::filter::denied(
+                "acquisition_timeout",
+            ));
+        }
+        if let Some(image) = self.shared.fixture.lock().unwrap().as_ref() {
+            return Ok(image.clone());
+        }
+        {
+            let mut left = self.shared.animating.lock().unwrap();
+            if *left > 0 {
+                *left -= 1;
+                let mut tint = self.shared.tint.lock().unwrap();
+                *tint = tint.wrapping_add(40);
+            }
+        }
+        // Input shifts the whole screen; the tint only the right part, so a test can change either.
+        let shift = self.shared.screen.lock().unwrap().wrapping_mul(50);
+        let tint = shift.wrapping_add(*self.shared.tint.lock().unwrap());
+        let left = 7u8.wrapping_add(shift);
+        // Drawn once per look: a debug build takes longer than the settle cap to draw it anew.
+        static DRAWN: std::sync::LazyLock<Mutex<std::collections::HashMap<(u8, u8), Image>>> =
+            std::sync::LazyLock::new(Default::default);
+        let image = DRAWN
+            .lock()
+            .unwrap()
+            .entry((left, tint))
+            .or_insert_with(|| Image {
+                width: 1280,
+                height: 720,
+                bgr: (0..720u32)
+                    .flat_map(|y| {
+                        (0..1280u32).flat_map(move |x| {
+                            [x as u8, y as u8, if x >= 600 { tint } else { left }]
+                        })
+                    })
+                    .collect(),
+            })
+            .clone();
+        Ok(image)
+    }
+}
+
 impl Desktop for Fake {
     type FrameTarget = Option<u64>;
 
@@ -216,49 +264,33 @@ impl Desktop for Fake {
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
-        wait_for_sample(&self.shared.peek_delays).await;
-        if *self.shared.quiet.lock().unwrap() {
-            return Err(highdive_desktop::capture::filter::denied(
-                "acquisition_timeout",
-            ));
-        }
-        if let Some(image) = self.shared.fixture.lock().unwrap().as_ref() {
-            return Ok(image.clone());
-        }
-        {
-            let mut left = self.shared.animating.lock().unwrap();
-            if *left > 0 {
-                *left -= 1;
-                let mut tint = self.shared.tint.lock().unwrap();
-                *tint = tint.wrapping_add(40);
+        let trail = self.shared.trail.lock().unwrap().clone();
+        trail.settle().await;
+        let mut image = self.screen_sample().await?;
+        // Where a point of the frame is on screen, to mask the pointer's way as the adapters do.
+        let Some(shown) = self.shown else {
+            return Ok(image);
+        };
+        let layout = self.shared.layout.lock().unwrap();
+        let at = |x, y| layout.to_logical(&ModelPoint::new(shown, 0, x, y));
+        let (Ok(a), Ok(b)) = (at(0., 0.), at(100., 100.)) else {
+            return Ok(image);
+        };
+        let (sx, sy) = ((b.0 - a.0) / 100., (b.1 - a.1) / 100.);
+        for r in trail.masks() {
+            let span = |from: i32, len: i32, origin: f64, scale: f64, max: u32| {
+                let to = |v: i32| (((f64::from(v) - origin) / scale).max(0.) as u32).min(max);
+                to(from)..to(from + len)
+            };
+            for y in span(r.y, r.height, a.1, sy, image.height) {
+                for x in span(r.x, r.width, a.0, sx, image.width) {
+                    let i = ((y * image.width + x) * 3) as usize;
+                    image.bgr[i..i + 3].fill(0);
+                }
             }
         }
-        // Input shifts the whole screen; the tint only the right part, so a test can change either.
-        let shift = self.shared.screen.lock().unwrap().wrapping_mul(50);
-        let tint = shift.wrapping_add(*self.shared.tint.lock().unwrap());
-        let left = 7u8.wrapping_add(shift);
-        // Drawn once per look: a debug build takes longer than the settle cap to draw it anew.
-        static DRAWN: std::sync::LazyLock<Mutex<std::collections::HashMap<(u8, u8), Image>>> =
-            std::sync::LazyLock::new(Default::default);
-        let image = DRAWN
-            .lock()
-            .unwrap()
-            .entry((left, tint))
-            .or_insert_with(|| Image {
-                width: 1280,
-                height: 720,
-                bgr: (0..720u32)
-                    .flat_map(|y| {
-                        (0..1280u32).flat_map(move |x| {
-                            [x as u8, y as u8, if x >= 600 { tint } else { left }]
-                        })
-                    })
-                    .collect(),
-            })
-            .clone();
         Ok(image)
     }
-
     async fn focused_control(&mut self, _: u64) -> Option<highdive_core::action::Element> {
         wait_for_sample(&self.shared.focus_read_delays).await;
         if let Some(id) = self.shared.focus_moves_during_read.lock().unwrap().take() {
@@ -391,6 +423,11 @@ impl Desktop for Fake {
         let Cue::Point { x, y, ms, click } = crate::desktop::pointing(authorized)? else {
             unreachable!("only a point is authorized");
         };
+        self.shared
+            .trail
+            .lock()
+            .unwrap()
+            .cue(Cue::Point { x, y, ms, click });
         self.shared.own_pointer.lock().unwrap().push(format!(
             "point {x},{y} {ms}ms{}",
             if click { " click" } else { "" }
@@ -403,10 +440,16 @@ impl Desktop for Fake {
 
     async fn hide_pointer(&mut self, hidden: bool) {
         let cue = if hidden { "hide" } else { "show" };
+        self.shared
+            .trail
+            .lock()
+            .unwrap()
+            .cue(Cue::Hide { on: hidden });
         self.shared.own_pointer.lock().unwrap().push(cue.into());
     }
 
     async fn remove_pointer(&mut self) {
+        self.shared.trail.lock().unwrap().cue(Cue::Gone);
         self.shared.own_pointer.lock().unwrap().push("gone".into());
     }
 

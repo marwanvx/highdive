@@ -230,7 +230,7 @@ impl<D: Desktop> Tools<D> {
         let mut said = Vec::with_capacity(calls.len());
         for (_, call) in calls {
             if *first {
-                footing.seen = self.baseline().await;
+                footing.seen = self.clean_sample().await;
             }
             self.ready(&call, footing, *first)
                 .await
