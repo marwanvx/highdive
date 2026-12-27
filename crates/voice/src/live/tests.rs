@@ -371,7 +371,7 @@ async fn look_needs_a_socket_that_takes_pictures() {
     let mut rig = start(Opts::default());
     rig.send(Event::Ready).await;
     rig.call("look", json!({})).await;
-    assert_eq!(rig.result().await.0, false);
+    assert!(!rig.result().await.0);
     rig.end().await;
 }
 
