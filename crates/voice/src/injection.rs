@@ -35,7 +35,6 @@ fn fake() -> (Recognizer, Arc<AtomicUsize>) {
     let finished = Arc::new(AtomicUsize::new(0));
     let engine = Recognizer {
         engine: Box::new(Fake(finished.clone())),
-        decode_cost: None,
         partial: None,
         hints: Default::default(),
     };
@@ -331,7 +330,7 @@ fn push_to_talk_keeps_the_onset_during_a_slow_connection() {
     let mut out = Vec::new();
     pipeline(inputs, Mode::Live, Turns::default(), |rx| {
         wait_for(&produced);
-        engine.decode(rx, false, |f| {
+        engine.decode(rx, |f| {
             out.push(f);
             Ok(())
         })
@@ -369,7 +368,7 @@ fn overflow_spoils_one_command_and_listening_goes_on() {
     let mut out = Vec::new();
     pipeline(inputs, Mode::Live, open(), |rx| {
         wait_for(&produced);
-        engine.decode(rx, false, |f| {
+        engine.decode(rx, |f| {
             out.push(f);
             Ok(())
         })
@@ -501,7 +500,6 @@ fn cloud_partials_are_independent_of_previous_turn_latency() {
     }
     let (mut engine, _) = fake();
     engine.engine = Box::new(Cloud);
-    engine.decode_cost = Some(Duration::from_secs(8));
     let updates = Arc::new(AtomicUsize::new(0));
     let count = updates.clone();
     engine.on_partial(move |_, _| {

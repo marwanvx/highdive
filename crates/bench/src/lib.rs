@@ -104,13 +104,19 @@ fn machine() {
 
 pub fn run() -> Result<()> {
     machine();
-    let mut engine = Recognizer::installed()?
-        .then(Recognizer::load)
-        .transpose()?;
+    // The local model in the settings, when there is one that loads; the clips are English.
+    let settings = highdive_core::voice_settings()?;
+    let mut engine = Recognizer::local(
+        &settings.model,
+        &settings.whisper_model,
+        &settings.gguf_model,
+        "en",
+    )
+    .ok();
     println!(
         "English replay (unpaced WAVs, {})",
         if engine.is_some() {
-            "Moonshine"
+            "your speech model"
         } else {
             "recorded transcripts"
         }
@@ -148,7 +154,7 @@ pub fn run() -> Result<()> {
     if engine.is_some() {
         println!("English transcription accuracy: {transcripts}/{total}");
     } else {
-        println!("English transcription accuracy: unavailable (Moonshine missing)");
+        println!("English transcription accuracy: unavailable (no local speech model)");
     }
     println!("English gate + routing accuracy: {routed}/{total} (one final, left for the agent)");
     println!(
@@ -169,7 +175,6 @@ pub fn run() -> Result<()> {
 }
 
 pub mod budgets;
-pub mod recommend;
 
 #[cfg(test)]
 mod tests {

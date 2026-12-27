@@ -62,7 +62,7 @@ impl Recognizer {
         let ready = || (feedback.borrow_mut())(TalkFeedback::Level(0));
         // Its audio thread may be waiting to report a second error, so it is not joined here.
         let close = |stream: cpal::Stream| drop(thread::spawn(move || drop(stream)));
-        let inputs = follow(rx, PATIENCE, open, close, ready);
+        let inputs = follow(rx, PATIENCE, IDLE, open, close, ready);
         let mut hook = |event| (feedback.borrow_mut())(event);
         self.run(inputs, Mode::Microphone(&mut hook), false, emit)
     }
@@ -104,6 +104,12 @@ impl Engine for Deferred {
         }
         self.engine.as_mut().ok_or("no speech model")?.begin()
     }
+
+    fn release(&mut self) {
+        if let Some(engine) = &mut self.engine {
+            engine.release();
+        }
+    }
 }
 
 fn forward(controls: Receiver<Control>, tx: SyncSender<Item>, lost: Arc<AtomicBool>) {
@@ -116,6 +122,9 @@ fn forward(controls: Receiver<Control>, tx: SyncSender<Item>, lost: Arc<AtomicBo
         let _ = queue_control(&tx, &lost, Control::Lost);
     });
 }
+
+/// A loaded model is freed after this long with the microphone closed.
+const IDLE: Duration = Duration::from_secs(600);
 
 /// How long a stream may send nothing at all. WASAPI delivers silence too, so this only passes
 /// when a stream is dead; ALSA keeps its own errors.
@@ -193,19 +202,26 @@ fn moved(kind: ErrorKind) -> bool {
 fn follow<S>(
     rx: Receiver<Item>,
     patience: Duration,
+    idle: Duration,
     mut open: impl FnMut() -> Result<S>,
     mut close: impl FnMut(S),
     mut ready: impl FnMut(),
 ) -> impl Iterator<Item = Result<Input>> {
     let (mut key, mut mic) = (false, false);
     let mut stream = None;
+    // The device was open since the last time it was said to be long closed.
+    let mut used = false;
     std::iter::from_fn(move || {
-        let patience = if stream.is_some() {
-            patience
-        } else {
-            Duration::MAX
+        let patience = match &stream {
+            Some(_) => patience,
+            None if used => idle,
+            None => Duration::MAX,
         };
         let item = match rx.recv_timeout(patience) {
+            Err(RecvTimeoutError::Timeout) if stream.is_none() => {
+                used = false;
+                return Some(Ok(Input::Idle));
+            }
             Ok(Err(error)) if moved(error.kind()) => {
                 if let Some(old) = stream.take() {
                     close(old);
@@ -220,7 +236,7 @@ fn follow<S>(
             Ok(Input::Key(down)) => key = *down,
             Ok(Input::Open(on)) => mic = *on,
             Ok(Input::Cancel) => key = false,
-            Ok(Input::Frame(_) | Input::Gap) => {}
+            Ok(Input::Frame(_) | Input::Gap | Input::Idle) => {}
             Err(_) => return Some(item),
         }
         if !(key || mic) {
@@ -229,7 +245,10 @@ fn follow<S>(
             }
         } else if stream.is_none() {
             match open() {
-                Ok(new) => stream = Some(new),
+                Ok(new) => {
+                    stream = Some(new);
+                    used = true;
+                }
                 Err(error) => return Some(Err(error)),
             }
             ready();
@@ -398,6 +417,7 @@ fn a_moved_device_is_reopened_on_windows_and_a_dead_stream_ends_listening() {
     let mut inputs = follow(
         rx,
         Duration::from_millis(20),
+        Duration::MAX,
         || {
             opened.set(opened.get() + 1);
             Ok(())
@@ -434,6 +454,7 @@ mod lifecycle {
         let (open, opened) = (Cell::new(false), Cell::new(0));
         let inputs = follow(
             rx,
+            Duration::MAX,
             Duration::MAX,
             || {
                 open.set(true);
@@ -500,6 +521,7 @@ mod lifecycle {
         let mut steps = steps.iter();
         let mut inputs = follow(
             rx,
+            Duration::MAX,
             Duration::MAX,
             || {
                 *open.lock().unwrap() = true;
@@ -570,6 +592,53 @@ mod lifecycle {
             MIC_ON, Say, PRESS, Say, RELEASE, Say, MIC_OFF, PRESS, Say, RELEASE,
         ];
         assert_eq!(session(&mut fake(), &steps), 4);
+    }
+
+    /// Counts how often it was freed.
+    struct Held(Arc<std::sync::atomic::AtomicUsize>);
+    impl Engine for Held {
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            Ok(Box::new(Fake))
+        }
+        fn release(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_model_is_freed_once_the_microphone_has_long_been_closed() {
+        let freed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = freed.clone();
+        let (mut engine, _warm) =
+            Recognizer::deferred(move || Ok(Recognizer::around(Box::new(Held(count)))));
+        // Loaded, as after a first request.
+        drop(engine.engine.begin().unwrap());
+        let (tx, rx) = sync_channel(64);
+        let mut inputs = follow(
+            rx,
+            Duration::MAX,
+            Duration::from_millis(50),
+            || Ok(()),
+            |()| {},
+            || {},
+        );
+        let user = thread::spawn(move || {
+            for input in [Input::Key(true), Input::Key(false)] {
+                tx.send(Ok(input)).unwrap();
+            }
+            thread::sleep(Duration::from_millis(300));
+        });
+        let mut said = 0;
+        let paced = std::iter::from_fn(|| {
+            let item = inputs.next()?;
+            said += usize::from(matches!(item, Ok(Input::Idle)));
+            Some(item)
+        });
+        engine
+            .run(paced, Mode::Microphone(&mut |_| {}), false, |_| Ok(()))
+            .unwrap();
+        user.join().unwrap();
+        assert_eq!((said, freed.load(Ordering::SeqCst)), (1, 1));
     }
 
     #[test]

@@ -4,13 +4,11 @@ use std::time::Instant;
 
 const COMMANDS: [&str; 2] = ["scroll down", "open the folder and show me the report"];
 
-/// Fetch the engines the tests below read, through Highdive's own pinned downloader. CI only.
+/// Fetch the engine the tests below read, through Highdive's own pinned downloader. CI only.
 #[test]
-#[ignore = "downloads about 350 MB into the XDG or AppData folders"]
+#[ignore = "downloads about 70 MB into the XDG or AppData folders"]
 fn download_the_engines() {
     let mut report = |_: &str, _: u64, _: u64| {};
-    crate::library::download(&mut report).unwrap();
-    crate::models::download("medium", "en", &mut report).unwrap();
     crate::whisper::download("base", &mut report).unwrap();
 }
 
@@ -34,57 +32,6 @@ fn whisper_hears_the_english_commands() {
 fn normalized(text: &str) -> String {
     text.to_lowercase()
         .replace(|c: char| c.is_ascii_punctuation(), "")
-}
-
-#[test]
-fn english_commands() {
-    if !Recognizer::installed().unwrap() {
-        eprintln!("skipping English replay: missing Moonshine library or model");
-        return;
-    }
-    let mut engine = Recognizer::load().unwrap();
-    let mut errors = vec![];
-    for (i, expected) in COMMANDS.iter().enumerate() {
-        let file = format!("tests/fixtures/en{i}.wav");
-        let path = Path::new(&file);
-        let results = engine.transcribe(path).unwrap();
-        assert_eq!(results.len(), 1, "en{i}");
-        let gated = &results[0];
-        // Clean speech must never be mistaken for a garble.
-        assert!(gated.confident && !gated.incomplete, "en{i}");
-
-        // Measure the full WAV separately because the gate can close before EOF.
-        let audio = hound::WavReader::open(path)
-            .unwrap()
-            .samples::<i16>()
-            .map(|x| x.unwrap() as f32 / 32768.)
-            .collect::<Vec<_>>();
-        let mut stream = engine.engine.begin().unwrap();
-        let mut chunks = audio.chunks(1600).peekable();
-        let mut count = 0;
-        while let Some(chunk) = chunks.next() {
-            stream.feed(chunk).unwrap();
-            count += 1;
-            if count % 5 == 0 && chunks.peek().is_some() {
-                stream.update().unwrap();
-            }
-        }
-        let start = Instant::now();
-        let full = stream.finish().unwrap();
-        eprintln!(
-            "en{i} gated {:?} {:.2?}, EOF {:?} {:.2?}",
-            gated.text,
-            gated.latency,
-            full,
-            start.elapsed()
-        );
-        for text in [&gated.text, &full] {
-            if normalized(text) != *expected {
-                errors.push((i, text.clone()));
-            }
-        }
-    }
-    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]
@@ -112,37 +59,6 @@ fn mid_sentence_pause() {
         }
     }
     assert_eq!(events, [super::Event::Onset, super::Event::EndOfSpeech]);
-}
-
-#[test]
-#[ignore = "requires Moonshine and real-time playback"]
-fn paced_commands() {
-    let mut engine = Recognizer::load().unwrap();
-    for (i, expected) in COMMANDS.iter().enumerate() {
-        let file = format!("tests/fixtures/en{i}.wav");
-        let mut finals = 0;
-        engine
-            .replay(Path::new(&file), |result| {
-                let elapsed = result.speech_end.elapsed();
-                finals += 1;
-                eprintln!(
-                    "en{i} finish {:.2?}, including pause {:.1} ms {:?}",
-                    result.latency,
-                    elapsed.as_secs_f64() * 1000.,
-                    result.text
-                );
-                assert_eq!(
-                    result
-                        .text
-                        .to_lowercase()
-                        .replace(|c: char| c.is_ascii_punctuation(), ""),
-                    *expected
-                );
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(finals, 1);
-    }
 }
 
 #[test]
@@ -227,127 +143,7 @@ fn paced_endpoint_excludes_silence_even_when_producer_is_late() {
 }
 
 #[test]
-fn skips_late_or_expensive_partials_and_recovers() {
-    use super::{FRAME_TIME as frame, update_due};
-    const ZERO: std::time::Duration = std::time::Duration::ZERO;
-    for (count, quiet) in [(64, 0), (65, 4), (73, 12), (81, 20)] {
-        assert!(!update_due(count, quiet, frame, ZERO));
-        assert!(!update_due(count, quiet, ZERO, frame * 21));
-        assert!(update_due(count, quiet, ZERO, ZERO));
-    }
-    assert!(!update_due(81, 20, ZERO, frame));
-    assert!(!update_due(10, 0, ZERO, ZERO));
-}
-
-#[test]
-#[ignore = "paced local inference with CPU contention"]
-fn loaded_finals() {
-    use super::{FRAME_TIME, PAUSE};
-    let test = std::thread::spawn(|| {
-        let mut failures = vec![];
-        let mut tested = 0;
-        for model in ["tiny", "small", "medium", "whisper"] {
-            if model == "whisper" && std::env::var_os("HIGHDIVE_WHISPER_CLI").is_none()
-                || model != "whisper" && !Recognizer::has_model(model, "en").unwrap()
-            {
-                eprintln!("missing {model}");
-                continue;
-            }
-            let mut engine = if model == "whisper" {
-                Recognizer::whisper("base", "en")
-            } else {
-                Recognizer::with_model(model, "en")
-            }
-            .unwrap();
-            tested += 1;
-            for _ in 0..2 {
-                let mut count = 0;
-                engine
-                    .replay(Path::new("tests/fixtures/en0.wav"), |r| {
-                        let elapsed = r.speech_end.elapsed();
-                        let excess = elapsed.saturating_sub(FRAME_TIME * PAUSE as u32 + r.latency);
-                        eprintln!(
-                            "{model} total {elapsed:.2?} finish {:.2?} extra {excess:.2?} {}",
-                            r.latency, r.text
-                        );
-                        // Keep scheduler jitter separate from whole frames of backlog.
-                        if excess >= FRAME_TIME {
-                            failures.push(model);
-                        }
-                        count += 1;
-                        Ok(())
-                    })
-                    .unwrap();
-                assert_eq!(count, 1);
-            }
-        }
-        assert!(tested > 0);
-        assert!(failures.is_empty(), "{failures:?}");
-    });
-    std::thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| {
-                while !test.is_finished() {
-                    std::hint::spin_loop()
-                }
-            });
-        }
-    });
-    test.join().unwrap();
-}
-
-#[test]
-fn overdue_audio_reaches_one_final_without_partial_work() {
-    struct Mock(usize);
-    impl super::Engine for Mock {
-        fn begin(&mut self) -> super::Result<Box<dyn super::Utterance + '_>> {
-            Ok(Box::new(Mock(0)))
-        }
-    }
-    impl super::Utterance for Mock {
-        fn feed(&mut self, audio: &[f32]) -> super::Result<()> {
-            assert_eq!(audio[0], self.0 as f32);
-            self.0 += 1;
-            Ok(())
-        }
-        fn update(&mut self) -> super::Result<String> {
-            panic!("updated a stale frame")
-        }
-        fn finish(self: Box<Self>) -> super::Result<String> {
-            Ok(self.0.to_string())
-        }
-    }
-    let mut engine = Recognizer {
-        engine: Box::new(Mock(0)),
-        decode_cost: Some(std::time::Duration::ZERO),
-        partial: None,
-        hints: Default::default(),
-    };
-    let (tx, rx) = std::sync::mpsc::channel();
-    let end = Instant::now() - std::time::Duration::from_secs(2);
-    for n in 0..64 + super::PAUSE {
-        tx.send(Some(super::Packet {
-            frame: [n as f32; super::FRAME_SIZE],
-            quiet: n.saturating_sub(63),
-            ..super::Packet::marker(super::Kind::Audio, end, 1)
-        }))
-        .unwrap();
-    }
-    tx.send(Some(super::Packet::marker(super::Kind::End, end, 1)))
-        .unwrap();
-    tx.send(None).unwrap();
-    let mut finals = Vec::new();
-    engine
-        .decode(rx, true, |r| {
-            finals.push(r.text);
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(finals, [(64 + super::PAUSE).to_string()]);
-}
-
-#[test]
-fn partial_text_reaches_the_listener_before_the_final() {
+fn a_local_models_early_text_is_the_final_unless_voice_follows() {
     struct Mock;
     impl super::Engine for Mock {
         fn begin(&mut self) -> super::Result<Box<dyn super::Utterance + '_>> {
@@ -362,73 +158,45 @@ fn partial_text_reaches_the_listener_before_the_final() {
             Ok("stop".into())
         }
         fn finish(self: Box<Self>) -> super::Result<String> {
-            Ok("stop".into())
+            Ok("stop the music".into())
         }
     }
-    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let mut engine = Recognizer {
-        engine: Box::new(Mock),
-        decode_cost: None,
-        partial: None,
-        hints: Default::default(),
-    };
-    let seen = log.clone();
-    engine.on_partial(move |text, _| seen.lock().unwrap().push(format!("partial {text}")));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let end = Instant::now();
-    for quiet in 0..=super::PAUSE {
-        tx.send(Some(super::Packet {
-            quiet,
-            ..super::Packet::marker(super::Kind::Audio, end, 1)
-        }))
-        .unwrap();
-    }
-    tx.send(Some(super::Packet::marker(super::Kind::End, end, 1)))
-        .unwrap();
-    tx.send(None).unwrap();
-    let seen = log.clone();
-    engine
-        .decode(rx, false, |r| {
-            seen.lock().unwrap().push(format!("final {}", r.text));
-            Ok(())
-        })
-        .unwrap();
-    // The decoder is asked at 4, 12 and 20 quiet frames; the final comes last.
-    assert_eq!(
-        *log.lock().unwrap(),
-        ["partial stop", "partial stop", "partial stop", "final stop"]
-    );
-}
-
-/// End of speech to the first partial and to the final, for a stop reflex to count on. Run with
-/// `HIGHDIVE_MOONSHINE_EN=tiny cargo test -p highdive-voice partials_vs_final -- --ignored --nocapture`.
-#[test]
-#[ignore = "needs the Moonshine library and models; paced, so it takes a few seconds"]
-fn partials_vs_final() {
-    let mut engine = Recognizer::load()
-        .expect("the requested partial/final timing diagnostic needs an installed English model");
-    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let seen = log.clone();
-    engine.on_partial(move |text, end| {
-        seen.lock()
-            .unwrap()
-            .push(format!("partial {text:?} {:.0?}", end.elapsed()))
-    });
-    for i in [0, 1, 0, 1, 0] {
+    for (resumes, expected) in [
+        (false, ["partial stop", "final stop"]),
+        (true, ["partial stop", "final stop the music"]),
+    ] {
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut engine = Recognizer::around(Box::new(Mock));
         let seen = log.clone();
-        seen.lock().unwrap().push(format!("--- en{i}"));
+        engine.on_partial(move |text, _| seen.lock().unwrap().push(format!("partial {text}")));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let end = Instant::now();
+        let audio = |quiet, voiced| super::Packet {
+            quiet,
+            voiced,
+            ..super::Packet::marker(super::Kind::Audio, end, 1)
+        };
+        for quiet in 0..=super::EARLY {
+            tx.send(Some(audio(quiet, quiet == 0))).unwrap();
+        }
+        if resumes {
+            // More voice than a short utterance has, so it is not decoded early again.
+            for _ in 0..100 {
+                tx.send(Some(audio(0, true))).unwrap();
+            }
+        }
+        tx.send(Some(super::Packet::marker(super::Kind::End, end, 1)))
+            .unwrap();
+        tx.send(None).unwrap();
+        let seen = log.clone();
         engine
-            .replay(Path::new(&format!("tests/fixtures/en{i}.wav")), move |r| {
-                seen.lock().unwrap().push(format!(
-                    "final {:?} {:.0?}",
-                    r.text,
-                    r.speech_end.elapsed()
-                ));
+            .decode(rx, |r| {
+                seen.lock().unwrap().push(format!("final {}", r.text));
                 Ok(())
             })
             .unwrap();
+        assert_eq!(*log.lock().unwrap(), expected, "resumes={resumes}");
     }
-    eprintln!("{}", log.lock().unwrap().join("\n"));
 }
 
 /// Turns of speech that end as `texts` say, one after the other.
@@ -478,7 +246,7 @@ fn sent_for(texts: &[&'static str], gap: std::time::Duration) -> Vec<(String, bo
     });
     let mut finals = Vec::new();
     engine
-        .decode(rx, false, |r| {
+        .decode(rx, |r| {
             let waited = r.speech_end.elapsed() >= super::FRAME_TIME * 100;
             finals.push((r.text, waited));
             Ok(())

@@ -74,11 +74,12 @@ fn recognizer(
             Box::new(|| {}),
         ));
     }
-    let (model, whisper) = (settings.model, settings.whisper_model);
-    let load = move || match model.as_str() {
-        "whisper" => highdive_voice::Recognizer::whisper(&whisper, &language),
-        _ => highdive_voice::Recognizer::configured(&model, &language),
-    };
+    // Said when listening starts, not at the first words: the engine of this setting is gone.
+    if matches!(settings.model.as_str(), "tiny" | "small" | "medium") {
+        return Err(highdive_voice::RETIRED.into());
+    }
+    let (model, whisper, gguf) = (settings.model, settings.whisper_model, settings.gguf_model);
+    let load = move || highdive_voice::Recognizer::local(&model, &whisper, &gguf, &language);
     if !live {
         return Ok((load()?, settings.talk_hotkey, Box::new(|| {})));
     }
@@ -434,7 +435,6 @@ fn main() -> ExitCode {
         {
             setup::ocr(rest.first().and_then(|l| l.to_str()), json)
         }
-        [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(json),
         [cmd, mode, action, rest @ ..]
             if cmd == "setup"
                 && mode == "update"
@@ -457,7 +457,7 @@ fn main() -> ExitCode {
         [cmd, mode, action, size]
             if cmd == "setup" && mode == "whisper" && action == "download" =>
         {
-            setup::whisper(size.to_str().unwrap_or_default(), json)
+            setup::whisper_download(size.to_str().unwrap_or_default(), json)
         }
         [cmd, mode, action, rest @ ..]
             if cmd == "setup"
@@ -469,7 +469,23 @@ fn main() -> ExitCode {
         }
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
-        [cmd, mode] if cmd == "setup" && mode == "voice" => highdive_bench::recommend::run(),
+        [cmd, mode] if cmd == "setup" && mode == "voice" => setup::try_model(None),
+        [cmd, mode, action, kind, model]
+            if cmd == "setup" && mode == "voice" && action == "try" =>
+        {
+            match model.to_str() {
+                Some(model) => setup::try_model(Some((kind.to_str().unwrap_or_default(), model))),
+                None => Err(highdive_voice::SpeechError::ModelPath.into()),
+            }
+        }
+        [cmd, mode, action, rest @ ..]
+            if cmd == "setup"
+                && mode == "voice"
+                && action == "found"
+                && (rest.is_empty() || rest == ["--json"]) =>
+        {
+            setup::found(!rest.is_empty())
+        }
         [cmd, mode, action, model, rest @ ..]
             if cmd == "setup" && mode == "voice" && action == "download" && rest.len() <= 1 =>
         {
@@ -565,7 +581,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice found [--json] | setup voice try <whisper|gguf> <model> | setup voice download <parakeet|engine|tts> [language] | setup whisper download <size> | setup ocr download [language] | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

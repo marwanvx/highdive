@@ -173,6 +173,8 @@ pub(crate) struct Config {
     voice_language: String,
     /// A size from [`WHISPER_SIZES`] or the absolute path of the user's own ggml model.
     whisper_model: String,
+    /// The absolute path of the `.gguf` model that `voice_model = "gguf"` runs, or empty.
+    gguf_model: String,
     voice_activation: String,
     spoken_replies: bool,
     talk_hotkey: String,
@@ -244,6 +246,7 @@ impl Default for Config {
             voice_model: String::new(),
             voice_language: String::new(),
             whisper_model: "base".into(),
+            gguf_model: String::new(),
             voice_activation: "hands-free".into(),
             spoken_replies: true,
             talk_hotkey: "Super+Alt+Space".into(),
@@ -302,9 +305,15 @@ impl Config {
                 "whisper_model must be tiny, base, small, medium, large-v3-turbo or an absolute path",
             ));
         }
+        if !config.gguf_model.is_empty() && !Path::new(&config.gguf_model).is_absolute() {
+            return Err(io::Error::other(
+                "gguf_model must be empty or an absolute path",
+            ));
+        }
+        // The retired Moonshine sizes still load: the listener says to choose again.
         if !matches!(
             config.voice_model.as_str(),
-            "" | "tiny" | "small" | "medium" | "whisper" | "deepgram-flux" | "astra"
+            "" | "tiny" | "small" | "medium" | "whisper" | "gguf" | "deepgram-flux" | "astra"
         ) {
             return Err(io::Error::other(
                 "choose a supported speech model in Settings → Voice and microphone",
@@ -752,6 +761,8 @@ pub struct VoiceSettings {
     pub model: String,
     /// A Whisper size or the path of the user's own model.
     pub whisper_model: String,
+    /// The `.gguf` file that `model = "gguf"` runs; empty when none was chosen.
+    pub gguf_model: String,
     /// `voice_language` as saved: empty means automatic. See `VoiceSettings::language`.
     pub language_setting: String,
     /// The talk key, always available beside the microphone button. `voice_activation` no longer
@@ -764,6 +775,7 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
     let c = load()?;
     Ok(VoiceSettings {
         whisper_model: c.whisper_model,
+        gguf_model: c.gguf_model,
         spoken_replies: c.spoken_replies,
         model: c.voice_model,
         language_setting: c.voice_language,
@@ -775,7 +787,7 @@ pub fn voice_settings() -> io::Result<VoiceSettings> {
 impl VoiceSettings {
     /// The language in effect and why: the choice, the system language, or English.
     pub fn language(&self) -> crate::language::Resolved {
-        crate::language::resolve(&self.language_setting, &self.model)
+        crate::language::resolve(&self.language_setting)
     }
 }
 
@@ -1122,7 +1134,7 @@ mod tests {
         // What 0.2.2 wrote on first start, then saved with a provider, a comment and the switch.
         for on in [false, true] {
             let text = format!(
-                "# mine\nvoice_model = \"\"\nvoice_language = \"\"\nwhisper_model = \"base\"\nvoice_activation = \"hands-free\"\nspoken_replies = true\ntalk_hotkey = \"Super+Alt+Space\"\ntype_hotkey = \"Ctrl+Alt+Return\"\nengine = \"openai\" # chosen\nmodel = \"\"\nbase_url = \"\"\ndaily_spend_cap_cents = -1\ndouble_escape_ms = 600\nspeed = \"faster\"\npointer_speed = \"instant\"\nteach_me = {on} # was here\napprovals = \"dangerous\"\nsubtitle_color = \"#ffffff\"\nsubtitle_background = \"#000000\"\nsubtitle_size = 22\nreply_place = \"\"\nbar_place = \"\"\ncustom_instructions = \"\"\nmemory = false\nshow_guide = false\nupdate_automatically = true\n"
+                "# mine\nvoice_model = \"\"\nvoice_language = \"\"\nwhisper_model = \"base\"\ngguf_model = \"\"\nvoice_activation = \"hands-free\"\nspoken_replies = true\ntalk_hotkey = \"Super+Alt+Space\"\ntype_hotkey = \"Ctrl+Alt+Return\"\nengine = \"openai\" # chosen\nmodel = \"\"\nbase_url = \"\"\ndaily_spend_cap_cents = -1\ndouble_escape_ms = 600\nspeed = \"faster\"\npointer_speed = \"instant\"\nteach_me = {on} # was here\napprovals = \"dangerous\"\nsubtitle_color = \"#ffffff\"\nsubtitle_background = \"#000000\"\nsubtitle_size = 22\nreply_place = \"\"\nbar_place = \"\"\ncustom_instructions = \"\"\nmemory = false\nshow_guide = false\nupdate_automatically = true\n"
             );
             let home = tempfile::tempdir().unwrap();
             fs::create_dir(home.path().join("highdive")).unwrap();
@@ -1139,6 +1151,22 @@ mod tests {
                 change_settings_in(home.path(), &[("teach_me".into(), "true".into())]).is_err()
             );
         }
+    }
+
+    #[test]
+    fn a_retired_speech_model_still_loads_and_a_gguf_path_must_be_absolute() {
+        for old in ["tiny", "small", "medium"] {
+            let config = Config::parse(&format!("voice_model = '{old}'")).unwrap();
+            assert_eq!(config.voice_model, old);
+        }
+        let own = if cfg!(windows) {
+            r"C:\m.gguf"
+        } else {
+            "/m.gguf"
+        };
+        let text = format!("voice_model = 'gguf'\ngguf_model = '{own}'");
+        assert_eq!(Config::parse(&text).unwrap().gguf_model, own);
+        assert!(Config::parse("gguf_model = 'm.gguf'").is_err());
     }
 
     #[test]

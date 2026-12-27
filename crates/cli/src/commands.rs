@@ -596,15 +596,15 @@ mod tests {
 
     #[test]
     fn garbled_clip_through_the_real_model_is_no_command() {
-        if !Recognizer::has_model("tiny", "en").unwrap() {
-            eprintln!("skipping garbled clip: Moonshine tiny is not installed");
+        if Recognizer::whisper("base", "en").is_err() {
+            eprintln!("skipping garbled clip: whisper.cpp and its base model are not installed");
             return;
         }
         let wav = garbled(include_bytes!("../../voice/tests/fixtures/en0.wav"));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("garbled.wav");
         std::fs::write(&path, wav).unwrap();
-        let mut engine = Recognizer::with_model("tiny", "en").unwrap();
+        let mut engine = Recognizer::whisper("base", "en").unwrap();
         for result in engine.transcribe(&path).unwrap() {
             eprintln!(
                 "garbled clip heard {:?} confident={}",

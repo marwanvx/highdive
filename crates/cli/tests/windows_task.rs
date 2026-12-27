@@ -315,7 +315,7 @@ impl Rig {
         std::fs::write(
             config.join("config.toml"),
             format!("engine = \"compatible\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nmodel = \"scripted\"\n\
-                     voice_model = \"tiny\"\nvoice_activation = \"push-to-talk\"\n"),
+                     voice_model = \"whisper\"\nvoice_activation = \"push-to-talk\"\n"),
         )
         .unwrap();
         let mut daemon = Daemon(
