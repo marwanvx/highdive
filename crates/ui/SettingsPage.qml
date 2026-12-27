@@ -28,7 +28,7 @@ Window {
     property string view: ""
     readonly property var titles: ({
         ai: qsTr("AI provider and key"), providers: qsTr("Choose a provider"), voice: qsTr("Voice and microphone"),
-        languages: qsTr("Spoken language"), model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Reply text"),
+        languages: qsTr("Spoken language"), live: qsTr("Live conversation"), model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Reply text"),
         keyboard: qsTr("Keyboard shortcuts"), pointer: qsTr("Highdive's pointer"), permissions: qsTr("Permissions"),
         instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
@@ -94,7 +94,7 @@ Window {
         if (!reduced && from !== to) { slide.from = deeper ? 28 : -28; arrive.restart() }
     }
     function above(of) {
-        return ({ languages: "voice", speech: "voice", ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
+        return ({ languages: "voice", speech: "voice", live: "voice", ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
     }
     function back() {
         if (view === "") visible = false
@@ -134,6 +134,7 @@ Window {
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base", gguf_model: "",
+        live_model: "", live_screen: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
@@ -170,6 +171,7 @@ Window {
     readonly property bool usesKey: chosen && config.engine !== "codex"
     // The core's table of providers, and the chosen one's row.
     property var providers: []
+    property var liveModels: []
     readonly property var provider: providers.find(p => p.id === config.engine) || ({})
     // The user's own server needs an address and may need no key.
     readonly property bool custom: provider.custom === true
@@ -360,6 +362,7 @@ Window {
         }
         // The table never changes, and a new array would build every row again.
         if (providers.length === 0) providers = snapshot.providers
+        liveModels = snapshot.live_models
         config = snapshot.config
         envKey = snapshot.environment_key_name
         environmentKeyInBar = snapshot.environment_key_available
@@ -548,13 +551,19 @@ Window {
     Preferences {
         id: prefs
         onKeyState: function(request, provider, saved, why) {
-            const target = provider === "deepgram" ? voicePage : page
+            const live = livePage.keyFor(request)
+            const target = provider === "deepgram" ? voicePage : live || page
             if (request !== target.activeKeyRequest || (target === page && provider !== page.config.engine)) return
             const changed = target.keyOp === "save" || target.keyOp === "remove"
             target.activeKeyRequest = ""
             target.keyOp = ""
             target.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
             target.keyProblem = why
+            // The AI's own key was saved from the live page.
+            if (live && changed && provider === page.config.engine) {
+                page.keyCheckedFor = ""
+                page.syncKeyState()
+            }
             if (target !== page) return
             if (why === "" && changed) {
                 page.invalidateModels()
@@ -692,6 +701,10 @@ Window {
                 x: page.guide === "" ? 44 : 4
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.guide !== "" && !page.guideDeeper ? page.guideTitles[page.guide] : page.titles[page.view] || ""
+                // A long title in large text shrinks rather than run under the words on the right.
+                width: parent.width - x - 100
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 12
                 color: "#f2f4f8"
                 font.pixelSize: 17
                 font.weight: Font.DemiBold
@@ -869,14 +882,14 @@ Window {
                             onToggled: page.apply({ approvals: asks ? "never" : "dangerous" })
                         }
                         SwitchRow {
-                            visible: page.capped
+                            visible: page.capped || page.config.live_model !== ""
                             title: qsTr("Limit daily spending")
                             hint: checked ? "" : qsTr("Off: Highdive never stops you. Your provider bills what you use.")
                             checked: page.config.daily_spend_cap_cents >= 0
                             onToggled: page.apply({ daily_spend_cap_cents: checked ? "-1" : "500" })
                         }
                         SettingRow {
-                            visible: page.capped && page.config.daily_spend_cap_cents >= 0
+                            visible: (page.capped || page.config.live_model !== "") && page.config.daily_spend_cap_cents >= 0
                             title: qsTr("Daily limit")
                             hint: page.config.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.")
                                 : page.provider.counted ? qsTr("Highdive stops for the day at this amount.")
@@ -939,6 +952,11 @@ Window {
                 }
                 VoiceSettings {
                     id: voicePage
+                    width: parent.width
+                    controller: page
+                }
+                LiveSettings {
+                    id: livePage
                     width: parent.width
                     controller: page
                 }

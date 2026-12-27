@@ -3274,3 +3274,169 @@ fn every_settings_page_is_drawn() {
         }
     }
 }
+
+/// The listener, the connection check and what the voice page asks, as one stub `highdive`.
+fn live_stub() -> String {
+    VOICE_STUB.replacen(
+        "case \"$*\" in\n",
+        r#"case "$*" in
+"listen --bar") while read -r line; do echo "$line" >> "$D/lines"; done ;;
+"setup live-check --json-progress")
+    if [ -e "$D/fail" ]; then echo "highdive: Google rejected the key. Check it under Model in Settings." >&2; exit 1; fi ;;
+"#,
+        1,
+    )
+}
+
+fn live(ui: &mut Ui, state: &str, text: &str, screen: bool) {
+    ui.send(&VoiceEvent::Live {
+        state: state.into(),
+        text: text.into(),
+        screen,
+    });
+}
+
+const LARGE_TEXT: &str = "[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n";
+
+/// From the home page: to the voice page, then to its last row, live conversation, and into its list.
+fn walk_live_settings(ui: &mut Ui, dir: &std::path::Path, prefix: &str) {
+    let (c, root, _, _) = connect();
+    let page = open_settings(ui, &c, root);
+    let shot = |name: &str| shoot_page(&c, root, page, &format!("{prefix}{name}"));
+    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
+    pause(900);
+    shift_tab(&c);
+    shot("1-voice-page");
+    type_keys(&c, &[RETURN]);
+    pause(900);
+    shot("2-models");
+    // Off, then Gemini Live.
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    shot("3-before-turning-on");
+    assert!(!ui.config_text().contains("live_model"), "a pick saves nothing");
+    // Around the top of the page to its last button.
+    shift_tab(&c);
+    shift_tab(&c);
+    shift_tab(&c);
+    shot("3-turn-on");
+    std::fs::write(dir.join("fail"), "").unwrap();
+    type_keys(&c, &text_keys(" "));
+    pause(1500);
+    shot("4-failed");
+    assert!(
+        !ui.config_text().contains("gemini-live-1"),
+        "a failed check changes nothing: {}",
+        ui.config_text()
+    );
+    std::fs::remove_file(dir.join("fail")).unwrap();
+    type_keys(&c, &text_keys(" "));
+    saved(ui, r#"live_model = "gemini-live-1""#);
+    pause(900);
+    assert!(!ui.config_text().contains("live_screen = true"));
+    // Back onto the list, and on to the switch below it.
+    shift_tab(&c);
+    shot("5-ready");
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    saved(ui, "live_screen = true");
+    shot("6-sees-screen");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn live_conversation_is_checked_before_it_is_turned_on() {
+    let (_dir, mut ui) = bar_with_stub("voice_language = \"en\"\n", &live_stub());
+    let runtime = ui._runtime.path().to_owned();
+    walk_live_settings(&mut ui, &runtime, "settings-");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn live_conversation_settings_fit_large_text() {
+    let (_dir, mut ui) =
+        bar_with_stub_seen("voice_language = \"en\"\n", &live_stub(), Some(LARGE_TEXT));
+    let runtime = ui._runtime.path().to_owned();
+    walk_live_settings(&mut ui, &runtime, "large-settings-");
+}
+
+/// Every state of a live conversation, as the bar draws it.
+fn show_live_states(ui: &mut Ui, prefix: &str) {
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let shot = |name: &str| {
+        pause(900);
+        let g = geometry(&c, bar);
+        let w = geometry(&c, root).2 as i16;
+        let area = (0, 0, w as u16, (g.1 + g.3 as i16 + 150) as u16);
+        shoot(&c, root, area, &format!("{prefix}{name}"));
+    };
+    for state in ["connecting", "listening", "speaking", "working", "waiting"] {
+        live(ui, state, "", false);
+        until("Stop beside every live state", || {
+            stop_shown(&c, bar).then_some(())
+        });
+        shot(state);
+    }
+    live(ui, "listening", "", true);
+    shot("sees-screen");
+    ui.send(&VoiceEvent::Approval {
+        id: 7,
+        text: "Delete the file report.txt".into(),
+    });
+    shot("approval");
+    ui.send(&VoiceEvent::Approval {
+        id: 0,
+        text: String::new(),
+    });
+    live(ui, "ended", "Live conversation ended after two quiet minutes.", false);
+    until("the bar to be idle", || (!stop_shown(&c, bar)).then_some(()));
+    shot("ended");
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn the_bar_says_live_in_every_state_and_ends_it_at_once() {
+    let (_dir, mut ui) = bar_with_stub("live_model = \"gemini-live-1\"\n", &live_stub());
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(750);
+    let lines = ui._runtime.path().join("lines");
+    let said = move || std::fs::read_to_string(&lines).unwrap_or_default();
+    let heard = |what: &str| until(what, || (said() == what).then_some(()));
+    // No speech model is chosen, and the button still starts it.
+    click_tool(&c, root, bar, MIC);
+    heard("open\n");
+    live(&mut ui, "listening", "", false);
+    pause(900);
+    // The button with a task's Stop beside it: microphone, keyboard, close.
+    click_tool(&c, root, bar, MIC - 34 + DROP);
+    heard("open\nclose\n");
+    live(&mut ui, "ended", "Ended by you.", false);
+    pause(900);
+    // The talk key starts it without a click; Stop ends it without waiting for an answer.
+    live(&mut ui, "connecting", "", false);
+    live(&mut ui, "speaking", "", false);
+    until("Stop", || stop_shown(&c, bar).then_some(()));
+    pause(900);
+    let g = geometry(&c, bar);
+    click(&c, root, g.0 + g.2 as i16 - 36, g.1 + 28);
+    heard("open\nclose\nclose\n");
+    asked_to_stop(&mut ui);
+    until("the bar to be idle", || (!stop_shown(&c, bar)).then_some(()));
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+        .unwrap();
+    c.flush().unwrap();
+    show_live_states(&mut ui, "bar-");
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn the_live_bar_fits_large_text() {
+    let (_dir, mut ui) = bar_with_stub_seen(
+        "live_model = \"gemini-live-1\"\n",
+        &live_stub(),
+        Some(LARGE_TEXT),
+    );
+    show_live_states(&mut ui, "large-bar-");
+}

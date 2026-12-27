@@ -293,6 +293,7 @@ Column {
     }
     // What is on, for the home page.
     readonly property string does: {
+        if (cfg.live_model !== "") return qsTr("Live conversation is on")
         const speaks = cfg.spoken_replies && canSpeak
         if (cfg.voice_model !== "") return speaks ? qsTr("It listens, and reads its replies aloud") : qsTr("It listens")
         return speaks ? qsTr("It reads its replies aloud") : qsTr("Off")

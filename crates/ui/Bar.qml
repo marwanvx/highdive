@@ -141,8 +141,13 @@ Window {
     property int peak: 0
     property string transcript
     property string note
-    // A prompt waiting for the user outranks what the agent was doing.
-    readonly property string shown: approvalId !== 0 ? "Waiting" : phase
+    // A live conversation's state while its microphone is open, else empty; and whether it sees the screen.
+    property string live
+    property bool liveScreen: false
+    // Ended by a click, so its last words are not news.
+    property bool liveDismissed: false
+    // A prompt waiting for the user outranks what the agent was doing, and a live conversation the rest.
+    readonly property string shown: approvalId !== 0 ? "Waiting" : live !== "" ? "Live" : phase
 
     // The open prompt, or 0: Allow and Deny answer only this one.
     property real approvalId: 0
@@ -168,6 +173,10 @@ Window {
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         type: qsTr("Type"), settings: qsTr("Settings"), quit: qsTr("Quit Highdive"), placeholder: qsTr("Type a request…"),
         retry: qsTr("Please repeat that"),
+        live: qsTr("Live"), liveScreen: qsTr("Sees screen"),
+        liveStates: { connecting: qsTr("Connecting…"), listening: qsTr("Listening"), speaking: qsTr("Speaking"),
+                      working: qsTr("Working"), waiting: qsTr("Waiting for you") },
+        liveLost: qsTr("Live conversation stopped unexpectedly. Press the microphone to start again."),
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry."),
         updateReady: qsTr("Highdive %1 is ready. Open Settings to install it.")
     })
@@ -306,6 +315,8 @@ Window {
         voiceReady: bar.voiceReady
         voice: bar.voice
         voiceFailed: bar.voiceFailed
+        live: bar.live
+        liveScreen: bar.liveScreen
         level: bar.phase === "Listening" ? bar.peak / 100 : 0
         maxWidth: bar.work.width - 32
         onMicrophone: {
@@ -313,7 +324,7 @@ Window {
             // A voice model chosen outside Settings since then counts too.
             if (start) preferencesWindow.reload()
             const config = preferencesWindow.config
-            if (start && !config.voice_model) {
+            if (start && !config.voice_model && !config.live_model) {
                 preferencesWindow.openSettings("voice")
                 return
             }
@@ -326,6 +337,7 @@ Window {
         onSettings: preferencesWindow.openSettings()
         onQuit: bar.quit()
         onStop: {
+            if (bar.live !== "") bar.microphone(false)
             // "close" would send what was said, so Stop ends the listener and it starts over, mic off.
             if (!bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
                 bar.voice = false
@@ -425,6 +437,25 @@ Window {
             Qt.callLater(bar.changeListener)
         }
         onDisconnected: bar.quit()
+        onLiveState: function(state, text, screen) {
+            if (state === "connecting") bar.liveDismissed = false
+            if (state === "ended") {
+                bar.live = ""
+                bar.liveScreen = false
+                bar.voice = false
+                bar.voiceReady = false
+                if (!bar.liveDismissed && text !== "") said.say(text)
+                bar.liveDismissed = false
+                return
+            }
+            // Words still on their way after the click that ended it.
+            if (bar.liveDismissed) return
+            bar.live = state
+            bar.liveScreen = screen
+            // The talk key starts it too, and the button has to end it then.
+            bar.voice = true
+            bar.voiceReady = true
+        }
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
         onOpened: function(page) {
             if (page === "text") bar.typing = true
@@ -578,7 +609,8 @@ Window {
     // works without the button. It reads these once: a change restarts it, between utterances.
     readonly property string listenSettings: {
         const c = preferencesWindow.config
-        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.gguf_model, c.talk_hotkey])
+        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.gguf_model, c.talk_hotkey,
+                               c.live_model, c.live_screen])
     }
     property string listensWith: ""
     // A listener should be running. After a second crash it stays down until a click or a new setting.
@@ -600,9 +632,14 @@ Window {
     function restartListener() {
         listensWith = listenSettings
         voiceReady = false
-        const wanted = preferencesWindow.config.voice_model !== ""
+        const c = preferencesWindow.config
+        const wanted = c.voice_model !== "" || !!c.live_model
+        // Restarting ends a conversation, and a new one never starts by itself: it costs money.
+        const reopen = voice && live === "" && !c.live_model
+        live = ""
+        liveScreen = false
         listening = daemon.listen(wanted) && wanted
-        if (voice) voice = listening && daemon.microphone(true)
+        voice = reopen && listening && daemon.microphone(true)
         if (wanted && !listening) voiceFailed = true
     }
 
@@ -611,10 +648,16 @@ Window {
         voiceFailed = false
         if (on) {
             crashes = 0
+            liveDismissed = false
             if (listensWith !== listenSettings || !daemon.voiceRunning()) {
                 voice = false
                 restartListener()
             }
+        }
+        else if (live !== "") {
+            liveDismissed = true
+            live = ""
+            liveScreen = false
         }
         const sent = daemon.microphone(on)
         voice = on && sent
@@ -628,6 +671,12 @@ Window {
         onTriggered: if (!daemon.voiceRunning()) {
             bar.voiceReady = false
             if (bar.phase === "Listening") bar.reset("Idle")
+            if (bar.live !== "") {
+                bar.live = ""
+                bar.liveScreen = false
+                bar.voice = false
+                said.say(bar.words.liveLost, true)
+            }
             if (bar.crashes++ < 1) {
                 bar.restartListener()
                 return

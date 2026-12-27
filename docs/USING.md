@@ -115,6 +115,19 @@ These spoken commands run locally when they are the whole sentence: stop, cancel
 
 Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. **Read replies aloud**, under Settings → Voice and microphone, says what is missing and can download the voice.
 
+### Live conversation (new)
+
+Talk and be answered aloud, as on a phone call. It is off until you turn it on. It is new: tell us what breaks.
+
+1. In **Settings → Voice and microphone**, open **Live conversation → Talk with** and pick a model. Each shows its maker and price per minute. It uses your Google Gemini or OpenAI key, the same one as under **Model**; if none is saved, you can paste it there.
+2. Read what leaves your computer: your voice, for the whole conversation. On its free plan Google may use it to improve its products. It costs money for every minute and counts toward your daily spending limit.
+3. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not. If the check fails, nothing changes.
+4. Optional, for the Google models: **Let it see your screen** sends a picture of the window in front about once a second while you talk. It is off until you turn it on.
+
+To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+
+To go back to the normal way of talking, choose **Off** in the same list.
+
 ## Custom instructions
 
 **Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose, from your next request. With the ChatGPT plan (Codex) that request starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.

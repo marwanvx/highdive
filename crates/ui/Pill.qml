@@ -30,6 +30,9 @@ Item {
     property bool voice: false
     property bool voiceReady: false
     property bool voiceFailed: false
+    // The state of a live conversation, and whether it sees the screen.
+    property string live
+    property bool liveScreen: false
     // Loudness of the voice, 0 to 1.
     property real level: 0
     property real maxWidth: 800
@@ -53,7 +56,7 @@ Item {
     property bool menu: false
 
     // "Held": the task goes on, but only once the user has done something.
-    readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held"].includes(phase)
+    readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held", "Live"].includes(phase)
     readonly property bool voiced: phase === "Listening" || phase === "Speaking"
     readonly property bool working: phase === "Thinking" || phase === "Acting"
     readonly property bool planned: current > 0 && current <= milestones.length
@@ -152,6 +155,7 @@ Item {
     // Still and settled, it stops drawing: that costs nothing.
     property real rest: 0
     readonly property bool lively: working || voiced || phase === "Waiting"
+        || phase === "Live" && live !== "waiting"
     readonly property bool awake: lively || rest < 2.2
     onBusyChanged: if (busy) retry(Date.now())
     onPhaseChanged: { unhint(hinted); rest = 0; if (phase === "Waiting") menu = false; if (phase === "Done" && !reduced) flash = 1 }
@@ -401,6 +405,8 @@ Item {
                 high: pill.loud.z
                 light: pill.tone
                 shape: pill.voiced ? "listen"
+                    : pill.phase === "Live" ? (pill.live === "working" || pill.live === "connecting" ? "think"
+                        : pill.live === "waiting" ? "ask" : "listen")
                     : pill.phase === "Thinking" ? "think"
                     : pill.phase === "Acting" ? pill.doing
                     : pill.phase === "Waiting" || pill.phase === "Held" || pill.phase === "Paused" || pill.phase === "Question" ? "ask"
@@ -464,6 +470,8 @@ Item {
                 id: label
                 // The words without what the user said a moment ago, which never changes the bar's size.
                 readonly property string own: pill.phase === "Waiting" ? pill.labels.allowTitle
+                    : pill.phase === "Live" ? [pill.labels.live, (pill.labels.liveStates ?? {})[pill.live]]
+                        .join("  ·  ")
                     : pill.phase === "Held" ? pill.labels.held
                     : pill.phase === "Thinking" ? pill.labels.thinking
                     : pill.phase === "Acting" ? (pill.planned ? pill.milestones[pill.current - 1] : pill.step || pill.labels.working)
@@ -477,7 +485,7 @@ Item {
                     : pill.voiceFailed ? pill.labels.micError
                     : "Highdive"
                 readonly property bool noted: pill.note !== "" && ["Idle", "Thinking", "Acting", "Held"].includes(pill.phase)
-                x: pill.tall + 4; y: pill.tall / 2 - height / 2
+                x: pill.tall + 4; y: pill.tall / 2 - height / 2 - (seeing.visible ? 7 : 0)
                 width: Math.max(0, inside.span - pill.tall - 4
                     - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
                     : pill.tooled ? pill.tools.length * 34 + 14
@@ -490,6 +498,20 @@ Item {
                 clock: pill.clock
                 opacity: pill.voiced ? 0 : 1
                 Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
+            }
+
+            // Under the state, not beside it: a narrow bar would cut it off.
+            Text {
+                id: seeing
+                visible: pill.phase === "Live" && pill.liveScreen
+                x: label.x; y: pill.tall - height - 4
+                width: label.width
+                text: pill.labels.liveScreen ?? ""
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: pill.contrast ? "#ffffff" : "#8cc4ff"
+                font.pixelSize: 11
+                Accessible.name: text
             }
 
             Text {
@@ -590,7 +612,8 @@ Item {
             Column {
                 id: ask
                 x: 20; y: pill.tall + 4
-                width: 380
+                // Narrower where the screen is, so that no button is cut off.
+                width: Math.min(380, pill.wantW - 40)
                 spacing: 14
                 opacity: pill.phase === "Waiting" ? Math.max(0, Math.min(1, (pill.h - pill.tall - 38) / 40)) : 0
                 visible: pill.phase === "Waiting"
@@ -612,7 +635,7 @@ Item {
                 Row {
                     spacing: 10
                     BarButton {
-                        width: 185; height: 38
+                        width: (ask.width - 10) / 2; height: 38
                         label: pill.labels.deny
                         ringed: pill.contrast
                         ready: pill.armed
@@ -620,7 +643,7 @@ Item {
                         onClicked: pill.deny()
                     }
                     BarButton {
-                        width: 185; height: 38
+                        width: (ask.width - 10) / 2; height: 38
                         label: pill.labels.allow
                         strong: true
                         ready: pill.armed
@@ -629,7 +652,8 @@ Item {
                     }
                 }
                 Text {
-                    visible: pill.voice && pill.voiceReady
+                    // A live conversation never takes a spoken answer.
+                    visible: pill.voice && pill.voiceReady && pill.live === ""
                     text: pill.labels.hint
                     textFormat: Text.PlainText
                     color: "#aab2c0"
