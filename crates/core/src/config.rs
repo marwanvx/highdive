@@ -219,6 +219,8 @@ pub(crate) struct Config {
     show_guide: bool,
     /// Looks for a newer release once a day and downloads it. The user still chooses when to install.
     update_automatically: bool,
+    /// Writes what happened, without any content, to a file in the state folder (see `debuglog`).
+    debug_log: bool,
 }
 
 pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
@@ -267,6 +269,7 @@ impl Default for Config {
             memory: false,
             show_guide: false,
             update_automatically: true,
+            debug_log: false,
         }
     }
 }
@@ -506,6 +509,8 @@ fn write_values<'a>(
     {
         switch_engine(&mut doc, engine)?;
     }
+    // Names only: a value can be the user's own words.
+    let changed: Vec<_> = (values.iter().map(|(key, _)| crate::debuglog::Id::new(key))).collect();
     for (key, value) in values {
         set(&mut doc, key, value);
     }
@@ -518,7 +523,18 @@ fn write_values<'a>(
     tmp.as_file()
         .set_permissions(while_held(|| fs::metadata(&file))?.permissions())?;
     put_in_place(tmp, &file)?;
+    if config.debug_log {
+        crate::debuglog::record(crate::debuglog::Entry::Settings { changed });
+    }
     Ok(config)
+}
+
+/// Whether the debug log is wanted. Reads the file only: asking must not create one.
+pub fn debug_log_on() -> bool {
+    config_home()
+        .and_then(|home| fs::read_to_string(home.join("highdive/config.toml")))
+        .and_then(|text| Config::parse(&text))
+        .is_ok_and(|c| c.debug_log)
 }
 
 /// Replaces `path` with the finished file in one step.
@@ -647,6 +663,8 @@ fn settings_value(
         "tiers": tiers(&config.engine),
         "environment_key_name": env_key,
         "environment_key_available": !env_key.is_empty() && env_key_present(env_key),
+        // Empty when no home folder is known.
+        "debug_log_folder": crate::debuglog::folder().map(|f| f.display().to_string()).unwrap_or_default(),
     })
 }
 
@@ -705,6 +723,12 @@ pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
         model: some(c.model),
         base_url: some(c.base_url).filter(|_| custom),
     }))
+}
+
+/// The chosen provider and model id, for the debug log.
+pub(crate) fn engine_ids() -> (String, String) {
+    let c = load().unwrap_or_default();
+    (c.engine, c.model)
 }
 
 pub(crate) fn engine_label() -> String {

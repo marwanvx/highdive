@@ -158,6 +158,7 @@ Start with `highdive doctor`.
 | Daily limit reached | Raise it or turn it off in Settings → AI, or wait for the next day (UTC). |
 | Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and really listens. |
 | Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
+| Something went wrong and you want to report it | Run `highdive debug log on`, do it again, and send the newest `debug-*.jsonl` file from the folder that command prints. It holds [no content](PRIVACY.md#debug-log). `highdive debug log off` stops it. |
 | A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
 
 A provider that does not answer is retried and then the request ends. A retry does not repeat a desktop action; check the screen before asking again.

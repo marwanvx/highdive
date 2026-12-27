@@ -486,6 +486,9 @@ fn main() -> ExitCode {
         {
             setup_screen()
         }
+        [debug, cmd, rest @ ..] if debug == "debug" && cmd == "log" && rest.len() <= 1 => {
+            debug_log(rest.first().and_then(|a| a.to_str()))
+        }
         [cmd, mode] if cmd == "setup" && mode == "codex" => {
             highdive_core::sign_in_to_codex().map_err(Into::into)
         }
@@ -560,7 +563,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {own}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }
@@ -570,6 +573,30 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// `debug log`: say whether it is on and where, or turn it on or off.
+fn debug_log(action: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let folder = highdive_core::debuglog::folder()?;
+    match action {
+        Some(on @ ("on" | "off")) => {
+            let on = (on == "on").to_string();
+            highdive_core::change_settings(&[("debug_log".into(), on)])?;
+        }
+        Some("path") => {
+            println!("{}", folder.display());
+            return Ok(());
+        }
+        None => {}
+        Some(_) => return Err("debug log takes on, off, path or nothing".into()),
+    }
+    let on = highdive_core::debug_log_on();
+    println!(
+        "The debug log is {}. Its files are debug-YYYY-MM-DD.jsonl in {}",
+        if on { "on" } else { "off" },
+        folder.display()
+    );
+    Ok(())
 }
 
 fn memory(clear: bool) -> io::Result<()> {

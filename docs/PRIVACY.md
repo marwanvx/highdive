@@ -71,6 +71,16 @@ Each service has its own terms. Check them for your account before sharing.
 | [OpenCode Go and Zen](https://opencode.ai/docs/console/models/) | Retention and training differ by model, and some models train on what you send. |
 | OpenAI-compatible endpoint or Anthropic-compatible server of your own | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
 
+## Debug log
+
+Off unless you turn it on with `highdive debug log on` (`debug_log` in the config file). Highdive then writes one file a day, `debug-YYYY-MM-DD.jsonl`, to `~/.local/state/highdive/` (`%LOCALAPPDATA%\highdive\` on Windows). Your user account alone can read it, a day's file stops at 5 MB, and files older than a week are removed when a new one starts. Highdive sends it nowhere.
+
+It holds the time, the Highdive version, system and processor type, the provider and model ID, when tasks and their steps started and ended and how long they took, token counts, the kind of each action (click, type, open) and whether it worked, that you were asked something and what you answered (yes or no), errors as a category and status code, whether the conversation was kept, the names of settings you changed, and when a voice turn started, how long it was and why it ended.
+
+It never holds what you said or typed, replies, screen content, window titles, control names, file names or paths, addresses, clipboard text, pictures, audio or keys. A model ID that looks like a path, address or key is written as `other`.
+
+To delete it, turn it off and delete the `debug-*.jsonl` files. Turning it off alone keeps them.
+
 ## What stays on your computer
 
 - Custom instructions are plain text in the config file. Memories are in `memory.json` in the state folder, readable by your user account alone. **Neither is encrypted.** Turning memory off keeps the file but stops sending it; delete memories in **Settings → Memory** or with `highdive memory clear`. What a provider already received stays under its retention terms.

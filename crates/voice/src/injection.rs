@@ -296,7 +296,7 @@ fn the_cap_ends_the_hold_on_the_bar_even_with_a_backlogged_decoder() {
             TalkFeedback::Push(true) => sequence.borrow_mut().push("press"),
             TalkFeedback::Push(false) => sequence.borrow_mut().push("release"),
             TalkFeedback::TimedOut { .. } => sequence.borrow_mut().push("time limit"),
-            TalkFeedback::Level(_) => {}
+            TalkFeedback::Level(_) | TalkFeedback::Ended { .. } => {}
         }),
         |packet| {
             if packet.kind == Kind::End {
@@ -714,6 +714,34 @@ fn noise_after_the_engine_ended_a_turn_does_not_keep_it_open() {
     })
     .unwrap();
     assert!(ended >= 1);
+}
+
+#[test]
+fn every_way_a_turn_ends_says_why() {
+    let why = |inputs: Vec<Input>, turns: Turns| {
+        let mut whys = Vec::new();
+        let mut hear = |event| {
+            if let TalkFeedback::Ended { why, ms } = event {
+                assert!(ms > 100, "{why}: {ms}");
+                whys.push(why);
+            }
+        };
+        produce(
+            inputs.into_iter().map(Ok),
+            None,
+            turns,
+            Some(&mut hear),
+            |_| Ok(()),
+        )
+        .unwrap();
+        whys
+    };
+    let pause = [speech(), quiet(TURN_END)].concat();
+    assert_eq!(why(pause, open()), ["pause"]);
+    let mic_off = [speech(), vec![Input::Open(false)]].concat();
+    assert_eq!(why(mic_off, open()), ["mic_off"]);
+    let released = [vec![Input::Key(true)], speech(), vec![Input::Key(false)]].concat();
+    assert_eq!(why(released, Turns::default()), ["released"]);
 }
 
 #[test]

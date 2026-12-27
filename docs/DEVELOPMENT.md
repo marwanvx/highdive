@@ -172,6 +172,10 @@ env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$n/home" XDG_DATA_HOME="$n/data" XD
 
 The Shell's output is in `$n/shell.log`. It still sees the system bus.
 
+## Debug log
+
+[Testers' log](PRIVACY.md#debug-log) of what happened, one JSON object per line with a `time` (UTC) and an `event`. Code adds to it through `highdive_core::debuglog::record`, which takes only fixed words, numbers and checked IDs: keep it that way, and never add a field that takes a message.
+
 ## Timing trace
 
 `highdive timing` (`./run timing`) shows where the latest agent task spent its time. The daemon keeps the last 1,024 milestones of that task in memory, says how many it dropped, and also prints each one to its standard error. Read it before starting another task or restarting the daemon. It holds milliseconds since dispatch, the round number and fixed labels, plus the engine and model names and one line per model reply (milliseconds, token counts, actions; `?` where the engine does not say). A `tool_error` or `runtime_failed` label carries the error's first line without quoted text, paths, addresses or non-ASCII text; none for tools that read content. No arguments, page content or reply text.

@@ -138,7 +138,21 @@ pub enum Control {
 pub enum TalkFeedback {
     Push(bool),
     Level(u8),
-    TimedOut { through: Instant },
+    TimedOut {
+        through: Instant,
+    },
+    /// An utterance is over: a fixed word for why, and how long it was.
+    Ended {
+        why: &'static str,
+        ms: u64,
+    },
+}
+
+impl TalkFeedback {
+    fn ended(why: &'static str, frames: usize) -> Self {
+        let ms = frames as u64 * FRAME_TIME.as_millis() as u64;
+        Self::Ended { why, ms }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,6 +353,9 @@ fn produce(
                             through: Instant::now(),
                         },
                     );
+                    if let Some(said) = &talking {
+                        tell(&mut feedback, TalkFeedback::ended("key_lost", said.frames));
+                    }
                     send(Packet {
                         gap: true,
                         talk_timed_out: true,
@@ -359,7 +376,8 @@ fn produce(
                     continue;
                 }
                 // Turning the microphone off sends what was being said.
-                if talking.take().is_some() {
+                if let Some(said) = talking.take() {
+                    tell(&mut feedback, TalkFeedback::ended("mic_off", said.frames));
                     tell(&mut feedback, TalkFeedback::Push(false));
                     send(Packet {
                         gap: std::mem::take(&mut gap),
@@ -393,7 +411,9 @@ fn produce(
                     send(Packet::marker(Kind::Press, speech_end, number))?;
                 } else {
                     if !discard_hold {
-                        talking = None;
+                        if let Some(said) = talking.take() {
+                            tell(&mut feedback, TalkFeedback::ended("released", said.frames));
+                        }
                         // Release ends the utterance now instead of after a pause.
                         send(Packet {
                             gap: std::mem::take(&mut gap),
@@ -467,6 +487,12 @@ fn produce(
                 }
             };
             if capped || paused {
+                let why = match (capped, turns.engine_ends) {
+                    (true, _) => "time_limit",
+                    (false, true) => "engine",
+                    (false, false) => "pause",
+                };
+                tell(&mut feedback, TalkFeedback::ended(why, said.frames));
                 tell(&mut feedback, TalkFeedback::Push(false));
                 send(Packet {
                     gap: std::mem::take(&mut gap),

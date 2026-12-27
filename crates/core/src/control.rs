@@ -1,5 +1,6 @@
 use crate::{
     commands::Reflex,
+    debuglog::{Entry, Id},
     ipc,
     recording::{MAX_WAV, Recording, VOICE_REQUEST},
     supervisor::Supervisor,
@@ -106,44 +107,7 @@ impl Trace {
                 },
             },
             TaskEvent::Call { text } => {
-                // A fixed vocabulary prevents model-controlled names or arguments entering diagnostics.
-                const SAFE: &[&str] = &[
-                    "plan",
-                    "note",
-                    "screenshot",
-                    "zoom",
-                    "elements",
-                    "move",
-                    "click",
-                    "drag",
-                    "type_text",
-                    "set_value",
-                    "press_keys",
-                    "scroll",
-                    "open_app",
-                    "open_url",
-                    "open_file",
-                    "open_folder",
-                    "focus_window",
-                    "switch_window",
-                    "clipboard_read",
-                    "clipboard_write",
-                    "volume",
-                    "media",
-                    "wait_for_change",
-                    "read_text",
-                    "annotate",
-                    "set_subtitle_style",
-                    "script",
-                    "ask_user",
-                    "memory",
-                    "done",
-                ];
-                let name = SAFE
-                    .iter()
-                    .copied()
-                    .find(|&name| Some(name) == text.split_whitespace().next())
-                    .unwrap_or("tool");
+                let name = crate::debuglog::action(text);
                 self.reads = matches!(name, "script" | "read_text" | "clipboard_read" | "tool");
                 name
             }
@@ -786,7 +750,11 @@ impl VoiceBus {
     /// that was already answered or is over: an answer allows one action, once.
     fn answer(&self, id: u64, yes: bool) -> bool {
         let sender = self.prompt.lock().unwrap().take_if(|(open, _)| *open == id);
-        sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok())
+        let answered = sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok());
+        if answered {
+            crate::debuglog::record(Entry::Approval { yes });
+        }
+        answered
     }
 
     fn open(&self, page: Page) -> &'static str {
@@ -901,11 +869,23 @@ impl VoiceBus {
             return writer.write_all(&line).await;
         }
         let started = std::time::Instant::now();
-        {
+        let number = {
             let trace = &mut history.lock().unwrap().1;
             trace.start();
             trace.mark(crate::config::engine_label(), Duration::ZERO);
-        }
+            trace.task
+        };
+        let (provider, model) = crate::config::engine_ids();
+        crate::debuglog::record(Entry::TaskStart {
+            task: number,
+            input: if recording.is_some() {
+                "recording"
+            } else {
+                "text"
+            },
+            provider: Id::new(&provider),
+            model: Id::new(&model),
+        });
         // Declared after the foreground lock, so it is dropped before the next task takes over.
         let speech = self.speech.as_ref().map(|s| {
             s.interrupt();
@@ -945,7 +925,13 @@ impl VoiceBus {
         };
         loop {
             if let Some(event) = event.take() {
-                history.lock().unwrap().1.event(&event, started.elapsed());
+                let elapsed = started.elapsed();
+                let round = {
+                    let trace = &mut history.lock().unwrap().1;
+                    trace.event(&event, elapsed);
+                    trace.round
+                };
+                crate::debuglog::task_event(number, round, elapsed.as_millis() as u64, &event);
                 if let TaskEvent::Progress { phase } = &event {
                     let state = match phase {
                         Phase::Round | Phase::Model => "model",
@@ -1032,6 +1018,13 @@ impl VoiceBus {
                         if let Some(cancel) = cancel.take() {
                             let _ = cancel.send(());
                         }
+                        crate::debuglog::record(Entry::TaskEnd {
+                            task: number,
+                            ms: started.elapsed().as_millis() as u64,
+                            end: "client_gone",
+                            error: None,
+                            status: None,
+                        });
                         let _ = self.tx.send(VoiceEvent::Status { state: "stopped".into(), text: String::new() });
                         return Ok(());
                     }

@@ -18,6 +18,8 @@ mod control;
 #[cfg(any(target_os = "linux", windows))]
 mod daemon;
 #[cfg(any(target_os = "linux", windows))]
+pub mod debuglog;
+#[cfg(any(target_os = "linux", windows))]
 #[cfg_attr(windows, path = "windows/ipc.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/ipc.rs")]
 mod ipc;
@@ -35,9 +37,10 @@ mod doctor;
 pub use config::{
     Approvals, MAX_INSTRUCTIONS, POINTER_SPEEDS, Personal, ProviderConsent, RequestSettings, Speed,
     VoiceSettings, WHISPER_SIZES, change_settings, change_subtitle_style, codex_consent,
-    daily_spend_cap_cents, double_escape, engine_name, is_loopback, personal_settings, phrases,
-    plan_audio_models, provider_consent, put_in_place, reply_place, request_settings,
-    settings_json, sign_in_to_codex, subtitle_style, tiers, voice_settings, while_held,
+    daily_spend_cap_cents, debug_log_on, double_escape, engine_name, is_loopback,
+    personal_settings, phrases, plan_audio_models, provider_consent, put_in_place, reply_place,
+    request_settings, settings_json, sign_in_to_codex, subtitle_style, tiers, voice_settings,
+    while_held,
 };
 #[cfg(any(target_os = "linux", windows))]
 pub use doctor::doctor;
