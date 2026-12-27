@@ -2317,7 +2317,7 @@ fn a_found_model_is_used_only_when_it_is_quick_enough_or_the_user_insists() {
     pause(900);
     shoot_page(&c, root, page, "too-slow");
     assert!(!ui.config_text().contains("voice_model = \"gguf\""));
-    // "Keep what I had", the smaller model, "Use it anyway".
+    // "Don't use it", the smaller model, "Use it anyway".
     type_keys(&c, &[TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     saved(&ui, r#"gguf_model = "/m/a.gguf""#);

@@ -339,7 +339,7 @@ Column {
         stacked: root.tryProblem !== ""
         title: root.tryProblem !== "" ? root.slow ? qsTr("This model is slow on this computer") : qsTr("This model did not work")
             : root.pending ? root.pending.name
-            : here ? qsTr("Use the speech model you already have") : qsTr("Speak to Highdive")
+            : here ? qsTr("Use the speech model you already have") : choice.download ? qsTr("Needs one download") : qsTr("Ready to use")
         hint: root.tryProblem !== "" ? root.slow ? root.smaller ? qsTr("%1 is smaller, so it answers sooner.").arg(root.smaller.name) : ""
                                                  : qsTr("%1. Nothing was changed.").arg(root.tryProblem.replace(/\.$/, ""))
             : root.trying ? qsTr("Trying it on this computer…")
@@ -347,8 +347,8 @@ Column {
             : fetching ? qsTr("%1 % of %2").arg(Math.floor(fraction * 100)).arg(size)
             : here ? choice.download ? qsTr("Found in %1. Needs a %2 download.").arg(choice.app).arg(size)
                                      : qsTr("Found in %1. Nothing to download.").arg(choice.app)
-            : choice.download ? qsTr("Free, and your voice stays on this computer. %1 download.").arg(size)
-                              : qsTr("Free, and your voice stays on this computer.")
+            : choice.download ? qsTr("%1, %2. After that you can talk to Highdive.").arg(choice.name).arg(size)
+                              : qsTr("%1 is already on this computer.").arg(choice.name)
         hintColor: root.tryProblem !== "" ? root.slow ? "#ffbe6b" : "#ff8f8a" : failed !== "" ? "#ff8f8a" : "#8f96a4"
 
         Flow {
@@ -356,7 +356,7 @@ Column {
             spacing: 8
             SettingsButton {
                 kind: root.pending || root.tryProblem !== "" ? "secondary" : "primary"
-                label: root.tryProblem !== "" ? root.slow ? qsTr("Keep what I had") : qsTr("Close")
+                label: root.tryProblem !== "" ? root.slow ? qsTr("Don't use it") : qsTr("Close")
                     : row.failed !== "" ? qsTr("Try again")
                     : root.pending ? qsTr("Cancel")
                     : row.here || !row.choice.download ? qsTr("Use it") : qsTr("Download")
@@ -369,8 +369,8 @@ Column {
                 visible: root.tryProblem !== "" && !!root.smaller
                 kind: "primary"
                 label: !root.smaller ? "" : root.smaller.download
-                    ? qsTr("Get %1 (%2)").arg(root.smaller.name).arg(root.controller.sizeText(root.smaller.bytes))
-                    : qsTr("Use %1").arg(root.smaller.name)
+                    ? qsTr("Get the smaller one (%1)").arg(root.controller.sizeText(root.smaller.bytes))
+                    : qsTr("Use the smaller one")
                 onClicked: root.pick(root.smaller)
             }
             SettingsButton {
