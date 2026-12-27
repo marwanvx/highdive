@@ -177,7 +177,7 @@ jobs:
           mkdir -p "$HOME"
           target/release/highdive setup whisper download tiny
           cli=$(find "$HOME/.local/share/highdive/whisper" -name whisper-cli)
-          qemu-x86_64 -cpu SandyBridge "$cli" -m "$HOME/.cache/highdive/whisper/ggml-tiny.bin" -f crates/voice/tests/fixtures/en0.wav -nt | tee transcript.txt
+          qemu-x86_64 -cpu SandyBridge "$cli" -m "$HOME/.cache/highdive/whisper/ggml-tiny-q5_1.bin" -f crates/voice/tests/fixtures/en0.wav -nt | tee transcript.txt
           grep -qi "scroll down" transcript.txt
       - *save-apt
       - *save-cargo
