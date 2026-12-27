@@ -244,7 +244,10 @@ impl Desktop for X11Desktop {
 
     async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
         let cue = pointing(authorized)?;
-        self.cue(cue);
+        // Without a compositor the pointer's window would be a black box over what it points at.
+        if self.x11.composited() {
+            self.cue(cue);
+        }
         Ok(())
     }
 

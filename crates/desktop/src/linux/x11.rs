@@ -140,6 +140,11 @@ impl X11 {
         Ok(self.own()?.into_iter().map(|[_, used]| used).collect())
     }
 
+    /// Whether see-through windows are blended with what is behind them. Any doubt counts as yes.
+    pub fn composited(&self) -> bool {
+        crate::capture::filter::x11::compositor_runs(self.conn.as_ref(), self.root).unwrap_or(true)
+    }
+
     /// The whole and the used part of each.
     pub(crate) fn own(&self) -> io::Result<Vec<[crate::capture::filter::Rect; 2]>> {
         use crate::capture::filter::Rect;
