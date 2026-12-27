@@ -72,6 +72,10 @@ impl Protocol for GptLive {
         false
     }
 
+    fn pictures(&self) -> bool {
+        false
+    }
+
     fn socket(&self) -> (String, Vec<(&'static str, String)>) {
         let base = self.base.clone().unwrap_or_else(|| ADDRESS.into());
         (

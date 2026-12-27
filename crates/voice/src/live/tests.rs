@@ -64,6 +64,7 @@ struct Rig {
 struct Opts {
     daemon: PathBuf,
     takes_news: bool,
+    pictures: bool,
     budget: u64,
 }
 
@@ -72,6 +73,7 @@ impl Default for Opts {
         Self {
             daemon: "/nonexistent/control.sock".into(),
             takes_news: true,
+            pictures: true,
             budget: u64::MAX,
         }
     }
@@ -94,10 +96,10 @@ fn start(opts: Opts) -> Rig {
         speaker: Box::new(speaker.clone()),
         charge: Box::new(move |nano| {
             let mut total = total.lock().unwrap();
+            *total += nano;
             if *total >= budget {
                 return Err("The daily limit is reached.".into());
             }
-            *total += nano;
             Ok(())
         }),
         status: Box::new(|_, _| {}),
@@ -108,6 +110,7 @@ fn start(opts: Opts) -> Rig {
         output_rate: 24000,
         calls_tools: true,
         takes_news: opts.takes_news,
+        pictures: opts.pictures,
         audio,
         commands,
         events: events_in,
@@ -334,6 +337,41 @@ async fn half_an_hour_is_billed_once_a_second_and_queues_do_not_grow() {
     let spent = *rig.spent.lock().unwrap();
     assert!(spent.abs_diff(30 * minute) <= minute / 30, "{spent}");
     assert!(!rig.session.is_finished());
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_limit_is_charged_once_even_when_reported_usage_is_higher() {
+    let rig = start(Opts {
+        budget: 1_000_000,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.send(Event::Cost(2_000_000)).await;
+    let why = rig.session.await.unwrap();
+    assert_eq!(why, "The daily limit is reached.");
+    assert_eq!(*rig.spent.lock().unwrap(), 2_000_000);
+}
+
+#[tokio::test]
+async fn look_needs_a_socket_that_takes_pictures() {
+    let mut rig = start(Opts {
+        pictures: false,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.call("look", json!({})).await;
+    assert_eq!(
+        rig.result().await,
+        (false, "There is no picture of the screen right now.".into())
+    );
+    assert!(rig.commands.try_recv().is_err());
+    rig.end().await;
+
+    let mut rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    rig.call("look", json!({})).await;
+    assert_eq!(rig.result().await.0, false);
     rig.end().await;
 }
 

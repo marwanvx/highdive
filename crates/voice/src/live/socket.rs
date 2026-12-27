@@ -53,6 +53,7 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
         output_rate: protocol.output_rate(),
         calls_tools: protocol.calls_tools(),
         takes_news: protocol.takes_news(),
+        pictures: protocol.pictures(),
         audio,
         commands,
         events: said,
@@ -80,7 +81,7 @@ pub async fn check(protocol: Box<dyn Protocol>) -> Result<u64, Failure> {
                     ready = true;
                     let _ = link.commands.send(Command::End);
                 }
-                Event::Cost(total) => cost = total,
+                Event::Cost(total) => cost = cost.max(total),
                 _ => {}
             }
         }

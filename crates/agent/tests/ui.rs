@@ -3314,7 +3314,10 @@ fn walk_live_settings(ui: &mut Ui, dir: &std::path::Path, prefix: &str) {
     type_keys(&c, &[TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     shot("3-before-turning-on");
-    assert!(!ui.config_text().contains("live_model"), "a pick saves nothing");
+    assert!(
+        !ui.config_text().contains("live_model"),
+        "a pick saves nothing"
+    );
     // Around the top of the page to its last button.
     shift_tab(&c);
     shift_tab(&c);
@@ -3389,8 +3392,15 @@ fn show_live_states(ui: &mut Ui, prefix: &str) {
         id: 0,
         text: String::new(),
     });
-    live(ui, "ended", "Live conversation ended after two quiet minutes.", false);
-    until("the bar to be idle", || (!stop_shown(&c, bar)).then_some(()));
+    live(
+        ui,
+        "ended",
+        "Live conversation ended after two quiet minutes.",
+        false,
+    );
+    until("the bar to be idle", || {
+        (!stop_shown(&c, bar)).then_some(())
+    });
     shot("ended");
 }
 
@@ -3423,7 +3433,9 @@ fn the_bar_says_live_in_every_state_and_ends_it_at_once() {
     click(&c, root, g.0 + g.2 as i16 - 36, g.1 + 28);
     heard("open\nclose\nclose\n");
     asked_to_stop(&mut ui);
-    until("the bar to be idle", || (!stop_shown(&c, bar)).then_some(()));
+    until("the bar to be idle", || {
+        (!stop_shown(&c, bar)).then_some(())
+    });
     c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
         .unwrap();
     c.flush().unwrap();

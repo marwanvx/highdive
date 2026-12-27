@@ -56,6 +56,7 @@ pub struct Link {
     pub output_rate: u32,
     pub calls_tools: bool,
     pub takes_news: bool,
+    pub pictures: bool,
     pub audio: mpsc::Sender<Vec<i16>>,
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::Receiver<Event>,
@@ -237,10 +238,12 @@ impl Session {
                             seconds += 1;
                             let total = counted.max(seconds * minute / 60);
                             if total > charged {
-                                if let Err(why) = (self.charge)(total - charged) {
+                                // Recorded even when admission then refuses more.
+                                let delta = total - charged;
+                                charged = total;
+                                if let Err(why) = (self.charge)(delta) {
                                     break why;
                                 }
-                                charged = total;
                             }
                         }
                     }
@@ -526,6 +529,9 @@ impl State {
                 if let Some(at) = self.runs.iter().position(|r| r.id == id) {
                     match self.runs.swap_remove(at).asker {
                         Asker::Call(call) => self.answer(call, ok, &text),
+                        Asker::News(delegation) if ok && text == "Added to the running task." => {
+                            self.news(text, true, delegation);
+                        }
                         Asker::News(delegation) => {
                             let how = if ok { "Finished" } else { "Not done" };
                             self.news(format!("{how}: {text}"), true, delegation);
@@ -535,8 +541,10 @@ impl State {
             }
             Note::Picture(jpeg, call) => {
                 self.looking = false;
-                let sent = jpeg
-                    .is_some_and(|jpeg| self.link.commands.send(Command::Picture(jpeg)).is_ok());
+                let sent = self.link.pictures
+                    && jpeg.is_some_and(|jpeg| {
+                        self.link.commands.send(Command::Picture(jpeg)).is_ok()
+                    });
                 if let Some(call) = call {
                     let text = if sent {
                         "The current picture of the screen was sent."
@@ -586,6 +594,12 @@ impl State {
     }
 
     fn picture(&mut self, call: Option<Call>) {
+        if !self.link.pictures {
+            if let Some(call) = call {
+                self.answer(call, false, "There is no picture of the screen right now.");
+            }
+            return;
+        }
         self.looking = true;
         let (daemon, notes) = (self.daemon.clone(), self.notes.clone());
         self.jobs.spawn(async move {

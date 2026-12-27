@@ -182,6 +182,10 @@ pub trait Protocol: Send {
     fn calls_tools(&self) -> bool {
         true
     }
+    /// Whether a picture can be sent mid-session.
+    fn pictures(&self) -> bool {
+        true
+    }
     /// Whether an update can reach the model outside a tool result.
     fn takes_news(&self) -> bool {
         true
