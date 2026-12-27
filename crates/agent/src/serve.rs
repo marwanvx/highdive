@@ -15,7 +15,7 @@ use highdive_core::{
         Open, Preview, Text, Window,
     },
     engine::EngineError,
-    task::{Answer, EndKind, Ended, Job, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip},
+    task::{Answer, EndKind, Ended, Job, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip, clip_to},
 };
 use std::{
     io,
@@ -187,7 +187,7 @@ impl Link {
         if !remembered.is_empty() {
             // Room for the notice first, so a long reply cannot cut it off.
             let room = MAX_LINE_TEXT.saturating_sub(remembered.chars().count() + 1);
-            let text: String = end.text.chars().take(room).collect();
+            let text = clip_to(&end.text, room, &format!("\n{remembered}"));
             end.text = clip(&format!("{text}\n{remembered}"));
         }
         end

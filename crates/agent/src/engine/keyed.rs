@@ -18,7 +18,7 @@ use highdive_core::recording::Recording;
 use highdive_core::task::{Phase, Reply, TaskEvent};
 use highdive_core::{
     ProviderConsent, Speed,
-    engine::{ANSWER_SHOWN, EngineError, STEERED},
+    engine::{ANSWER_SHOWN, EMPTY_REPLY, EngineError, STEERED},
 };
 use highdive_desktop::coords::Limit;
 use serde_json::Value;
@@ -568,7 +568,7 @@ impl State {
                     self.history.push(Msg::Results(rs));
                 }
                 if let Some(text) = self.steer.take() {
-                    let text = if text == ANSWER_SHOWN {
+                    let text = if follows_note(&text) {
                         text
                     } else {
                         format!("{STEERED}\n{text}")
@@ -584,7 +584,12 @@ impl State {
 
 /// Whether a user message of the history belongs to the task before it rather than starting one.
 fn follows(text: &str) -> bool {
-    text.starts_with(STEERED) || text == ANSWER_SHOWN
+    text.starts_with(STEERED) || follows_note(text)
+}
+
+/// Highdive's own words to the model, which are not the user's.
+fn follows_note(text: &str) -> bool {
+    text == ANSWER_SHOWN || text == EMPTY_REPLY
 }
 
 fn res(r: ToolResult) -> io::Result<Res> {
@@ -713,7 +718,12 @@ fn round(
     answered(&request, post, &mut data).map_err(|e| http::redacted(e, &request.headers))?;
     progress(Phase::StreamEnd);
     if let Some(cut) = state.round.cut.take() {
-        return Err(cut);
+        // Words that were cut short are still worth reading; half a call is not worth running.
+        if !state.round.calls.is_empty() || state.round.text.trim().is_empty() {
+            return Err(cut);
+        }
+        state.round.text.insert_str(0, "(This reply was cut off.) ");
+        state.round.done = true;
     }
     if !state.round.done {
         // A cut connection must not look like a finished turn, or half a call could run.
@@ -729,11 +739,14 @@ fn round(
         end_ms: Some(sent.elapsed().as_millis() as u64),
         ..r.counts
     };
-    state.history.push(Msg::Model(Model {
-        text: r.text,
-        calls: r.calls,
-        raw: r.raw,
-    }));
+    // An empty turn says nothing to the model either, and several services refuse one.
+    if !r.text.trim().is_empty() || !r.calls.is_empty() {
+        state.history.push(Msg::Model(Model {
+            text: r.text,
+            calls: r.calls,
+            raw: r.raw,
+        }));
+    }
     Ok(())
 }
 

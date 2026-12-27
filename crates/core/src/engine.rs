@@ -38,6 +38,10 @@ pub const STEERED: &str = "[The user sent this while you were working. If it is 
 /// Follows a reply that only answered the user, so that the task goes on.
 pub const ANSWER_SHOWN: &str = "[Your words were shown to the user. The task still stands: go on with it. Call done only if it is finished or the user wanted it to end.]";
 
+/// Follows a reply with no words and no call, which is asked for once more.
+pub const EMPTY_REPLY: &str =
+    "[Your last reply was empty. Answer the user, take the next step, or call done.]";
+
 /// The registry side. `call` must pass the action-safety executor before any effect.
 pub trait ToolHost {
     fn progress(&mut self, _phase: crate::task::Phase) {}

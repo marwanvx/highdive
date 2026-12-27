@@ -998,3 +998,23 @@ async fn a_message_with_only_an_answer_does_not_end_a_codex_turn() {
         assert_eq!(inputs[1][0]["text"], highdive_core::engine::ANSWER_SHOWN);
     }
 }
+
+#[tokio::test]
+async fn an_empty_codex_turn_is_asked_for_once_more() {
+    for (second, said) in [("Here you are.", "Here you are."), ("", "")] {
+        let (client_tx, server_rx) = duplex(1 << 23);
+        let (server_tx, client_rx) = duplex(1 << 23);
+        let say = |text: &str| vec![("say", json!(text))];
+        let server = talking(server_rx, server_tx, vec![say(""), say(second)]);
+        let mut host = Host::new(tools(true).0);
+        let mut codex = Codex::attach(client_rx, client_tx, &tool_specs(), INSTRUCTIONS)
+            .await
+            .unwrap();
+        let ended = ask(&mut codex, &mut host, "what is the time?")
+            .await
+            .unwrap();
+        assert_eq!(ended, Outcome::Said(said.into()));
+        let inputs = server.await.unwrap();
+        assert_eq!(inputs[1][0]["text"], highdive_core::engine::EMPTY_REPLY);
+    }
+}

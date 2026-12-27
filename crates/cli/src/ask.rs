@@ -63,7 +63,11 @@ pub fn run(request: &str) -> io::Result<bool> {
                 }
             }
             EndKind::Done | EndKind::Said => {
-                println!("{}", plain(&end.text));
+                if end.text.is_empty() {
+                    eprintln!("The model returned an empty reply.");
+                } else {
+                    println!("{}", plain(&end.text));
+                }
                 return Ok(end.succeeded());
             }
             kind => {

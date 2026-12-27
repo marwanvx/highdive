@@ -1357,6 +1357,10 @@ impl Engine for Steered {
         Ok(calls)
     }
 
+    fn take_text(&mut self) -> String {
+        "a reply".into()
+    }
+
     fn steerable(&self) -> bool {
         true
     }

@@ -1041,7 +1041,10 @@ impl VoiceBus {
                 (Partial, _) => ("partial", e.text.clone()),
                 (Done, true) => ("done", e.text.clone()),
                 (Said, true) => ("done", e.text.clone()),
-                (Said, false) => ("failed", "The model returned an empty reply.".into()),
+                (Said, false) => (
+                    "failed",
+                    "The model returned an empty reply. Try again or choose another model.".into(),
+                ),
                 (Paused, _) => ("paused", e.text.clone()),
                 (Stopped, _) => ("stopped", e.text.clone()),
                 _ => ("failed", e.text.clone()),

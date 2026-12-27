@@ -5,6 +5,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [Unreleased]
 
 - Ask a question while a task runs: the answer appears at once and the task goes on.
+- Replies no longer go missing: an answer overtaken by your next message is shown first, an empty one is asked for again, one that was cut off or refused is shown, and a long one in any script reaches the bar.
 
 ## [0.2.2] - 2026-12-26
 

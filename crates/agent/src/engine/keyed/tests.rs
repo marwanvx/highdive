@@ -2073,7 +2073,7 @@ async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
     let cases: [(usize, &str, &str); 5] = [
         (
             2,
-            r#"data: {"candidates":[{"content":{"parts":[{"text":"half"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#,
+            r#"data: {"candidates":[{"content":{"parts":[]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#,
             "MAX_TOKENS",
         ),
         (
@@ -2094,7 +2094,7 @@ async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
         // The usage of a compatible endpoint follows the chunk that says the reply was cut.
         (
             3,
-            r#"data: {"choices":[{"delta":{"content":"half"},"finish_reason":"length"}]}
+            r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}
 data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":7}}
 data: [DONE]"#,
             "length",
@@ -2440,4 +2440,87 @@ async fn a_stop_wins_over_an_answer_on_its_way() {
     let engine = keyed(&providers()[3], Arc::new(Stops(http, supervisor.clone())));
     let outcome = Agent::new(engine, tools).run("play").await.unwrap();
     assert_eq!(outcome, Outcome::Stopped);
+}
+
+#[tokio::test]
+async fn an_empty_reply_is_asked_for_once_more_and_left_out_of_the_conversation() {
+    for (second, said) in [("Here you are.", "Here you are."), ("", "")] {
+        // Reasoning alone: hidden, so never shown as the answer.
+        let thought = json!({"choices": [{"delta": {"reasoning_content": "secret thought"},
+            "finish_reason": "stop"}]});
+        let empty = format!("data: {thought}\ndata: [DONE]\n");
+        let next = if second.is_empty() {
+            empty.clone()
+        } else {
+            reply(second, None)
+        };
+        let http = Replay::new([empty, next]);
+        let tools = crate::run::Tools::new(fake::desktop().0, |_| std::future::ready(true));
+        let outcome = Agent::new(keyed(&providers()[3], http.clone()), tools)
+            .run("what is the time?")
+            .await
+            .unwrap();
+        assert_eq!(outcome, Outcome::Said(said.into()));
+        let bodies = http.bodies();
+        assert_eq!(bodies.len(), 2);
+        let sent = bodies[1]["messages"].as_array().unwrap();
+        assert!(sent.iter().all(|m| m["role"] != "assistant"), "{sent:?}");
+        assert_eq!(
+            sent.last().unwrap()["content"],
+            highdive_core::engine::EMPTY_REPLY
+        );
+    }
+}
+
+#[tokio::test]
+async fn words_that_were_cut_short_or_refused_are_shown() {
+    let line = |v: Value| format!("data: {v}\n");
+    let lines = |all: &[Value]| all.iter().cloned().map(line).collect::<String>();
+    let cut = |engine: &str, text: &str| match engine {
+        "openai" => lines(&[
+            json!({"type": "response.output_text.delta", "delta": text}),
+            json!({"type": "response.incomplete", "response":
+                {"incomplete_details": {"reason": "max_output_tokens"}}}),
+        ]),
+        "anthropic" => lines(&[
+            json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": text}}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}),
+            json!({"type": "message_stop"}),
+        ]),
+        "gemini" => line(
+            json!({"candidates": [{"content": {"parts": [{"text": text}]},
+            "finishReason": "MAX_TOKENS"}]}),
+        ),
+        _ => {
+            line(json!({"choices": [{"delta": {"content": text}, "finish_reason": "length"}]}))
+                + "data: [DONE]\n"
+        }
+    };
+    for p in providers() {
+        let mut engine = keyed(&p, Replay::new([cut(p.engine, "Half a story")]));
+        stream(&mut engine, Input::Request("tell".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            engine.take_text(),
+            "(This reply was cut off.) Half a story",
+            "{}",
+            p.engine
+        );
+    }
+    let refusal = lines(&[
+        json!({"type": "response.refusal.delta", "delta": "I will not."}),
+        json!({"type": "response.completed", "response": {}}),
+    ]);
+    let chat = line(json!({"choices": [{"delta": {"refusal": "I will not."},
+        "finish_reason": "stop"}]}))
+        + "data: [DONE]\n";
+    for (p, round) in [(0, refusal), (3, chat)] {
+        let mut engine = keyed(&providers()[p], Replay::new([round]));
+        stream(&mut engine, Input::Request("do it".into()))
+            .await
+            .unwrap();
+        assert_eq!(engine.take_text(), "I will not.");
+    }
 }

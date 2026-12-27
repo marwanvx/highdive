@@ -178,7 +178,8 @@ impl Wire for Chat {
         let get = |x: &Value| x.as_u64().unwrap_or_default();
         let choice = &v["choices"][0];
         let delta = &choice["delta"];
-        if let Some(text) = delta["content"].as_str() {
+        // A refusal is the model's reply to the user too.
+        if let Some(text) = delta["content"].as_str().or(delta["refusal"].as_str()) {
             round.text.push_str(text);
         }
         // Models that think between calls need that thinking back, or they forget why they acted and

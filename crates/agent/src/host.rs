@@ -13,7 +13,7 @@ use crate::{
     tools::{catalogue, offering},
 };
 use highdive_core::engine::{
-    ANSWER_SHOWN, EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec,
+    ANSWER_SHOWN, EMPTY_REPLY, EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec,
 };
 use highdive_core::{engine::codex::Codex, memory::Entry, recording::Recording};
 use serde_json::Value;
@@ -134,6 +134,8 @@ pub struct Host<D> {
     answer_in: u8,
     /// The last thing the model did was answer the user.
     only_answered: bool,
+    /// An empty turn was asked for once more.
+    asked_again: bool,
     #[cfg(test)]
     first_call: Option<std::time::Instant>,
 }
@@ -153,6 +155,7 @@ impl<D: Desktop> Host<D> {
             counted: false,
             answer_in: 0,
             only_answered: false,
+            asked_again: false,
             #[cfg(test)]
             first_call: None,
         }
@@ -282,13 +285,17 @@ impl<D: Desktop> ToolHost for Host<D> {
         }
     }
 
-    fn carry_on(&mut self, _reply: &str) -> Option<String> {
+    fn carry_on(&mut self, reply: &str) -> Option<String> {
         let answered = std::mem::take(&mut self.only_answered);
-        (answered
-            && !self.finished()
-            && !self.tools.limited
-            && self.tools.supervisor().state() == State::Running)
-            .then(|| ANSWER_SHOWN.to_owned())
+        let running = self.tools.supervisor().state() == State::Running;
+        if self.finished() || self.tools.limited || !running {
+            None
+        } else if answered {
+            Some(ANSWER_SHOWN.into())
+        } else {
+            let again = reply.is_empty() && !std::mem::replace(&mut self.asked_again, true);
+            again.then(|| EMPTY_REPLY.into())
+        }
     }
 
     fn stopped(&self) -> impl Future<Output = ()> {
@@ -368,6 +375,7 @@ where
     host.looks = 0;
     host.answer_in = 0;
     host.only_answered = false;
+    host.asked_again = false;
     let captured = host.tools.frame().await.and_then(|image| {
         let caption = crate::engine::image_caption(image.width, image.height);
         image
