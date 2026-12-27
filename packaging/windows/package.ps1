@@ -50,7 +50,7 @@ Get-ChildItem $stage -Recurse -Filter *.qmltypes | Remove-Item
 # The speech engines, which a user downloads later, load the Visual C++ runtime from our folder.
 $engines = Join-Path $out 'engines'
 $env:XDG_DATA_HOME = $env:XDG_CACHE_HOME = $engines
-& "$release\highdive.exe" setup library | Out-Host
+& "$release\highdive.exe" setup voice download engine | Out-Host
 & "$release\highdive.exe" setup whisper download tiny | Out-Host
 Remove-Item env:XDG_DATA_HOME, env:XDG_CACHE_HOME
 
@@ -60,7 +60,7 @@ function Imports([string]$file) {
 }
 $queue = [Collections.Generic.Queue[string]]::new()
 $engineFiles = @(Get-ChildItem $engines -Recurse -Include *.dll, *.exe)
-if (-not ($engineFiles.Name -contains 'moonshine.dll' -and $engineFiles.Name -contains 'whisper-cli.exe')) {
+if (-not ($engineFiles.Name -contains 'transcribe.dll' -and $engineFiles.Name -contains 'whisper-cli.exe')) {
     throw "the speech engines were not downloaded: $($engineFiles.Name -join ', ')"
 }
 Get-ChildItem $stage -Recurse -Include *.dll, *.exe | ForEach-Object { $queue.Enqueue($_.FullName) }

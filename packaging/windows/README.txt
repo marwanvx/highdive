@@ -64,7 +64,7 @@ WHAT IT CANNOT DO
 WHERE YOUR FILES ARE   (paste a line into the File Explorer address bar)
   Settings:                 %APPDATA%\highdive
   Log, usage, downloads:    %LOCALAPPDATA%\highdive      (log: highdive-ui.log)
-  Speech models:            %LOCALAPPDATA%\moonshine_voice
+  Speech models:            %LOCALAPPDATA%\highdive (other apps' stay where they are)
   API keys:                 Control Panel, Credential Manager, Windows Credentials,
                             entries whose name starts with "highdive/"
 
