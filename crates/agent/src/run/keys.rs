@@ -35,7 +35,7 @@ impl<D: Desktop> Tools<D> {
                 }
                 (Err(why), _) => return Err(why),
             };
-            before = self.baseline().await;
+            before = self.before_input().await;
             self.input(Target::Focused, event, None).await?;
         }
         self.settle(&before, &[], VerificationTime::now()).await?;

@@ -13,8 +13,15 @@ pub(crate) async fn replay<D: Desktop>(tools: &mut Tools<D>, args: &str) -> io::
 pub(crate) async fn steps<D: Desktop>(tools: &mut Tools<D>, args: &str) -> io::Result<Outcome> {
     tools.begin_request(crate::tools::MAX_STEPS);
     tools.desktop_ready().await?;
-    // Input is aimed at what is on screen now; a step that needs no view goes on without one.
-    let _ = tools.frame().await;
+    // The model hears the result when the last input is sent; what that paints is seen later.
+    tools.unwaited = true;
+    // Input is aimed at what is on screen now. Keys and controls aim at no point, so they need
+    // only the window: a screenshot would cost them the latency and prove nothing more.
+    if aims(args) {
+        let _ = tools.frame().await;
+    } else {
+        tools.expect_focused().await?;
+    }
     let result = Batch::default().dispatch(tools, "live", "do", args).await;
     tools.release_marks().await;
     Ok(tools.outcome().unwrap_or_else(|| Outcome::Done {
@@ -26,6 +33,18 @@ pub(crate) async fn steps<D: Desktop>(tools: &mut Tools<D>, args: &str) -> io::R
             result.text
         },
     }))
+}
+
+fn aims(args: &str) -> bool {
+    let args: serde_json::Value = serde_json::from_str(args).unwrap_or_default();
+    args["steps"].as_array().is_none_or(|steps| {
+        steps.iter().any(|step| {
+            !matches!(
+                step["op"].as_str(),
+                Some("key" | "media" | "volume" | "open" | "focus" | "wait")
+            )
+        })
+    })
 }
 
 /// A fresh filtered view, published for `Supervisor::view` by taking it.

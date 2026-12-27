@@ -180,7 +180,7 @@ impl Protocol for Gemini {
             Some(base) => base.replacen("ws", "http", 1),
             None => format!("https://{HOST}"),
         };
-        let body = json!({
+        let mut body = json!({
             "model": self.model,
             "store": false,
             "system_instruction": self.setup.instructions,
@@ -189,6 +189,11 @@ impl Protocol for Gemini {
                 "audio_config": {"input_stream": "audio/pcm;rate=16000"},
             },
         });
+        // The least thinking each takes with tools: Live 1's default is already "minimal",
+        // which Duplex rejects (its default is "medium").
+        if self.duplex() {
+            body["generation_config"]["thinking_level"] = "low".into();
+        }
         Some((format!("{base}/v1beta/interactions"), body))
     }
 

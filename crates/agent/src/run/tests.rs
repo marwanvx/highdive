@@ -631,6 +631,23 @@ async fn a_live_models_steps_ask_like_a_models_and_keep_the_do_schema() {
     assert_eq!(*s.approvals.lock().unwrap(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_live_key_step_takes_no_screenshot_and_waits_for_nothing() {
+    use crate::agent::Outcome;
+    let (mut t, s) = tools(false);
+    // A capture would fail here.
+    *s.capture_error.lock().unwrap() = true;
+    let began = tokio::time::Instant::now();
+    let steps = r#"{"steps":[{"op":"key","keys":["Down"]}]}"#;
+    let done = crate::replay::steps(&mut t, steps).await.unwrap();
+    assert!(
+        matches!(done, Outcome::Done { success: true, .. }),
+        "{done:?}"
+    );
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+    assert!(events(&s).iter().any(|e| matches!(e, InputEvent::Chord(_))));
+}
+
 #[test]
 fn clicking_a_send_element_asks_and_other_elements_do_not() {
     for send in ["Send", "Send message", "送信"] {
