@@ -121,6 +121,8 @@ Window {
         x: Math.round(tipX) - left
         y: Math.round(tipY) - left
         visible: up && !hidden
+        // Older Qt (6.4) does not paint a Canvas that was created in a hidden window when the window shows.
+        onVisibleChanged: if (visible) face.requestPaint()
         onRingChanged: face.requestPaint()
 
         function cue(c) {
@@ -178,6 +180,7 @@ Window {
         Canvas {
             id: face
             anchors.fill: parent
+            onAvailableChanged: if (available && own.visible) requestPaint()
             onPaint: {
                 const c = getContext("2d"), t = own.left
                 c.reset()
