@@ -70,12 +70,56 @@ fn session() -> String {
     format!("ses_highdive{}{nanos}", std::process::id())
 }
 
-/// The models a provider offers, and whether it left out for any of them if it can see pictures
-/// and use tools.
+/// The models a provider offers, whether it left out for any of them if it can see pictures
+/// and use tools, and how many of the listing are not offered.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Models {
     pub ids: Vec<String>,
     pub unknown: bool,
+    pub hidden: Hidden,
+}
+
+/// Why models of a listing were left out. Each is counted once.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Hidden {
+    pub not_chat: usize,
+    pub no_pictures: usize,
+    pub no_tools: usize,
+}
+
+impl Models {
+    /// What a picker says beside the list, in one line.
+    pub fn note(&self) -> Option<String> {
+        let mut said = vec![];
+        if self.unknown {
+            said.push(
+                "The provider does not say which of these can see pictures and use tools."
+                    .to_owned(),
+            );
+        }
+        let Hidden {
+            not_chat,
+            no_pictures,
+            no_tools,
+        } = self.hidden;
+        let why: Vec<_> = [
+            (no_pictures, "without sight of pictures"),
+            (no_tools, "without tools"),
+            (not_chat, "not for chat"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, why)| format!("{count} {why}"))
+        .collect();
+        if !why.is_empty() {
+            let total = not_chat + no_pictures + no_tools;
+            said.push(format!(
+                "Models not shown: {total} ({}). You can still type an id.",
+                why.join(", ")
+            ));
+        }
+        (!said.is_empty()).then(|| said.join(" "))
+    }
 }
 
 pub(crate) fn models(consent: &ProviderConsent) -> io::Result<Models> {
@@ -161,6 +205,7 @@ fn listed(listing: &Value) -> Models {
     };
     let mut found = vec![];
     let mut unknown = false;
+    let mut hidden = Hidden::default();
     for m in listing["data"]
         .as_array()
         .or(listing["models"].as_array())
@@ -191,11 +236,20 @@ fn listed(listing: &Value) -> Models {
         let id = m["id"]
             .as_str()
             .or_else(|| m["name"].as_str()?.strip_prefix("models/"));
-        if let Some(id) = id
-            && chats
-            && sees != Some(false)
-            && calls != Some(false)
-        {
+        let Some(id) = id else {
+            continue;
+        };
+        // Google's listing says nothing that tells its Live models apart where they claim
+        // `generateContent`, and they answer it with "only available through the Interactions
+        // API" (seen with gemini-live-1, listed as a Live model in its Interactions overview).
+        let live = m["supportedGenerationMethods"].is_array() && id.split('-').any(|p| p == "live");
+        if !chats || live {
+            hidden.not_chat += 1;
+        } else if sees == Some(false) {
+            hidden.no_pictures += 1;
+        } else if calls == Some(false) {
+            hidden.no_tools += 1;
+        } else {
             unknown |= sees.is_none() || calls.is_none();
             found.push((std::cmp::Reverse(date(m)), id.to_owned()));
         }
@@ -203,7 +257,11 @@ fn listed(listing: &Value) -> Models {
     found.sort();
     let mut ids: Vec<_> = found.into_iter().map(|(_, id)| id).collect();
     ids.dedup();
-    Models { ids, unknown }
+    Models {
+        ids,
+        unknown,
+        hidden,
+    }
 }
 
 /// Past this many messages, a new request drops the older ones, keeping at least this many.

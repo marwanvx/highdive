@@ -1721,8 +1721,12 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
     let gemini = serde_json::json!({"models": [
         {"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
+        {"name": "models/gemini-live-1", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-lively", "supportedGenerationMethods": ["generateContent"]},
     ]});
-    assert_eq!(super::listed(&gemini).ids, ["gemini-x"]);
+    let gemini = super::listed(&gemini);
+    assert_eq!(gemini.ids, ["gemini-lively", "gemini-x"]);
+    assert_eq!(gemini.hidden.not_chat, 2);
     assert!(
         super::listed(&serde_json::json!({"error": "x"}))
             .ids
@@ -1745,7 +1749,12 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
         {"id": "no-tools", "type": "chat", "modalities": {"input": ["image/png"]}, "capabilities": {"tools": {"supported": false}}},
         {"id": "judge", "type": "decision"},
     ]});
-    assert_eq!(super::listed(&opencode).ids, ["sees"]);
+    let opencode = super::listed(&opencode);
+    assert_eq!(opencode.ids, ["sees"]);
+    assert_eq!(
+        opencode.note().unwrap(),
+        "Models not shown: 2 (1 without tools, 1 not for chat). You can still type an id."
+    );
     // Anthropic says only which see pictures, DeepSeek only what each takes: tools stay unknown.
     let anthropic = serde_json::json!({"data": [
         {"id": "sees", "type": "model", "capabilities": {"image_input": {"supported": true}}},
@@ -2667,4 +2676,25 @@ fn a_long_quiet_starts_a_new_conversation_and_says_so_once() {
     }
     assert!(engine.take_forgot());
     assert!(!engine.take_forgot());
+}
+
+#[test]
+fn a_model_that_cannot_work_is_named_as_such() {
+    let said = |status, message: &str| {
+        http::answer(status, &json!({"error": {"message": message}}).to_string()).to_string()
+    };
+    for (status, message) in [
+        (
+            400,
+            "models/gemini-live-1 is only available through the Interactions API",
+        ),
+        (404, "models/x is not supported for generateContent."),
+        (404, "This is not a chat model and thus not supported here."),
+    ] {
+        assert!(
+            said(status, message).contains("choose another model"),
+            "{message}"
+        );
+    }
+    assert!(!said(400, "bad request").contains("choose another model"));
 }

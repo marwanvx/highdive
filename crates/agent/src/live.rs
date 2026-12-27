@@ -639,6 +639,7 @@ pub async fn models() -> Result<Models, String> {
         return Ok(Models {
             ids,
             unknown: false,
+            hidden: Default::default(),
         });
     }
     let consent = highdive_core::provider_consent()
