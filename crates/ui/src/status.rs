@@ -82,6 +82,10 @@ mod ffi {
         fn partial(self: Pin<&mut Status>, text: QString);
         #[qsignal]
         fn speaking(self: Pin<&mut Status>, active: bool);
+        /// Live conversation: connecting, listening, speaking, working, waiting or ended.
+        #[qsignal]
+        #[cxx_name = "liveState"]
+        fn live_state(self: Pin<&mut Status>, state: QString, text: QString, screen: bool);
 
         #[qsignal]
         fn heard(self: Pin<&mut Status>, text: QString, done: bool);
@@ -487,6 +491,11 @@ impl ffi::Status {
                     VoiceEvent::Partial { text } => status.partial(text.as_str().into()),
                     VoiceEvent::Level { percent } => status.level(percent),
                     VoiceEvent::Speaking { active } => status.speaking(active),
+                    VoiceEvent::Live {
+                        state,
+                        text,
+                        screen,
+                    } => status.live_state(state.as_str().into(), text.as_str().into(), screen),
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
