@@ -86,8 +86,9 @@ fn differs(a: &Image, b: &Image) -> bool {
     (a.width, a.height) != (b.width, b.height) || moved(&a.bgr, &b.bgr)
 }
 
-/// What a wheel notch moves a page in Chrome; other toolkits move less.
-const NOTCH: f64 = 120.;
+/// What one wheel notch moves in most apps: about three lines. Chrome moves up to about 100, so a
+/// page at this step still stays within one view there instead of skipping what lies between.
+const NOTCH: f64 = 80.;
 
 /// The longest the frames are watched after an input. An ongoing animation
 /// should trigger observation, never a repeated click.

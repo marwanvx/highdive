@@ -24,6 +24,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - The bar is smaller, no longer stretches, and says **Waiting for you** when only you can go on.
 - On Windows, Highdive tells you when a permission window, an administrator window or the lock screen is blocking it.
 - On Windows, the bar's log no longer fills with harmless clipboard warnings from Qt.
+- Tasks scroll at a normal speed: one scroll step now moves most of a page.
 - Turn on **Record problems** in Settings to make a file you can send us when something goes wrong. It never holds what you said, typed or had on screen.
 - Drawings are in the right place on scaled screens on X11 and Windows.
 - The model list says which models it leaves out and why.

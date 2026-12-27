@@ -203,7 +203,7 @@ fn scroll_defaults_to_the_focused_window_centre() {
         [
             InputEvent::Move { x: 420., y: 230. },
             // Most of a window 360 high.
-            InputEvent::Scroll { dx: 0, dy: 2 }
+            InputEvent::Scroll { dx: 0, dy: 3 }
         ]
     );
     run(
@@ -215,11 +215,11 @@ fn scroll_defaults_to_the_focused_window_centre() {
         events(&s),
         [
             InputEvent::Move { x: 100., y: 50. },
-            InputEvent::Scroll { dx: -2, dy: 0 }
+            InputEvent::Scroll { dx: -3, dy: 0 }
         ]
     );
     run(&mut t, "scroll", r#"{"direction":"up","amount":2}"#);
-    assert_eq!(events(&s)[1], InputEvent::Scroll { dx: 0, dy: -4 });
+    assert_eq!(events(&s)[1], InputEvent::Scroll { dx: 0, dy: -6 });
 }
 
 #[tokio::test(start_paused = true)]
@@ -1743,7 +1743,7 @@ fn only_a_plain_left_click_on_an_element_that_can_be_pressed_skips_the_pointer()
             InputEvent::Click(Button::Left),
             InputEvent::Click(Button::Right),
             InputEvent::DoubleClick(Button::Left),
-            InputEvent::Scroll { dx: 0, dy: 2 },
+            InputEvent::Scroll { dx: 0, dy: 3 },
             InputEvent::Drag {
                 x: 125.,
                 y: 75.,
