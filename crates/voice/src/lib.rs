@@ -138,7 +138,21 @@ pub enum Control {
 pub enum TalkFeedback {
     Push(bool),
     Level(u8),
-    TimedOut { through: Instant },
+    TimedOut {
+        through: Instant,
+    },
+    /// An utterance is over: a fixed word for why, and how long it was.
+    Ended {
+        why: &'static str,
+        ms: u64,
+    },
+}
+
+impl TalkFeedback {
+    fn ended(why: &'static str, frames: usize) -> Self {
+        let ms = frames as u64 * FRAME_TIME.as_millis() as u64;
+        Self::Ended { why, ms }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,6 +303,8 @@ struct Turn {
     voiced: usize,
     quiet: usize,
     longest_pause: usize,
+    /// Frames for which the engine has said that this turn is over.
+    ended: usize,
 }
 
 fn produce(
@@ -337,6 +353,9 @@ fn produce(
                             through: Instant::now(),
                         },
                     );
+                    if let Some(said) = &talking {
+                        tell(&mut feedback, TalkFeedback::ended("key_lost", said.frames));
+                    }
                     send(Packet {
                         gap: true,
                         talk_timed_out: true,
@@ -357,7 +376,8 @@ fn produce(
                     continue;
                 }
                 // Turning the microphone off sends what was being said.
-                if talking.take().is_some() {
+                if let Some(said) = talking.take() {
+                    tell(&mut feedback, TalkFeedback::ended("mic_off", said.frames));
                     tell(&mut feedback, TalkFeedback::Push(false));
                     send(Packet {
                         gap: std::mem::take(&mut gap),
@@ -391,7 +411,9 @@ fn produce(
                     send(Packet::marker(Kind::Press, speech_end, number))?;
                 } else {
                     if !discard_hold {
-                        talking = None;
+                        if let Some(said) = talking.take() {
+                            tell(&mut feedback, TalkFeedback::ended("released", said.frames));
+                        }
                         // Release ends the utterance now instead of after a pause.
                         send(Packet {
                             gap: std::mem::take(&mut gap),
@@ -434,7 +456,7 @@ fn produce(
                 // What the decoder thought of the words before this pause no longer holds.
                 if said.quiet > 4 {
                     said.longest_pause = said.longest_pause.max(said.quiet);
-                    turns.hints.set(number, turn::Tail::Unknown);
+                    turns.hints.set(number, turn::Tail::Unknown, false);
                 }
                 said.quiet = 0;
                 said.voiced += 1;
@@ -451,14 +473,26 @@ fn produce(
             })?;
             let capped = said.frames >= MAX_UTTERANCE_FRAMES;
             let paused = !held && {
-                let tail = turns.hints.get(number);
+                let (tail, ended) = turns.hints.get(number);
+                let waited =
+                    said.quiet >= turn::pause_frames(said.voiced, said.longest_pause, tail);
                 if turns.engine_ends {
-                    tail == turn::Tail::Ended || said.quiet >= turn::ENGINE_SILENT
+                    // An engine that hears no more words is right over a gate that hears noise.
+                    said.ended = if ended { said.ended + 1 } else { 0 };
+                    (ended && waited)
+                        || said.ended >= turn::UNFINISHED
+                        || said.quiet >= turn::ENGINE_SILENT
                 } else {
-                    said.quiet >= turn::pause_frames(said.voiced, said.longest_pause, tail)
+                    waited
                 }
             };
             if capped || paused {
+                let why = match (capped, turns.engine_ends) {
+                    (true, _) => "time_limit",
+                    (false, true) => "engine",
+                    (false, false) => "pause",
+                };
+                tell(&mut feedback, TalkFeedback::ended(why, said.frames));
                 tell(&mut feedback, TalkFeedback::Push(false));
                 send(Packet {
                     gap: std::mem::take(&mut gap),
@@ -578,9 +612,10 @@ trait Utterance {
     fn recording(&mut self) -> Option<Recording> {
         None
     }
-    /// The engine heard the turn end (`Engine::ends_turns`).
-    fn ended(&self) -> bool {
-        false
+    /// The engine heard the turn end (`Engine::ends_turns`): how its words end. None again if
+    /// the speaker went on.
+    fn ended(&self) -> Option<turn::Tail> {
+        None
     }
 }
 
@@ -590,6 +625,15 @@ fn join(mut text: String, more: &str) -> String {
     }
     text.push_str(more);
     text
+}
+
+/// Words spoken after an unfinished turn join it, except a control such as stop: that is its own.
+fn follow(earlier: String, more: &str) -> String {
+    if highdive_core::commands::reflex(more).is_some() {
+        more.to_owned()
+    } else {
+        join(earlier, more)
+    }
 }
 
 /// Keep what an engine returned; a failure is said once and marks the utterance lost.
@@ -733,9 +777,36 @@ impl Recognizer {
         mut emit: impl FnMut(Final) -> Result<()>,
     ) -> Result<()> {
         let (cloud, ends_turns) = (self.engine.cloud(), self.engine.ends_turns());
-        let mut packets = rx.into_iter();
-
-        while let Some(Some(mut first)) = packets.next() {
+        // A turn whose words ask for more, with its voiced time and when to send it anyway. A
+        // decoder that gives no text before the turn is over cannot make the producer wait.
+        let mut waiting: Option<(Final, Duration, Instant)> = None;
+        loop {
+            let next = match &waiting {
+                Some((_, _, until)) => {
+                    match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if let Some((last, ..)) = waiting.take() {
+                                emit(last)?;
+                            }
+                            continue;
+                        }
+                        next => next.ok(),
+                    }
+                }
+                None => rx.recv().ok(),
+            };
+            let mut first = match next {
+                Some(Some(first)) => first,
+                // The end of the input, and nothing more is coming.
+                Some(None) => {
+                    if let Some((last, ..)) = waiting.take() {
+                        emit(last)?;
+                    }
+                    break;
+                }
+                // A producer that failed publishes nothing.
+                None => break,
+            };
             // Local engines have nothing to open early, and a hold without speech has no text.
             if first.kind == Kind::End || (first.kind == Kind::Press && !cloud) {
                 continue;
@@ -748,9 +819,9 @@ impl Recognizer {
             if held {
                 // Connected while the user draws breath; no audio leaves before local speech detection.
                 let opened = Instant::now();
-                first = match packets.next() {
-                    Some(Some(p)) if p.kind == Kind::Audio => p,
-                    Some(Some(_)) => continue,
+                first = match rx.recv() {
+                    Ok(Some(p)) if p.kind == Kind::Audio => p,
+                    Ok(Some(_)) => continue,
                     _ => return Ok(()),
                 };
                 // The server may hang up on a silent connection.
@@ -773,14 +844,25 @@ impl Recognizer {
             let mut voiced = FRAME_TIME * u32::from(first.voiced);
             feed(&mut stream, &first.frame, &mut error);
             let mut count = 1usize;
-            // The text of the parts of a long utterance already decoded.
+            // The text already decoded: the parts of a long utterance, and an unfinished turn.
             let mut earlier = String::new();
+            let mut until = None;
+            if let Some((last, spoken, deadline)) = waiting.take() {
+                earlier = last.text;
+                voiced += spoken;
+                until = Some(deadline);
+            }
+            let carried = earlier.len();
+            let mut eof = false;
             loop {
-                let packet = match packets.next() {
-                    None => return Ok(()),
-                    Some(None) if cloud => return Ok(()),
-                    Some(None) => break,
-                    Some(Some(packet)) => packet,
+                let packet = match rx.recv() {
+                    Err(_) => return Ok(()),
+                    Ok(None) if cloud => return Ok(()),
+                    Ok(None) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(Some(packet)) => packet,
                 };
                 speech_end = packet.speech_end;
                 voiced += FRAME_TIME * u32::from(packet.voiced);
@@ -788,7 +870,7 @@ impl Recognizer {
                 let quiet = packet.quiet;
                 // A failed engine never says that the turn is over, and the user is still talking to it.
                 if ends_turns && error.is_some() {
-                    self.hints.set(packet.turn, turn::Tail::Ended);
+                    self.hints.set(packet.turn, turn::Tail::Unknown, true);
                 }
                 match packet.kind {
                     Kind::End => {
@@ -814,8 +896,10 @@ impl Recognizer {
                 }
                 feed(&mut stream, &packet.frame, &mut error);
                 count += 1;
-                if stream.as_ref().is_some_and(|s| s.ended()) {
-                    self.hints.set(packet.turn, turn::Tail::Ended);
+                if ends_turns && let Some(stream) = stream.as_ref().filter(|_| error.is_none()) {
+                    let ended = stream.ended();
+                    self.hints
+                        .set(packet.turn, ended.unwrap_or_default(), ended.is_some());
                 }
                 // Compare against this frame's deadline, not the last voiced frame.
                 let lag = if paced {
@@ -834,9 +918,13 @@ impl Recognizer {
                     let started = Instant::now();
                     let heard = stream.as_mut().and_then(|s| lost(s.update(), &mut error));
                     if let Some(heard) = heard.filter(|t| !t.is_empty()) {
-                        let text = join(earlier.clone(), &heard);
+                        let text = if carried > 0 {
+                            follow(earlier.clone(), &heard)
+                        } else {
+                            join(earlier.clone(), &heard)
+                        };
                         if !ends_turns {
-                            self.hints.set(packet.turn, turn::tail(&text));
+                            self.hints.set(packet.turn, turn::tail(&text), false);
                         }
                         if let Some(partial) = &mut self.partial {
                             partial(&text, speech_end);
@@ -883,22 +971,46 @@ impl Recognizer {
             if paced && !cloud {
                 self.decode_cost = Some(peak.max(start.elapsed()));
             }
-            let text = text.map(|t| join(earlier, &t)).filter(|t| !t.is_empty());
+            let added = text.as_deref().is_some_and(|t| !t.is_empty());
+            let text = text
+                .map(|t| {
+                    if carried > 0 {
+                        follow(earlier, &t)
+                    } else {
+                        join(earlier, &t)
+                    }
+                })
+                .filter(|t| !t.is_empty());
             if text.is_some() || recording.is_some() {
                 // There are no words to doubt in a recording.
                 let confident = text
                     .as_deref()
                     .is_none_or(|t| confidence::plausible(t, voiced));
-                emit(Final {
+                let text = text.unwrap_or_default();
+                let unfinished = !ends_turns
+                    && !held
+                    && !eof
+                    && confident
+                    && turn::tail(&text) == turn::Tail::Unfinished;
+                // Noise that added no words does not move the deadline.
+                let until = until
+                    .filter(|_| !added)
+                    .unwrap_or_else(|| speech_end + FRAME_TIME * turn::UNFINISHED as u32);
+                let last = Final {
                     error: None,
                     speech_end,
                     confident,
-                    text: text.unwrap_or_default(),
+                    text,
                     recording,
                     incomplete: false,
                     talk_timed_out: false,
                     latency: start.elapsed(),
-                })?;
+                };
+                if unfinished {
+                    waiting = Some((last, voiced, until));
+                } else {
+                    emit(last)?;
+                }
             }
         }
         Ok(())

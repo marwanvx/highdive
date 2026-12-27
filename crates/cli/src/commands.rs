@@ -1,4 +1,5 @@
 use crate::router::{Daemon, Routed, Router};
+use highdive_core::debuglog::{self, Entry};
 use highdive_core::{
     Said, VoiceEvent,
     recording::Recording,
@@ -118,6 +119,19 @@ pub fn open_text_on_press(
     });
 }
 
+fn speech_error(error: highdive_voice::SpeechError) -> &'static str {
+    use highdive_voice::SpeechError as E;
+    match error {
+        E::Consent => "settings_changed",
+        E::Key | E::Keyring | E::MissingKey => "speech_key",
+        E::Network => "speech_network",
+        E::Timeout => "speech_timeout",
+        E::NoMicrophone | E::MicrophoneBlocked | E::Microphone => "microphone",
+        E::NoWords => "no_words",
+        E::Runtime | E::ModelPath | E::Decoder => "recognizer",
+    }
+}
+
 /// Lost or doubtful audio never acts: the bar shows what was heard and asks to repeat.
 /// Some(empty text) means the audio was lost.
 fn retry(result: &Final) -> Option<String> {
@@ -181,6 +195,8 @@ impl Feedback {
         match event {
             TalkFeedback::Push(down) => VoiceEvent::Push { down },
             TalkFeedback::Level(percent) => VoiceEvent::Level { percent },
+            // For the debug log only, which `record_turn` has seen.
+            TalkFeedback::Ended { .. } => unreachable!("not sent to the bar"),
             TalkFeedback::TimedOut { through } => {
                 *self.timed_out_through.lock().unwrap() = Some(through);
                 VoiceEvent::TalkTimedOut
@@ -283,6 +299,9 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
             return Ok(());
         };
         if let Some(error) = result.error {
+            debuglog::record(Entry::VoiceResult {
+                outcome: speech_error(error),
+            });
             let text = error.to_string();
             // Noise is not a fault: the bar says it like any local result.
             feedback(if error == highdive_voice::SpeechError::NoWords {
@@ -330,15 +349,14 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
                 format!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.)
             })
             .collect();
-        highdive_core::note!(
-            "{times}{}",
-            match routed {
-                _ if retry.is_some() => "retry",
-                Routed::Halted => "halted",
-                Routed::Agent => "agent",
-                Routed::Nothing => "ignored",
-            }
-        );
+        let outcome = match routed {
+            _ if retry.is_some() => "retry",
+            Routed::Halted => "halted",
+            Routed::Agent => "agent",
+            Routed::Nothing => "ignored",
+        };
+        highdive_core::note!("{times}{outcome}");
+        debuglog::record(Entry::VoiceResult { outcome });
         if routed != Routed::Agent
             && let Err(err) = highdive_core::publish(timeline)
             && !gone(&err)
@@ -375,8 +393,13 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
             // The feedback socket accepts audio events only. A shortcut diagnostic sent
             // as a task status would close it and discard the first speech events.
             engine.listen_with_feedback(heard, emit, |event| {
+                if let TalkFeedback::Ended { why, ms } = event {
+                    debuglog::record(Entry::VoiceEnd { why, ms });
+                    return;
+                }
                 if event == TalkFeedback::Push(true) {
                     voice.begin();
+                    debuglog::record(Entry::VoiceStart);
                 }
                 voice.send(voice.capture_event(event))
             })

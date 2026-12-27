@@ -95,7 +95,7 @@ Speech recognition is off on a new install, and the microphone is open only whil
 
 There are two ways to talk, with every engine:
 
-- **Mic button**: click it and wait for "Mic on". Each request ends when you pause. Click again to turn the mic off; what you were saying is still sent.
+- **Mic button**: click it and wait for "Mic on". Each request ends when you pause; if it stops on a word such as "and" or "to", Highdive waits longer for the rest. Click again to turn the mic off; what you were saying is still sent.
 - **Talk key** (default Super+Alt+Space): hold it, speak and release. It needs no click.
 
 The talk key needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use the button there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:
@@ -158,6 +158,7 @@ Start with `highdive doctor`.
 | Daily limit reached | Raise it or turn it off in Settings, under **Safety**, or wait for the next day (UTC). |
 | Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and really listens. |
 | Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
+| Something went wrong and you want to report it | Turn on **Settings → Record problems**, do it again, then press **Open folder** and send the newest `debug-*.jsonl` file. It holds [no content](PRIVACY.md#debug-log). In a terminal: `highdive debug log on`, `path` and `off`. |
 | A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
 
 A provider that does not answer is retried and then the request ends. A retry does not repeat a desktop action; check the screen before asking again.

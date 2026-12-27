@@ -14,6 +14,7 @@ const UNKNOWN: usize = 70; // 1.1 s
 /// The text so far asks for more. Also the longest wait.
 pub const UNFINISHED: usize = 156; // 2.5 s
 /// Fallback for an engine that ends turns itself and has not; above its own silence timeout.
+/// Such an engine's end counts only once the quiet is also long enough for its words.
 pub const ENGINE_SILENT: usize = 600; // 9.6 s
 /// Someone who has spoken this long is composing as they go.
 const LONG_SPEECH: usize = 500; // 8 s
@@ -26,15 +27,13 @@ pub enum Tail {
     Finished,
     Unfinished,
     Command,
-    /// The engine heard the turn end.
-    Ended,
 }
 
 /// Quiet frames that end a turn of `voiced` frames of speech whose longest pause so far, one the
 /// person went on after, was `longest_pause`.
 pub fn pause_frames(voiced: usize, longest_pause: usize, tail: Tail) -> usize {
     let wait = match tail {
-        Tail::Command | Tail::Ended => return COMMAND,
+        Tail::Command => return COMMAND,
         Tail::Finished => FINISHED,
         Tail::Unknown => UNKNOWN,
         Tail::Unfinished => UNFINISHED,
@@ -88,22 +87,24 @@ pub fn tail(text: &str) -> Tail {
 pub struct Hints(Arc<AtomicU64>);
 
 impl Hints {
-    pub fn set(&self, turn: u64, tail: Tail) {
-        self.0.store(turn << 3 | tail as u64, Ordering::Relaxed);
+    /// `ended`: an engine that ends turns itself says this one is over.
+    pub fn set(&self, turn: u64, tail: Tail, ended: bool) {
+        let value = turn << 3 | u64::from(ended) << 2 | tail as u64;
+        self.0.store(value, Ordering::Relaxed);
     }
 
-    pub fn get(&self, turn: u64) -> Tail {
+    pub fn get(&self, turn: u64) -> (Tail, bool) {
         let value = self.0.load(Ordering::Relaxed);
         if value >> 3 != turn {
-            return Tail::Unknown;
+            return (Tail::Unknown, false);
         }
-        [
+        let tail = [
             Tail::Unknown,
             Tail::Finished,
             Tail::Unfinished,
             Tail::Command,
-            Tail::Ended,
-        ][(value & 7) as usize]
+        ][(value & 3) as usize];
+        (tail, value & 4 != 0)
     }
 }
 
@@ -156,8 +157,8 @@ mod tests {
     #[test]
     fn a_hint_about_another_turn_is_ignored() {
         let hints = Hints::default();
-        hints.set(2, Tail::Ended);
-        assert_eq!(hints.get(2), Tail::Ended);
-        assert_eq!(hints.get(3), Tail::Unknown);
+        hints.set(2, Tail::Command, true);
+        assert_eq!(hints.get(2), (Tail::Command, true));
+        assert_eq!(hints.get(3), (Tail::Unknown, false));
     }
 }

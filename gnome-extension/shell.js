@@ -31,6 +31,7 @@ export default class HighdiveWindows {
         this._generation = 1;
         this._windows = new Set();
         this._timer = 0;
+        this._commits = new Map();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(XML, this);
         this._dbus.export(Gio.DBus.session, PATH);
 
@@ -75,8 +76,14 @@ export default class HighdiveWindows {
             obj.disconnectObject(this);
         if (this._timer)
             GLib.source_remove(this._timer);
+        for (const [source, answer] of this._commits) {
+            GLib.source_remove(source);
+            answer();
+        }
         this._dbus.unexport();
-        this._windows = this._dbus = null;
+        this._windows = null;
+        this._dbus = null;
+        this._commits = null;
         this._timer = 0;
     }
 
@@ -234,10 +241,13 @@ export default class HighdiveWindows {
             const field = !!Main.inputMethod.currentFocus;
             if (field)
                 Main.inputMethod.commit(text);
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, field ? COMMIT_MS : 0, () => {
-                invocation.return_value(new GLib.Variant('(b)', [field]));
+            const answer = () => invocation.return_value(new GLib.Variant('(b)', [field]));
+            const source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, field ? COMMIT_MS : 0, () => {
+                this._commits.delete(source);
+                answer();
                 return GLib.SOURCE_REMOVE;
             });
+            this._commits.set(source, answer);
         });
     }
 
@@ -406,6 +416,11 @@ export default class HighdiveWindows {
         this._owner().then(owner => {
             if (!isTrusted(sender, owner)) {
                 invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', `only the owner of ${TRUSTED_NAME} may call`);
+                return;
+            }
+            // Turned off while the owner was looked up: nothing would clean up after the call.
+            if (!this._dbus) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'the extension is off');
                 return;
             }
             run();

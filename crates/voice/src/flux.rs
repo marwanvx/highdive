@@ -1,6 +1,6 @@
 //! One authenticated stream per utterance. This runs on the decoder
 //! thread, never the microphone callback or the agent's stop-watcher runtime.
-use super::{Engine, Recognizer, Result, Utterance};
+use super::{Engine, Recognizer, Result, Utterance, turn, turn::Tail};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use std::time::Duration;
 use tokio::{
@@ -135,12 +135,22 @@ struct Words {
     current: String,
     /// The last turn is over and no new one has started.
     ended: bool,
+    /// The microphone is on: a control such as stop stands alone, whatever came before it.
+    open: bool,
     fresh: bool,
 }
 
 impl Words {
+    fn then(&self, done: String, more: &str) -> String {
+        if self.open {
+            crate::follow(done, more)
+        } else {
+            crate::join(done, more)
+        }
+    }
+
     fn text(&self) -> String {
-        crate::join(self.done.clone(), &self.current)
+        self.then(self.done.clone(), &self.current)
     }
 
     fn finished(&self) -> Result<String> {
@@ -180,7 +190,8 @@ fn receive(
         }
         Some("EndOfTurn") => {
             words.current.clear();
-            words.done = crate::join(std::mem::take(&mut words.done), transcript);
+            let done = std::mem::take(&mut words.done);
+            words.done = words.then(done, transcript);
             words.ended = true;
             Ok(value["trigger"] == "manual")
         }
@@ -195,7 +206,10 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> Turn<'a, S> {
             socket,
             pcm: Vec::with_capacity(CHUNK),
             held,
-            words: Words::default(),
+            words: Words {
+                open: !held,
+                ..Words::default()
+            },
         }
     }
 
@@ -214,9 +228,6 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> Turn<'a, S> {
                 tokio::task::yield_now().await;
                 while let Some(message) = self.socket.next().now_or_never() {
                     receive(message, &mut self.words)?;
-                    if !self.held && self.words.ended {
-                        break;
-                    }
                 }
                 Ok(())
             })
@@ -229,18 +240,16 @@ impl<'a, S: AsyncRead + AsyncWrite + Unpin> Turn<'a, S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> Utterance for Turn<'_, S> {
     fn hold(&mut self) {
         self.held = true;
+        self.words.open = false;
     }
 
-    fn ended(&self) -> bool {
-        !self.held && self.words.ended
+    fn ended(&self) -> Option<Tail> {
+        (!self.held && self.words.ended).then(|| turn::tail(&self.words.text()))
     }
 
     fn feed(&mut self, audio: &[f32]) -> Result<()> {
-        // What follows the end of an open turn belongs to the next one.
-        // shortcut: speech resumed within the pre-roll (500 ms) is kept; a slower notice loses it.
-        if self.ended() {
-            return Ok(());
-        }
+        // Audio goes on after the server ends a turn: the speaker may only have paused, and what
+        // they add starts another turn on this stream.
         for sample in audio {
             self.pcm
                 .extend_from_slice(&((*sample * 32768.) as i16).to_le_bytes());
@@ -260,7 +269,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Utterance for Turn<'_, S> {
     }
 
     fn finish(mut self: Box<Self>) -> Result<String> {
-        if self.ended() {
+        if self.ended().is_some() {
             self.runtime.block_on(async {
                 let _ = timeout(WAIT, self.socket.close(None)).await;
             });
@@ -384,18 +393,28 @@ mod tests {
     }
 
     #[test]
-    fn an_open_turn_ends_when_the_server_says_so_and_sends_nothing_more() {
+    fn an_open_turn_goes_on_when_the_speaker_does_after_the_server_ended_it() {
         let rt = Builder::new_current_thread().enable_all().build().unwrap();
         let (client, mut server) = pair(&rt);
         let mut stream = Box::new(Turn::new(&rt, client, false));
-        rt.block_on(server.send(event(&turn(0, "EndOfTurn", "model", "Open it."))))
-            .unwrap();
-        stream.feed(&[0.; CHUNK / 2]).unwrap();
-        assert!(stream.ended());
-        stream.feed(&[0.; CHUNK]).unwrap();
-        assert_eq!(stream.finish().unwrap(), "Open it.");
+        let mut say = |stream: &mut Turn<_>, json: String| {
+            rt.block_on(server.send(event(&json))).unwrap();
+            stream.feed(&[0.; CHUNK / 2]).unwrap();
+        };
+        say(&mut stream, turn(0, "EndOfTurn", "model", "Open it and"));
+        assert_eq!(stream.ended(), Some(Tail::Unfinished));
+        say(&mut stream, turn(1, "StartOfTurn", "", "send"));
+        assert_eq!(stream.ended(), None);
+        say(&mut stream, turn(1, "EndOfTurn", "model", "send it."));
+        assert_eq!(stream.ended(), Some(Tail::Finished));
+        say(&mut stream, turn(2, "EndOfTurn", "model", "Stop."));
+        assert_eq!(stream.ended(), Some(Tail::Command));
+        assert_eq!(stream.finish().unwrap(), "Stop.");
         rt.block_on(async {
-            assert!(matches!(server.next().await, Some(Ok(Message::Binary(_)))));
+            // All the audio went, and nothing had to be forced.
+            for _ in 0..4 {
+                assert!(matches!(server.next().await, Some(Ok(Message::Binary(_)))));
+            }
             assert!(matches!(server.next().await, Some(Ok(Message::Close(_)))));
         });
     }
@@ -415,7 +434,7 @@ mod tests {
             rt.block_on(server.send(event(&turn(0, "EndOfTurn", "timeout", "Open it."))))
                 .unwrap();
             stream.feed(&[0.; CHUNK / 2]).unwrap();
-            assert!(!stream.ended());
+            assert!(stream.ended().is_none());
             let peer = rt.spawn(async move {
                 while server.next().await.unwrap().unwrap() != event(r#"{"type":"ForceEndTurn"}"#) {
                 }

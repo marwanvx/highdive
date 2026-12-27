@@ -137,11 +137,12 @@ Window {
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
-        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false, update_automatically: true
+        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false
     })
     property var tiers: []
     property int maxInstructions: 4000
     property int maxRequest: 8000
+    property string debugLogFolder: ""
     // Why the last change was refused, or a field validation message.
     property string problem: ""
 
@@ -365,6 +366,7 @@ Window {
         tiers = snapshot.tiers
         maxInstructions = snapshot.max_instructions
         maxRequest = snapshot.max_request
+        debugLogFolder = snapshot.debug_log_folder
         // Hidden, it asks neither the keyring nor the provider for anything.
         if (visible) {
             syncKeyState()
@@ -896,6 +898,30 @@ Window {
                     UpdateSection {
                         controller: page
                         onReady: version => page.updateReady(version)
+                    }
+
+                    SettingsSection {
+                        width: parent.width
+
+                        SwitchRow {
+                            title: qsTr("Record problems")
+                            hint: checked ? qsTr("Do again what went wrong, then send the newest file to the person helping you.")
+                                : qsTr("Notes what Highdive did, never your words or your screen. Nothing is sent.")
+                            checked: page.config.debug_log
+                            onToggled: page.apply({ debug_log: checked ? "false" : "true" })
+                        }
+                        SettingRow {
+                            visible: page.config.debug_log && page.debugLogFolder !== ""
+                            title: qsTr("The file to send")
+
+                            SettingsButton {
+                                label: qsTr("Open folder")
+                                kind: "secondary"
+                                // A Windows path has a drive letter and backslashes.
+                                onClicked: Qt.openUrlExternally("file://" + encodeURI(page.debugLogFolder.replace(/\\/g, "/").replace(/^(?!\/)/, "/"))
+                                    .replace(/#/g, "%23").replace(/\?/g, "%3F"))
+                            }
+                        }
                     }
 
                     SettingsButton {

@@ -58,6 +58,7 @@ What a daily limit covers:
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `update_automatically` | `true` | Look for a new release once a day and download it. You choose when to install it. A copy built from source never updates itself. |
 | `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
+| `debug_log` | `false` | Write what happened, without any content, to a file in the state folder. See [Privacy](PRIVACY.md#debug-log). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
 
@@ -109,11 +110,12 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `setup whisper download <size>` | Download a Whisper model, or with `program` in place of a size, the Whisper program. |
 | `setup ocr download [language]` | Download screen-text data for a language and English. |
 | `models` | Ask the chosen provider for its models. |
+| `debug log [on\|off\|path]` | Turn the [debug log](PRIVACY.md#debug-log) on or off, or print its folder. Without a word: say whether it is on, and where. |
 | `memory [clear]` | List what is remembered, or delete all of it. |
 | `setup update check [--json]`, `setup update download`, `setup update install` | Look for a new release, download it, install it. |
 | `timing` | List the steps of the latest request with times. |
 
-Models, voices and OCR data are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and `debug` commands are in [Development](DEVELOPMENT.md).
+Models, voices and OCR data are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and the other `debug` commands are in [Development](DEVELOPMENT.md).
 
 ## Environment variables
 
@@ -135,6 +137,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 |---|---|
 | `~/.config/highdive/config.toml` | Settings. |
 | `~/.local/state/highdive/remote-desktop.token` | Saved GNOME screen and input grant. |
+| `~/.local/state/highdive/debug-*.jsonl` | The [debug log](PRIVACY.md#debug-log), while it is on. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
 | `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
 | `~/.cache/highdive/` | Whisper models, reply voices and screen-text data. |
@@ -150,7 +153,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, and downloaded speech and screen-text files. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech and screen-text files. |
 | `%LOCALAPPDATA%\moonshine_voice\` | Moonshine models. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 

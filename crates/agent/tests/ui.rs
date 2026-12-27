@@ -2455,6 +2455,23 @@ fn skip_setup_ends_the_guide_and_the_settings_page_opens_it_again() {
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn recording_problems_is_turned_on_and_off_in_settings() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"openai\"\n", VOICE_STUB);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // From the end of the home page: "Setup guide", then the switch.
+    shift_tab(&c);
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, "debug_log = true");
+    pause(600);
+    shoot_page(&c, root, page, "record-problems-on");
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, "debug_log = false");
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn a_guide_closed_midway_returns_and_is_driven_by_the_keyboard() {
     let (_dir, mut ui) = bar_with_stub("show_guide = true\n", VOICE_STUB);
     let (c, root, _, _) = connect();

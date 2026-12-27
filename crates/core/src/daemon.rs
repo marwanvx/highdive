@@ -89,6 +89,7 @@ async fn start(
         .stack_size(WORKER_STACK)
         .spawn(move || worker(jobs_for_worker))?;
     crate::note!("highdive ready");
+    crate::debuglog::record(crate::debuglog::Entry::DaemonStart);
     let result = tokio::select! {
         result = bar_exit(bar) => result,
         () = shutdown => Ok(()),
@@ -190,6 +191,124 @@ mod tests {
             }
         };
         assert_eq!(said, "héllo");
+    }
+
+    /// A task with marked words wherever content can be: each must stay out of the debug log.
+    fn secretive(mut jobs: Jobs) {
+        use crate::task::Phase;
+        while let Some(mut job) = jobs.queue.blocking_recv() {
+            let send = |event| job.events.send(event).unwrap();
+            crate::change_settings(&[("custom_instructions".into(), "SECRETinstructions".into())])
+                .unwrap();
+            send(TaskEvent::Progress {
+                phase: Phase::Round,
+            });
+            send(TaskEvent::Call {
+                text: "type_text SECRETtyped".into(),
+            });
+            send(TaskEvent::Result {
+                ok: false,
+                text: "window \"SECRETtitle\" SECRETbare was not found".into(),
+            });
+            send(TaskEvent::Call {
+                text: "SECRETtool".into(),
+            });
+            send(TaskEvent::Waiting {
+                text: "SECRETwaiting".into(),
+            });
+            send(TaskEvent::Approve {
+                text: "Click the SECRETcontrol button in /home/SECRETpath".into(),
+                id: 7,
+            });
+            assert!(job.answers.blocking_recv().is_some_and(|a| a.yes));
+            send(TaskEvent::Answer {
+                text: "SECRETanswer".into(),
+            });
+            send(TaskEvent::End(Ended {
+                kind: EndKind::Failed,
+                text: "the provider answered 402: SECRETerror".into(),
+                success: false,
+            }));
+        }
+    }
+
+    #[test]
+    fn the_debug_log_holds_no_content_and_nothing_when_off() {
+        const DIR: &str = "HIGHDIVE_TEST_LOGGING_DAEMON";
+        const TEST: &str = "daemon::tests::the_debug_log_holds_no_content_and_nothing_when_off";
+        if let Some(dir) = std::env::var_os(DIR) {
+            run_in(Path::new(&dir), secretive).unwrap();
+            return;
+        }
+        for on in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = dir.path().join("highdive");
+            std::fs::create_dir(&config).unwrap();
+            std::fs::write(
+                config.join("config.toml"),
+                format!(
+                    "debug_log = {on}\nengine = \"openrouter\"\nmodel = \"/home/SECRETmodel\"\n"
+                ),
+            )
+            .unwrap();
+            let state = dir.path().join("state");
+            let daemon = Child(
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", TEST])
+                    .env(DIR, dir.path())
+                    .env("XDG_CONFIG_HOME", dir.path())
+                    .env("XDG_STATE_HOME", &state)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            let path = dir.path().join("control.sock");
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let until = Instant::now() + Duration::from_secs(30);
+            loop {
+                let ask = crate::ask_at(&path, "SECRETrequest", |_| {}, |_| Some(true));
+                match runtime.block_on(ask) {
+                    Ok(end) => {
+                        assert!(end.text.contains("SECRETerror"), "{}", end.text);
+                        break;
+                    }
+                    Err(error) => {
+                        assert!(Instant::now() < until, "no answer: {error}");
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+            drop(daemon);
+            let files: Vec<_> = std::fs::read_dir(state.join("highdive"))
+                .into_iter()
+                .flatten()
+                .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+                .collect();
+            if !on {
+                assert!(files.is_empty(), "{files:?}");
+                continue;
+            }
+            let log = files.concat();
+            assert!(!log.contains("SECRET"), "{log}");
+            for fact in [
+                r#""event":"daemon_start""#,
+                r#""event":"task_start","task":1,"input":"text","provider":"openrouter","model":"other""#,
+                r#""phase":"round""#,
+                r#""kind":"type_text""#,
+                r#""ok":false,"error":"not_found""#,
+                r#""kind":"tool""#,
+                r#""what":"approval_asked""#,
+                r#""event":"approval","yes":true"#,
+                r#""changed":["custom_instructions"]"#,
+                r#""end":"failed","error":"provider","status":402"#,
+            ] {
+                assert!(log.contains(fact), "{fact}\n{log}");
+            }
+        }
     }
 
     #[test]

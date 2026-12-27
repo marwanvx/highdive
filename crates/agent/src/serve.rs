@@ -49,6 +49,22 @@ const NEW_AFTER_SHARING: &str =
     "This is a new conversation: sharing with the AI provider was turned off.";
 const NEW_AFTER_QUIET: &str = "This is a new conversation: more than two hours had passed.";
 
+fn record_session(state: &'static str, why: &'static str) {
+    highdive_core::debuglog::record(highdive_core::debuglog::Entry::Session { state, why });
+}
+
+/// Which of the notices about a lost conversation this is.
+fn lost_because(notice: &str) -> &'static str {
+    match notice {
+        NEW_AFTER_STOP => "stopped",
+        NEW_AFTER_ERROR => "error",
+        NEW_AFTER_CHANGE => "settings_changed",
+        NEW_AFTER_SHARING => "sharing_off",
+        NEW_AFTER_QUIET => "quiet",
+        _ => "other",
+    }
+}
+
 /// A conversation that a session hands to the one replacing it.
 pub type Past = Box<dyn std::any::Any + Send>;
 
@@ -922,6 +938,9 @@ async fn serve_with_startup_sharing<S, F>(
             }
         }
         // Told with this reply, unless there is none to show it with.
+        if let Some(why) = lost {
+            record_session("lost", lost_because(why));
+        }
         if !matches!(&outcome, Ok(Outcome::Said(text)) if text.is_empty())
             && let Some(notice) = lost.take()
         {
@@ -936,6 +955,20 @@ async fn serve_with_startup_sharing<S, F>(
                 (Left::Ended, Err(error)) => (live.after(Some(error)), NEW_AFTER_ERROR),
                 (Left::Ended, Ok(_)) => (After::Keep, ""),
             };
+            let how = match left {
+                Left::Revoked => "sharing_off",
+                Left::Dropped => "stopped",
+                Left::Ended if outcome.is_err() => "error",
+                Left::Ended => "task_ended",
+            };
+            record_session(
+                match after {
+                    After::Keep => "kept",
+                    After::Rebuild => "rebuilt",
+                    After::Forget => "dropped",
+                },
+                how,
+            );
             match after {
                 After::Keep => {}
                 After::Rebuild => stale = true,
