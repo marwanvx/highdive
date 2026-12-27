@@ -340,6 +340,9 @@ struct Reach {
     how: Operability,
 }
 
+/// Where the agent's words to the user go while its task runs.
+type Say = Box<dyn Fn(&str) + Send>;
+
 pub struct Tools<D> {
     desktop: D,
     #[cfg(test)]
@@ -416,7 +419,7 @@ pub struct Tools<D> {
     /// Something of ours is on the overlay, to take down at the next action.
     drawn: bool,
     /// Where the agent's words to the user go while a task runs.
-    answer: Option<Box<dyn Fn(&str) + Send>>,
+    answer: Option<Say>,
     /// A user message was handed to the model and its reply to it is due.
     pub(crate) answering: bool,
     /// Something of that reply was shown.
