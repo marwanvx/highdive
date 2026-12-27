@@ -216,7 +216,40 @@ const MAX_HISTORY: usize = 160;
 const MAX_AUDIO: usize = 80 << 20;
 
 /// After this long, a request starts a new conversation if the task before it was finished.
-const FRESH: Duration = Duration::from_secs(15 * 60);
+/// [`MAX_HISTORY`] bounds what a long one costs.
+const FRESH: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// Follows a request whose reply never arrived whole: its calls run while the model still writes,
+/// and are not in the conversation.
+const INTERRUPTED: &str = "[Your last reply was interrupted before it arrived whole. Some of its actions may have run: check before repeating them.]";
+
+/// The kind of an error that says nothing about the conversation: the same one may be sent again.
+pub(crate) const TRANSIENT: io::ErrorKind = io::ErrorKind::ResourceBusy;
+
+/// Whether the conversation is still good after this error.
+pub(crate) fn transient(error: &io::Error) -> bool {
+    use io::ErrorKind as Kind;
+    matches!(
+        error.kind(),
+        Kind::TimedOut
+            | Kind::NotConnected
+            | Kind::UnexpectedEof
+            | Kind::ConnectionReset
+            | Kind::ConnectionAborted
+            | TRANSIENT
+    )
+}
+
+/// A conversation on its way from one engine to the next, held in memory only.
+pub(crate) struct Past {
+    protocol: Protocol,
+    base_url: String,
+    model: String,
+    key: Option<Key>,
+    history: Vec<Msg>,
+    used: Option<Instant>,
+    pending: bool,
+}
 
 /// Width, height and data URL of a picture.
 pub(crate) type View = (u32, u32, String);
@@ -404,7 +437,21 @@ pub(crate) fn failure(v: &Value) -> io::Error {
         .and_then(|code| u16::try_from(code).ok())
         .unwrap_or(0);
     let code = format!("{} {}", e["code"], e["type"]);
-    io::Error::other(format!("{text}{}", http::hint(status, &code, text)))
+    let busy = [
+        "overloaded",
+        "rate_limit",
+        "server_error",
+        "timeout",
+        "api_error",
+    ];
+    let kind =
+        if status == 402 || status == 429 || status >= 500 || busy.iter().any(|b| code.contains(b))
+        {
+            TRANSIENT
+        } else {
+            io::ErrorKind::Other
+        };
+    io::Error::new(kind, format!("{text}{}", http::hint(status, &code, text)))
 }
 
 pub(crate) fn mime(data_url: &str) -> &str {
@@ -431,6 +478,10 @@ struct State {
     heard: Vec<String>,
     /// When the conversation last went on.
     used: Option<Instant>,
+    /// The last request has no whole reply yet.
+    pending: bool,
+    /// A long quiet started a new conversation, and the user has not been told.
+    forgot: bool,
 }
 
 /// Whether this call says that the task is over. One that was refused is followed by another reply.
@@ -502,6 +553,7 @@ impl State {
         match input {
             Input::Request(text) => {
                 if idle.is_some_and(|idle| idle > FRESH) && self.finished() {
+                    self.forgot = !self.history.is_empty();
                     self.history.clear();
                 }
                 // The new one may be "continue" or an answer, so the task before it stays whole.
@@ -532,13 +584,16 @@ impl State {
                 }
                 // Anchored to this request, so it stays true in later rounds.
                 let view = self.view.take();
-                let text = if view.is_some() {
+                let mut text = if view.is_some() {
                     text
                 } else {
                     format!(
                         "{text}\n[No view attached: usually no window has the focus. Open or focus the one the task needs.]"
                     )
                 };
+                if self.pending && !self.history.is_empty() {
+                    text = format!("{text}\n{INTERRUPTED}");
+                }
                 self.history.push(Msg::User(text, view));
                 self.attach_heard();
             }
@@ -676,9 +731,10 @@ fn a_minute_of_audio_is_metered_at_what_it_is_billed() {
     assert_eq!(audio_surcharge(&[]), 0);
 }
 
-/// Blocking: one HTTP round trip with the conversation so far.
+/// Blocking: one HTTP round trip with the conversation so far. The state is not locked while the
+/// provider writes, so that a dropped round cannot hold up whoever takes the conversation over.
 fn round(
-    state: &mut State,
+    shared: &Mutex<State>,
     meter: &Mutex<Tokens>,
     post: impl FnMut(&Request, &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>,
     tools: &[ToolSpec],
@@ -686,6 +742,8 @@ fn round(
     emit: &mut dyn FnMut(Chunk) -> io::Result<()>,
     progress: impl Fn(Phase),
 ) -> io::Result<()> {
+    let lock = || shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut state = lock();
     state
         .begin(input)
         .inspect_err(|_| progress(Phase::EncodeFailed))?;
@@ -697,8 +755,9 @@ fn round(
     let request = state.wire.request(tools, &state.history, state.speed);
     state.round = Round::default();
     state.wire.reset();
+    state.pending = true;
     let mut unreported = audio_surcharge(&state.history);
-    let State { wire, round, .. } = &mut *state;
+    drop(state);
     let mut usage = *meter.lock().unwrap_or_else(PoisonError::into_inner);
     let sent = Instant::now();
     let mut first_ms = None;
@@ -708,6 +767,8 @@ fn round(
             first_ms = Some(sent.elapsed().as_millis() as u64);
         }
         let before = usage;
+        let mut state = lock();
+        let State { wire, round, .. } = &mut *state;
         let result = wire.event(data, round, &mut usage, emit);
         if usage != before {
             usage.input += std::mem::take(&mut unreported);
@@ -717,10 +778,11 @@ fn round(
     };
     answered(&request, post, &mut data).map_err(|e| http::redacted(e, &request.headers))?;
     progress(Phase::StreamEnd);
+    let mut state = lock();
     if let Some(cut) = state.round.cut.take() {
         // Words that were cut short are still worth reading; half a call is not worth running.
         if !state.round.calls.is_empty() || state.round.text.trim().is_empty() {
-            return Err(cut);
+            return Err(io::Error::new(TRANSIENT, cut));
         }
         state.round.text.insert_str(0, "(This reply was cut off.) ");
         state.round.done = true;
@@ -739,6 +801,7 @@ fn round(
         end_ms: Some(sent.elapsed().as_millis() as u64),
         ..r.counts
     };
+    state.pending = false;
     // An empty turn says nothing to the model either, and several services refuse one.
     if !r.text.trim().is_empty() || !r.calls.is_empty() {
         state.history.push(Msg::Model(Model {
@@ -754,6 +817,11 @@ pub struct Keyed {
     // For clients that read usage themselves rather than attaching a meter.
     usage: Arc<Mutex<Tokens>>,
     state: Arc<Mutex<State>>,
+    /// What the conversation belongs to.
+    protocol: Protocol,
+    base_url: String,
+    model: String,
+    key: Option<Key>,
     http: Arc<dyn Post>,
     pub(crate) link: Option<crate::serve::Link>,
     pub(crate) sharing: Option<Sharing>,
@@ -809,6 +877,7 @@ impl Keyed {
             return Err(invalid(format!("no API key for {}", provider.id)));
         }
         let base = address(provider, consent);
+        let (protocol, held, named) = (provider.protocol, key.clone(), model.clone());
         let wire: Box<dyn Wire> = match (provider.protocol, key) {
             (Protocol::Responses, Some(key)) => {
                 Box::new(openai::Responses::new(&model, key, instructions))
@@ -850,7 +919,13 @@ impl Keyed {
                 steer: None,
                 heard: Vec::new(),
                 used: None,
+                pending: false,
+                forgot: false,
             })),
+            protocol,
+            base_url: base.to_owned(),
+            model: named,
+            key: held,
             link: None,
             sharing: None,
             #[cfg(target_os = "linux")]
@@ -866,6 +941,72 @@ impl Keyed {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .speed = speed;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Give up what was typed or said for a task that ended without reading it.
+    pub(crate) fn drop_pending(&mut self) {
+        let mut state = self.lock();
+        state.steer = None;
+        state.heard.clear();
+    }
+
+    /// Whether a long quiet started a new conversation since this was last asked.
+    pub(crate) fn take_forgot(&mut self) -> bool {
+        std::mem::take(&mut self.lock().forgot)
+    }
+
+    /// Take the conversation out, for the engine that replaces this one.
+    pub(crate) fn past(&mut self) -> Past {
+        let mut state = self.lock();
+        let history = std::mem::take(&mut state.history);
+        let (used, pending) = (state.used, state.pending);
+        drop(state);
+        Past {
+            protocol: self.protocol,
+            base_url: self.base_url.clone(),
+            model: self.model.clone(),
+            key: self.key.clone(),
+            history,
+            used,
+            pending,
+        }
+    }
+
+    /// Go on with a conversation, if it was made with this provider, address and key. Another model
+    /// takes it over only where nothing in it is bound to the model that wrote it.
+    pub(crate) fn resume(&mut self, mut past: Past) -> bool {
+        let same_key = match (&self.key, &past.key) {
+            (Some(a), Some(b)) => a.same_secret(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if self.protocol != past.protocol || self.base_url != past.base_url || !same_key {
+            return false;
+        }
+        if self.model != past.model {
+            // OpenAI's reasoning items and Gemini's signed parts belong to their model.
+            if !matches!(self.protocol, Protocol::Anthropic | Protocol::Chat) {
+                return false;
+            }
+            for message in &mut past.history {
+                match message {
+                    Msg::Model(m) => m.raw.clear(),
+                    Msg::Audio(urls) => urls.clear(),
+                    _ => {}
+                }
+            }
+            past.history
+                .retain(|m| !matches!(m, Msg::Audio(u) if u.is_empty()));
+        }
+        let mut state = self.lock();
+        state.history = past.history;
+        state.used = past.used;
+        state.pending = past.pending;
+        true
     }
 
     pub(crate) fn matches_key(&self, key: Option<&Key>) -> bool {
@@ -1002,7 +1143,6 @@ impl Engine for Keyed {
             .clone()
             .map(|spend| (spend, self.billing.clone()));
         tokio::task::spawn_blocking(move || {
-            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
             let round_usage = Mutex::default();
             let meter = if account.is_some() {
                 &round_usage
@@ -1024,7 +1164,7 @@ impl Engine for Keyed {
                 }
             };
             let result = round(
-                &mut state,
+                &state,
                 meter,
                 |request, data| {
                     if sharing.as_ref().is_some_and(|allowed| !allowed()) {
@@ -1048,7 +1188,6 @@ impl Engine for Keyed {
                 &mut emit,
                 progress,
             );
-            drop(state);
             let accounted = if let Some((spend, billing)) = account {
                 let used = round_usage
                     .into_inner()

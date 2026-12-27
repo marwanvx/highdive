@@ -730,7 +730,7 @@ fn only_a_typed_sharing_error_is_reported_as_a_sharing_refusal() {
     for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::Other] {
         let (outcome, discard) =
             task_result(Err(io::Error::new(kind, EngineError::SharingChanged)));
-        assert!(discard);
+        assert_eq!(discard, Left::Revoked);
         assert_eq!(
             outcome.unwrap(),
             Outcome::Refused(EngineError::SharingChanged.to_string())
@@ -746,9 +746,13 @@ fn only_a_typed_sharing_error_is_reported_as_a_sharing_refusal() {
 async fn user_stop_still_discards_a_session_if_its_sharing_check_failed() {
     let task = async { Err(io::Error::other(EngineError::SharingChanged)) };
     tokio::pin!(task);
-    let (outcome, discard) = wind_down(task.as_mut()).await;
+    let (outcome, discard) = wind_down(task.as_mut(), WIND_DOWN).await;
     assert_eq!(outcome.unwrap(), Outcome::Stopped);
-    assert!(discard, "the revoked provider thread must not be reused");
+    assert_eq!(
+        discard,
+        Left::Revoked,
+        "the revoked provider thread must not be reused"
+    );
 }
 
 #[tokio::test]
@@ -773,8 +777,11 @@ async fn stopping_or_disconnecting_during_cold_or_warm_validation_never_admits_a
             let supervisor = Supervisor::default();
             let (client, mut cancel) = oneshot::channel();
             let checks = Arc::new(Semaphore::new(1));
+            let mut past = None;
             let prepare = prepare_session(
                 previous,
+                false,
+                &mut past,
                 |_| async {
                     assert!(
                         !warm,
@@ -823,8 +830,11 @@ async fn revoking_sharing_cancels_pending_session_startup() {
     let (_connected, mut cancel) = oneshot::channel();
     let supervisor = Supervisor::default();
     let checks = Arc::new(Semaphore::new(1));
+    let mut past = None;
     let start = prepare_session(
         None,
+        false,
+        &mut past,
         |startup| async move {
             let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
             assert!(startup.send(grant).is_ok());
@@ -1188,7 +1198,7 @@ mod interrupted_text {
             tokio::pin!(task);
             let outcome = tokio::select! {
                 biased;
-                () = link.supervisor.stopped() => wind_down(task.as_mut()).await.0,
+                () = link.supervisor.stopped() => wind_down(task.as_mut(), WIND_DOWN).await.0,
                 result = &mut task => task_result(result).0,
             };
             link.finish(outcome)
@@ -1859,4 +1869,64 @@ async fn a_wait_for_the_user_is_shown_once_and_taken_back_also_by_a_stop() {
         let shown = statuses(&mut bar, if stop { "stopped" } else { "done" }).await;
         assert_eq!(told(&shown, "waiting"), ["Unlock the screen.", ""]);
     }
+}
+
+/// Answers with everything it was asked, so a kept conversation shows in its replies.
+struct Remembers {
+    heard: Vec<String>,
+}
+
+impl Session for Remembers {
+    async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
+        self.heard.push(request.to_owned());
+        match request {
+            "hang" => std::future::pending().await,
+            "blip" => Err(io::ErrorKind::TimedOut.into()),
+            "break" => Err(io::ErrorKind::InvalidData.into()),
+            _ => Ok(Outcome::Said(self.heard.join(" "))),
+        }
+    }
+
+    fn after(&self, error: Option<&io::Error>) -> After {
+        match error.map(io::Error::kind) {
+            None => After::Rebuild,
+            Some(io::ErrorKind::TimedOut) => After::Keep,
+            Some(_) => After::Forget,
+        }
+    }
+
+    fn past(&mut self) -> Option<Past> {
+        Some(Box::new(std::mem::take(&mut self.heard)))
+    }
+
+    fn resume(&mut self, past: Past) -> bool {
+        past.downcast().map(|past| self.heard = *past).is_ok()
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_outlives_a_stop_and_a_blip_and_its_loss_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let worker = worker(|_| async { Ok(Remembers { heard: vec![] }) });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    wait_for_daemon(&path);
+    let said = |request: &'static str| {
+        let path = path.clone();
+        async move { ask(&path, request, true).await.1.text }
+    };
+    assert_eq!(said("one").await, "one");
+
+    let stopped = asking(&path, "hang");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    halt_at(&path, false).await.unwrap();
+    assert_eq!(stopped.await.unwrap().kind, EndKind::Stopped);
+    assert_eq!(said("two").await, "one hang two");
+
+    assert!(!said("blip").await.contains("new conversation"));
+    assert_eq!(said("three").await, "one hang two blip three");
+
+    assert!(!said("break").await.contains("new conversation"));
+    assert_eq!(said("four").await, format!("four\n{NEW_AFTER_ERROR}"));
+    assert_eq!(said("five").await, "four five");
 }

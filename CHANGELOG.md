@@ -5,6 +5,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [Unreleased]
 
 - Ask a question while a task runs: the answer appears at once and the task goes on.
+- The conversation is no longer forgotten after a stop, a lost connection, a busy provider or a change of model (where the provider allows it), and lasts two hours of quiet instead of 15 minutes. When a new one has to start, Highdive says so.
 - On Windows, a task held up by an administrator window, a permission prompt or the lock screen says so instead of looking stuck.
 - Replies no longer go missing: an answer overtaken by your next message is shown first, an empty one is asked for again, one that was cut off or refused is shown, and a long one in any script reaches the bar.
 

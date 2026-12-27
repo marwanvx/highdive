@@ -206,6 +206,8 @@ pub(super) fn answer(status: u16, body: &str) -> io::Error {
     let kind = match status {
         401 | 403 => io::ErrorKind::PermissionDenied,
         502 | 503 | 529 => UNREACHABLE,
+        // Busy, broken for the moment or out of credit: nothing wrong with what was sent.
+        402 | 408 | 429 | 500..=599 => super::TRANSIENT,
         _ => io::ErrorKind::Other,
     };
     io::Error::new(

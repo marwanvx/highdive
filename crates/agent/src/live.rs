@@ -8,7 +8,7 @@ use crate::{
     },
     host::{Host, ask, instructions, tool_specs_offering},
     run::{Tools, facts, memory::Remembering},
-    serve::{Link, Session, Sharing, worker_with_startup_sharing},
+    serve::{After, Link, Past, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
 };
 use highdive_core::engine::{
@@ -144,6 +144,26 @@ impl<D: Desktop> Session for CodexSession<D> {
     async fn interrupted(&mut self) {
         self.host.clear_overlay().await;
     }
+
+    // The thread lives in the Codex process: a turn that failed leaves it usable, a dropped one may
+    // have cut the protocol in the middle of a message.
+    fn after(&self, error: Option<&io::Error>) -> After {
+        codex_after(error)
+    }
+
+    // A stopped turn is interrupted, which Codex has to confirm.
+    fn wind_down(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(1)
+    }
+}
+
+fn codex_after(error: Option<&io::Error>) -> After {
+    match error.and_then(|e| e.get_ref()?.downcast_ref()) {
+        Some(EngineError::Failed(why)) if !why.to_ascii_lowercase().contains("context") => {
+            After::Keep
+        }
+        _ => After::Forget,
+    }
 }
 
 struct KeySession<D> {
@@ -205,6 +225,30 @@ impl<D: Desktop> Session for KeySession<D> {
 
     async fn interrupted(&mut self) {
         interrupt_key_agent(&mut self.agent).await;
+        self.agent.engine.drop_pending();
+    }
+
+    fn after(&self, error: Option<&io::Error>) -> After {
+        match error {
+            None => After::Rebuild,
+            Some(error) if keyed::transient(error) => After::Keep,
+            Some(_) => After::Forget,
+        }
+    }
+
+    // A memory the user deleted must not go out again with the conversation that holds it.
+    fn past(&mut self) -> Option<Past> {
+        let current = self.agent.tools.memory_current(memory_on());
+        current.then(|| Box::new(self.agent.engine.past()) as Past)
+    }
+
+    fn resume(&mut self, past: Past) -> bool {
+        past.downcast()
+            .is_ok_and(|past| self.agent.engine.resume(*past))
+    }
+
+    fn forgot(&mut self) -> bool {
+        self.agent.engine.take_forgot()
     }
 }
 
@@ -313,6 +357,41 @@ impl<D: Desktop> Session for One<D> {
             Self::Key(s) => s.interrupted().await,
         }
     }
+
+    fn after(&self, error: Option<&io::Error>) -> After {
+        match self {
+            Self::Codex(s) => s.after(error),
+            Self::Key(s) => s.after(error),
+        }
+    }
+
+    fn wind_down(&self) -> std::time::Duration {
+        match self {
+            Self::Codex(s) => s.wind_down(),
+            Self::Key(s) => s.wind_down(),
+        }
+    }
+
+    fn past(&mut self) -> Option<Past> {
+        match self {
+            Self::Codex(s) => s.past(),
+            Self::Key(s) => s.past(),
+        }
+    }
+
+    fn resume(&mut self, past: Past) -> bool {
+        match self {
+            Self::Codex(s) => s.resume(past),
+            Self::Key(s) => s.resume(past),
+        }
+    }
+
+    fn forgot(&mut self) -> bool {
+        match self {
+            Self::Codex(s) => s.forgot(),
+            Self::Key(s) => s.forgot(),
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -380,6 +459,41 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.interrupted().await,
             Self::Portal(s, _) => s.interrupted().await,
+        }
+    }
+
+    fn after(&self, error: Option<&io::Error>) -> After {
+        match self {
+            Self::X11(s) => s.after(error),
+            Self::Portal(s, _) => s.after(error),
+        }
+    }
+
+    fn wind_down(&self) -> Duration {
+        match self {
+            Self::X11(s) => s.wind_down(),
+            Self::Portal(s, _) => s.wind_down(),
+        }
+    }
+
+    fn past(&mut self) -> Option<Past> {
+        match self {
+            Self::X11(s) => s.past(),
+            Self::Portal(s, _) => s.past(),
+        }
+    }
+
+    fn resume(&mut self, past: Past) -> bool {
+        match self {
+            Self::X11(s) => s.resume(past),
+            Self::Portal(s, _) => s.resume(past),
+        }
+    }
+
+    fn forgot(&mut self) -> bool {
+        match self {
+            Self::X11(s) => s.forgot(),
+            Self::Portal(s, _) => s.forgot(),
         }
     }
 }
@@ -800,6 +914,22 @@ mod tests {
                 ..expected
             })
         ));
+    }
+
+    #[test]
+    fn a_codex_thread_is_kept_only_after_a_turn_that_failed_cleanly() {
+        let failed = |why: &str| io::Error::other(EngineError::Failed(why.into()));
+        assert_eq!(
+            codex_after(Some(&failed("stream disconnected"))),
+            After::Keep
+        );
+        assert_eq!(
+            codex_after(Some(&failed("Context window exceeded"))),
+            After::Forget
+        );
+        let broken = io::Error::other(EngineError::Protocol("closed".into()));
+        assert_eq!(codex_after(Some(&broken)), After::Forget);
+        assert_eq!(codex_after(None), After::Forget);
     }
 
     #[tokio::test(flavor = "current_thread")]

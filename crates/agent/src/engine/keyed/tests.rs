@@ -1376,8 +1376,17 @@ fn the_provider_message_comes_through_and_a_bad_key_is_permission_denied() {
     assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
     assert!(e.to_string().contains("401") && e.to_string().contains("Incorrect API key"));
     let e = http::answer(429, "slow down");
-    assert_eq!(e.kind(), io::ErrorKind::Other);
+    assert_eq!(e.kind(), TRANSIENT);
     assert!(e.to_string().contains("slow down"));
+    // A request the provider will refuse again must not stay in the conversation.
+    assert!(!transient(&http::answer(400, "bad history")));
+    for (event, again) in [
+        (json!({"error": {"type": "overloaded_error"}}), true),
+        (json!({"error": {"code": 429}}), true),
+        (json!({"error": {"type": "invalid_request_error"}}), false),
+    ] {
+        assert_eq!(transient(&failure(&event)), again, "{event}");
+    }
 }
 
 #[test]
@@ -2523,4 +2532,139 @@ async fn words_that_were_cut_short_or_refused_are_shown() {
             .unwrap();
         assert_eq!(engine.take_text(), "I will not.");
     }
+}
+
+/// A provider that goes on writing until it is told to finish.
+struct Endless {
+    started: std::sync::mpsc::Sender<()>,
+    finish: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Post for Endless {
+    fn post(&self, _: &Request, _: &mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+        self.started.send(()).unwrap();
+        let _ = self
+            .finish
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_round_hands_its_conversation_on_while_the_provider_still_writes() {
+    let (started, waiting) = std::sync::mpsc::channel();
+    let (finish, finished) = std::sync::mpsc::channel();
+    let endless = Endless {
+        started,
+        finish: Mutex::new(finished),
+    };
+    let p = &providers()[3];
+    let mut old = keyed(p, Arc::new(endless));
+    tokio::select! {
+        _ = stream(&mut old, Input::Request("open the report".into())) => panic!("it ended"),
+        () = async {
+            while waiting.try_recv().is_err() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    let asked = Instant::now();
+    let past = old.past();
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "waited for the dropped round"
+    );
+    finish.send(()).unwrap();
+
+    let http = Replay::new([reply("Done.", None)]);
+    let mut new = keyed(p, http.clone());
+    assert!(new.resume(past));
+    stream(&mut new, Input::Request("continue".into()))
+        .await
+        .unwrap();
+    let body = http.bodies()[0].to_string();
+    assert!(
+        body.contains("open the report") && body.contains("continue"),
+        "{body}"
+    );
+    assert!(body.contains("was interrupted"), "{body}");
+}
+
+#[test]
+fn a_conversation_goes_only_where_it_was_made_for() {
+    let spoken = |engine: &mut Keyed| {
+        let mut state = engine.state.lock().unwrap();
+        state
+            .begin(Input::Request("the secret plan".into()))
+            .unwrap();
+        state.history.push(Msg::Model(Model {
+            text: "Noted.".into(),
+            calls: vec![],
+            raw: vec![json!({"reasoning_content": "bound to its model"})],
+        }));
+    };
+    let make = |engine: &str, model: &str, url: Option<&str>, key: &str| {
+        let consent = ProviderConsent {
+            engine: engine.into(),
+            model: Some(model.into()),
+            base_url: url.map(Into::into),
+        };
+        Keyed::with_transport(&consent, Key::new(key), "Use the tools.", Replay::new([])).unwrap()
+    };
+    let server = Some("https://llm.example/v1");
+    let from = ("compatible", "a", server, SECRET);
+    for (to, taken) in [
+        (from, true),
+        // The same service takes another of its models, without what the first one signed.
+        (("compatible", "b", server, SECRET), true),
+        (
+            ("compatible", "a", Some("https://other.example/v1"), SECRET),
+            false,
+        ),
+        (("compatible", "a", server, "another key"), false),
+        (("openai", "gpt-6-luna", None, SECRET), false),
+    ] {
+        let mut old = make(from.0, from.1, from.2, from.3);
+        spoken(&mut old);
+        let mut new = make(to.0, to.1, to.2, to.3);
+        assert_eq!(new.resume(old.past()), taken, "{to:?}");
+        let state = new.state.lock().unwrap();
+        assert_eq!(!state.history.is_empty(), taken, "{to:?}");
+        if let Some(Msg::Model(m)) = state.history.last() {
+            assert_eq!(m.raw.is_empty(), to.1 != from.1, "{to:?}");
+        }
+    }
+    // OpenAI's reasoning items belong to the model that wrote them.
+    let mut old = make("openai", "gpt-6-luna", None, SECRET);
+    spoken(&mut old);
+    assert!(!make("openai", "gpt-6.3-astra", None, SECRET).resume(old.past()));
+}
+
+#[test]
+fn a_long_quiet_starts_a_new_conversation_and_says_so_once() {
+    let mut engine = keyed(&providers()[3], Replay::new([]));
+    {
+        let mut state = engine.state.lock().unwrap();
+        state.begin(Input::Request("hello".into())).unwrap();
+        state.history.push(Msg::Model(Model {
+            text: "Hello.".into(),
+            calls: vec![],
+            raw: vec![],
+        }));
+        state.used = Some(Instant::now() - Duration::from_secs(90 * 60));
+        state.begin(Input::Request("and again".into())).unwrap();
+        assert_eq!(state.history.len(), 3, "an hour and a half is not long");
+        state.history.push(Msg::Model(Model {
+            text: "Yes?".into(),
+            calls: vec![],
+            raw: vec![],
+        }));
+        state.used = Some(Instant::now() - FRESH - Duration::from_secs(1));
+        state.begin(Input::Request("new day".into())).unwrap();
+        assert_eq!(state.history.len(), 1);
+    }
+    assert!(engine.take_forgot());
+    assert!(!engine.take_forgot());
 }

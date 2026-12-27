@@ -49,6 +49,14 @@ The action already running finishes, the queued ones are skipped and the model r
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
 
+## The conversation
+
+Highdive remembers the conversation while it runs, so "continue" or "no, the other one" works. It keeps nothing on disk.
+
+It survives a stop, a lost connection, a busy provider and changes to approvals, limits or pointer speed. With an API key it also survives new custom instructions, and another model of Anthropic or of an OpenAI-compatible server.
+
+A new one starts when you change the provider, server or key, turn sharing off, edit or delete a memory, or change a model that cannot read another's work; after an error that would repeat; and after two quiet hours that followed a finished task. With the ChatGPT plan, a change of model or instructions or a stop that Codex does not confirm also starts one. The next reply says "This is a new conversation" and why.
+
 ## Approving
 
 Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no. A spoken "no" also declines, but a spoken "yes" never approves. No answer in 60 seconds counts as no.
@@ -111,7 +119,7 @@ Turn on **Teach me** in Settings to have Highdive point at what you should do wi
 
 ## Custom instructions
 
-**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose with every conversation, from your next request, which starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
+**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose, from your next request. With the ChatGPT plan (Codex) that request starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
 
 ## Memory
 
