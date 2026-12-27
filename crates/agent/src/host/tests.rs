@@ -184,7 +184,8 @@ async fn words_said_during_a_task_join_the_turn_or_run_next() {
         let (client_tx, server_rx) = duplex(1 << 23);
         let (server_tx, client_rx) = duplex(1 << 23);
         let click = || stepped(("click", json!({"at": {"x": 1, "y": 1}})));
-        let server = serve(server_rx, server_tx, vec![click(), click()], None);
+        let done = ("done", json!({"summary": "Clicked.", "success": true}));
+        let server = serve(server_rx, server_tx, vec![click(), click(), done], None);
         let (tools, desktop) = tools(true);
         let mut host = Host::new(tools);
         let supervisor = host.supervisor();
@@ -199,7 +200,11 @@ async fn words_said_during_a_task_join_the_turn_or_run_next() {
         let seen = server.await.unwrap();
         assert_eq!(seen.steered.len(), 1);
         assert_eq!(seen.steered[0].0, 0, "before the call's result");
-        assert_eq!(seen.steered[0].1[0]["text"], "or whatever");
+        let told = seen.steered[0].1[0]["text"].as_str().unwrap();
+        assert_eq!(
+            told,
+            format!("{}\nor whatever", highdive_core::engine::STEERED)
+        );
         let clicks = events(&desktop)
             .iter()
             .filter(|e| matches!(e, InputEvent::Click(_)))
@@ -884,4 +889,132 @@ async fn codex_gets_the_control_names_once_with_the_first_picture() {
         .as_str()
         .unwrap();
     assert!(!after.contains("Export"), "{after}");
+}
+
+/// An app-server whose turns are scripted: `say` is an agent message, anything else a tool call.
+/// Returns the input of each turn and what was answered to each call.
+fn talking(
+    rx: DuplexStream,
+    mut tx: DuplexStream,
+    turns: Vec<Vec<(&'static str, Value)>>,
+) -> JoinHandle<Vec<Value>> {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(rx).lines();
+        let mut inputs = vec![];
+        let mut turns = turns.into_iter();
+        let mut send = async |msg: Value| {
+            tx.write_all(format!("{msg}\n").as_bytes()).await.unwrap();
+        };
+        while let Some(line) = lines.next_line().await.unwrap() {
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            let (Some(method), id) = (msg["method"].as_str(), msg["id"].clone()) else {
+                continue;
+            };
+            let result = match method {
+                "initialize" => json!({}),
+                "account/read" => json!({"account": {"type": "chatgpt"}}),
+                "model/list" => json!({"data": [{"id": "gpt-vision", "isDefault": true}]}),
+                "thread/start" => json!({"thread": {"id": "th1"}}),
+                "turn/start" => {
+                    inputs.push(msg["params"]["input"].clone());
+                    json!({"turn": {"id": format!("t{}", inputs.len())}})
+                }
+                _ => json!({}),
+            };
+            send(json!({"id": id, "result": result})).await;
+            if method != "turn/start" {
+                continue;
+            }
+            let turn = format!("t{}", inputs.len());
+            for (n, (tool, args)) in turns.next().unwrap().into_iter().enumerate() {
+                if tool == "say" {
+                    let item = json!({"type": "agentMessage", "text": args});
+                    send(json!({"method": "item/completed", "params": {"threadId": "th1", "turnId": turn, "item": item}})).await;
+                    continue;
+                }
+                let call = format!("c{n}");
+                send(json!({"id": call, "method": "item/tool/call", "params": {"threadId": "th1", "turnId": turn, "tool": tool, "arguments": args}})).await;
+                loop {
+                    let line = lines.next_line().await.unwrap().unwrap();
+                    let answer: Value = serde_json::from_str(&line).unwrap();
+                    if answer["id"] == call {
+                        break;
+                    }
+                    send(json!({"id": answer["id"], "result": {}})).await;
+                }
+                if tool == "done" {
+                    return inputs;
+                }
+            }
+            send(json!({"method": "turn/completed", "params": {"threadId": "th1", "turn": {"id": turn, "status": "completed"}}})).await;
+            if turns.len() == 0 {
+                return inputs;
+            }
+        }
+        inputs
+    })
+}
+
+#[tokio::test]
+async fn a_message_with_only_an_answer_does_not_end_a_codex_turn() {
+    let click = || stepped(("click", json!({"at": {"x": 1, "y": 1}})));
+    let done = ("done", json!({"summary": "Reached 1000.", "success": true}));
+    let say = |text: &str| ("say", json!(text));
+    // The second script only talks: it is asked to go on once, and then it has ended.
+    for (turns, outcome) in [
+        (
+            vec![vec![click(), say("To reach 1000.")], vec![done.clone()]],
+            Outcome::Done {
+                summary: "Reached 1000.".into(),
+                success: true,
+            },
+        ),
+        (
+            vec![
+                vec![click(), say("To reach 1000.")],
+                vec![say("Still talking.")],
+            ],
+            Outcome::Said("Still talking.".into()),
+        ),
+    ] {
+        let (client_tx, server_rx) = duplex(1 << 23);
+        let (server_tx, client_rx) = duplex(1 << 23);
+        let server = talking(server_rx, server_tx, turns);
+        let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = answers.clone();
+        let (tools, _) = tools(true);
+        let tools = tools.with_answer(move |text| seen.lock().unwrap().push(text.to_owned()));
+        let mut host = Host::new(tools);
+        let supervisor = host.supervisor();
+        supervisor.open();
+        assert!(supervisor.steer("what is your goal?"));
+        let mut codex = Codex::attach(client_rx, client_tx, &tool_specs(), INSTRUCTIONS)
+            .await
+            .unwrap();
+        let ended = ask(&mut codex, &mut host, "play to 1000").await.unwrap();
+        assert_eq!(ended, outcome);
+        assert_eq!(*answers.lock().unwrap(), ["To reach 1000."]);
+        let inputs = server.await.unwrap();
+        assert_eq!(inputs[1][0]["text"], highdive_core::engine::ANSWER_SHOWN);
+    }
+}
+
+#[tokio::test]
+async fn an_empty_codex_turn_is_asked_for_once_more() {
+    for (second, said) in [("Here you are.", "Here you are."), ("", "")] {
+        let (client_tx, server_rx) = duplex(1 << 23);
+        let (server_tx, client_rx) = duplex(1 << 23);
+        let say = |text: &str| vec![("say", json!(text))];
+        let server = talking(server_rx, server_tx, vec![say(""), say(second)]);
+        let mut host = Host::new(tools(true).0);
+        let mut codex = Codex::attach(client_rx, client_tx, &tool_specs(), INSTRUCTIONS)
+            .await
+            .unwrap();
+        let ended = ask(&mut codex, &mut host, "what is the time?")
+            .await
+            .unwrap();
+        assert_eq!(ended, Outcome::Said(said.into()));
+        let inputs = server.await.unwrap();
+        assert_eq!(inputs[1][0]["text"], highdive_core::engine::EMPTY_REPLY);
+    }
 }

@@ -23,7 +23,10 @@ Item {
         "info": "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 11v6 M12 7.5v.01",
         "close": "M6 6l12 12 M18 6L6 18",
         "pencil": "M4 20l1-4L16 5a2.1 2.1 0 0 1 3 3L8 19z M14 7l3 3",
-        "bookmark": "M7 4h10a1 1 0 0 1 1 1v15l-6-4l-6 4V5a1 1 0 0 1 1-1z"
+        "bookmark": "M7 4h10a1 1 0 0 1 1 1v15l-6-4l-6 4V5a1 1 0 0 1 1-1z",
+        "key": "M8 11a4 4 0 1 0 0 8a4 4 0 0 0 0-8z M11 12l9-9 M16 7l3 3",
+        "pointer": "M5 3l15 8l-7 2l-3 7z",
+        "shield": "M12 3l8 3v5c0 5-3.3 8.5-8 10c-4.7-1.5-8-5-8-10V6z"
     })
 
     implicitWidth: size

@@ -1,9 +1,12 @@
 use crate::{
     commands::Reflex,
+    debuglog::{Entry, Id},
     ipc,
     recording::{MAX_WAV, Recording, VOICE_REQUEST},
     supervisor::Supervisor,
-    task::{Answer, Ended, Job, Phase, TaskEvent, clip},
+    task::{
+        Answer, Ended, Job, JobKind, MAX_REQUEST_CHARS, MAX_REQUEST_FRAME, Phase, TaskEvent, clip,
+    },
     timeline::Timeline,
 };
 use serde::{Deserialize, Serialize};
@@ -11,9 +14,12 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+
+mod door;
+pub use door::{act_at, context_at, control_path, picture_at, task_at};
 
 use std::{io, path::Path, time::Duration};
 use tokio::{
@@ -106,44 +112,7 @@ impl Trace {
                 },
             },
             TaskEvent::Call { text } => {
-                // A fixed vocabulary prevents model-controlled names or arguments entering diagnostics.
-                const SAFE: &[&str] = &[
-                    "plan",
-                    "note",
-                    "screenshot",
-                    "zoom",
-                    "elements",
-                    "move",
-                    "click",
-                    "drag",
-                    "type_text",
-                    "set_value",
-                    "press_keys",
-                    "scroll",
-                    "open_app",
-                    "open_url",
-                    "open_file",
-                    "open_folder",
-                    "focus_window",
-                    "switch_window",
-                    "clipboard_read",
-                    "clipboard_write",
-                    "volume",
-                    "media",
-                    "wait_for_change",
-                    "read_text",
-                    "annotate",
-                    "set_subtitle_style",
-                    "script",
-                    "ask_user",
-                    "memory",
-                    "done",
-                ];
-                let name = SAFE
-                    .iter()
-                    .copied()
-                    .find(|&name| Some(name) == text.split_whitespace().next())
-                    .unwrap_or("tool");
+                let name = crate::debuglog::action(text);
                 self.reads = matches!(name, "script" | "read_text" | "clipboard_read" | "tool");
                 name
             }
@@ -153,8 +122,10 @@ impl Trace {
                 return self.mark(format!("tool_error {}", cause(text)), elapsed);
             }
             TaskEvent::Risky { .. } => "risk_notice",
+            TaskEvent::Answer { .. } => "answer",
+            TaskEvent::Waiting { .. } => "waiting",
             TaskEvent::Approve { .. } => "approval",
-            TaskEvent::Annotate { .. } => return,
+            TaskEvent::Annotate { .. } | TaskEvent::Pointer { .. } => return,
             TaskEvent::End(e) => match e.kind {
                 crate::task::EndKind::Partial => "partial",
                 crate::task::EndKind::Stopped => "stopped",
@@ -188,6 +159,16 @@ enum Request {
     Status {},
     Timing {},
     Capture {},
+    /// A live model's `act`: `do` steps the daemon replays with no model (see `door`).
+    Do {
+        steps: Vec<serde_json::Value>,
+    },
+    /// A live model's `task`: as `ask`, but its words are never read as a stop or an answer.
+    Live {
+        request: String,
+    },
+    /// The filtered view of the focused window as JPEG, at most once a second.
+    View {},
     Record {
         timeline: Timeline,
     },
@@ -253,6 +234,8 @@ pub(crate) async fn serve(
         running: AtomicUsize::new(0),
         foreground: tokio::sync::Mutex::new(()),
         prompt: Mutex::new(None),
+        click_only: AtomicBool::new(false),
+        viewed: Mutex::new(None),
         speech,
     });
     let history = Arc::new(Mutex::new(History::default()));
@@ -303,7 +286,8 @@ async fn handle(
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     loop {
-        let line = timeout(Duration::from_secs(30), read_line(&mut reader)).await??;
+        let request = read_bounded_line(&mut reader, MAX_REQUEST_FRAME as u64);
+        let line = timeout(Duration::from_secs(30), request).await??;
         let timing;
         let reply = match serde_json::from_slice::<Request>(&line) {
             Ok(Request::Subscribe {}) => return events.forward(reader, writer).await,
@@ -322,6 +306,8 @@ async fn handle(
             }
             Ok(Request::Stop {}) => events.halt(false),
             Ok(Request::Pause {}) => events.halt(true),
+            Ok(Request::Ask { request }) if too_long(&request) => TOO_LONG,
+            Ok(Request::Say { text, .. }) if too_long(&text) => TOO_LONG,
             Ok(Request::Ask { request }) => {
                 // While a task runs, stop words and corrections are taken as from the bar.
                 let routed = (events.running.load(Ordering::SeqCst) > 0).then(|| {
@@ -339,6 +325,7 @@ async fn handle(
                                 &mut reader,
                                 &mut writer,
                                 (request, None),
+                                From::User,
                                 None,
                                 &jobs,
                                 &history,
@@ -347,6 +334,57 @@ async fn handle(
                         continue;
                     }
                 }
+            }
+            Ok(Request::Do { steps }) => match door::check(&steps) {
+                // Queued, it would land on whatever is on screen minutes later.
+                Ok(_) if events.running.load(Ordering::SeqCst) > 0 => door::BUSY_ACT,
+                Ok(args) => {
+                    let request = (door::ACT.to_owned(), None);
+                    let from = From::Act(args);
+                    events
+                        .task(
+                            &mut reader,
+                            &mut writer,
+                            request,
+                            from,
+                            None,
+                            &jobs,
+                            &history,
+                        )
+                        .await?;
+                    continue;
+                }
+                Err(why) => {
+                    timing = door::refused(&why);
+                    &timing
+                }
+            },
+            Ok(Request::Live { request }) if too_long(&request) => TOO_LONG,
+            Ok(Request::Live { request }) if request.trim().is_empty() => NOT_A_REQUEST,
+            Ok(Request::Live { request }) => {
+                // No word of it is read here: a model never stops, pauses or answers by saying so.
+                if events.running.load(Ordering::SeqCst) > 0 && events.correct(&request) {
+                    ADDED
+                } else {
+                    let request = (request, None);
+                    events
+                        .task(
+                            &mut reader,
+                            &mut writer,
+                            request,
+                            From::Live,
+                            None,
+                            &jobs,
+                            &history,
+                        )
+                        .await?;
+                    continue;
+                }
+            }
+            Ok(Request::View {}) => {
+                let picture = events.view(&jobs).await;
+                door::write_picture(&mut writer, picture.as_deref().map(Vec::as_slice)).await?;
+                continue;
             }
             Ok(Request::Composing { open }) => {
                 events.supervisor.compose(open);
@@ -360,6 +398,7 @@ async fn handle(
                             &mut reader,
                             &mut writer,
                             (text, None),
+                            From::User,
                             context.stops,
                             &jobs,
                             &history,
@@ -381,6 +420,7 @@ async fn handle(
                                 &mut reader,
                                 &mut writer,
                                 (VOICE_REQUEST.into(), Some(recording)),
+                                From::User,
                                 context.stops,
                                 &jobs,
                                 &history,
@@ -412,6 +452,21 @@ async fn handle(
     }
 }
 
+fn too_long(text: &str) -> bool {
+    text.chars().count() > MAX_REQUEST_CHARS
+}
+
+/// Refused before anything is sent: the daemon would refuse it too.
+fn fits(text: &str) -> io::Result<()> {
+    if too_long(text) {
+        let why = format!("too long: at most {MAX_REQUEST_CHARS} characters");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    Ok(())
+}
+
+const TOO_LONG: &str = "{\"event\":\"end\",\"kind\":\"failed\",\"text\":\"That is too long: a request can have at most 8000 characters.\",\"success\":false}\n";
+
 const RUNNING: &str = "{\"status\":\"running\"}\n";
 
 const RECORDED: &str = "{\"recorded\":true}\n";
@@ -433,6 +488,16 @@ const COMPOSED: &str = "{\"composing\":true}\n";
 const ADDED: &str = "{\"event\":\"end\",\"kind\":\"said\",\"text\":\"Added to the running task.\",\"success\":true}\n";
 
 const NOT_A_RECORDING: &str = "{\"error\":\"not a recording\"}\n";
+
+const NOT_A_REQUEST: &str = "{\"error\":\"nothing to say\"}\n";
+
+/// Where a task came from. One from a live model is answered only by a click or by typing, and its
+/// reply is not read out: the live model speaks.
+enum From {
+    User,
+    Live,
+    Act(String),
+}
 
 /// The bytes that follow a `voice` line: refused by size before anything is held, then by content.
 async fn read_recording(
@@ -549,7 +614,9 @@ pub enum VoiceEvent {
         id: u64,
         text: String,
     },
-    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or question.
+    /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or
+    /// question; `answer` carries the agent's words while its task goes on, and `waiting` what the
+    /// task waits for the user to do (empty once that is over).
     Status {
         state: String,
         text: String,
@@ -559,8 +626,20 @@ pub enum VoiceEvent {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
     },
+    /// Highdive's own pointer, for the Qt overlay.
+    Pointer {
+        cue: crate::overlay::Cue,
+    },
     Open {
         page: Page,
+    },
+    /// Live conversation: `state` is connecting, listening, speaking, working, waiting or ended;
+    /// `text` says why it ended, and `screen` whether the model sees the screen.
+    Live {
+        state: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        screen: bool,
     },
 }
 
@@ -631,6 +710,10 @@ struct VoiceBus {
     running: AtomicUsize,
     foreground: tokio::sync::Mutex<()>,
     prompt: Mutex<Option<(u64, mpsc::UnboundedSender<Answer>)>>,
+    /// The open prompt came from a live model's request: see `From`.
+    click_only: AtomicBool,
+    /// When the last picture was given out.
+    viewed: Mutex<Option<std::time::Instant>>,
 }
 
 /// Requests in flight: the running task plus one waiting behind it. More are refused, so
@@ -713,6 +796,10 @@ impl VoiceBus {
         if let Some(yes) = phrases.answer(text)
             && (context.prompt.is_some() || self.prompt.lock().unwrap().is_some())
         {
+            // A speaker can carry a live model's "yes" into the microphone.
+            if yes && !context.typed && self.click_only.load(Ordering::SeqCst) {
+                return Routed::Reply(STALE);
+            }
             return Routed::Reply(if context.prompt.is_some_and(|id| self.answer(id, yes)) {
                 ANSWERED
             } else {
@@ -760,7 +847,11 @@ impl VoiceBus {
     /// that was already answered or is over: an answer allows one action, once.
     fn answer(&self, id: u64, yes: bool) -> bool {
         let sender = self.prompt.lock().unwrap().take_if(|(open, _)| *open == id);
-        sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok())
+        let answered = sender.is_some_and(|(_, to)| to.send(Answer { id, yes }).is_ok());
+        if answered {
+            crate::debuglog::record(Entry::Approval { yes });
+        }
+        answered
     }
 
     fn open(&self, page: Page) -> &'static str {
@@ -817,11 +908,13 @@ impl VoiceBus {
     }
 
     /// Hand one request to the worker and relay its lines until it ends. A hang-up cancels the task.
+    #[allow(clippy::too_many_arguments)]
     async fn task(
         &self,
         reader: &mut (impl AsyncBufReadExt + Unpin),
         writer: &mut (impl AsyncWriteExt + Unpin),
         (request, recording): (String, Option<Recording>),
+        from: From,
         started: Option<u64>,
         jobs: &mpsc::UnboundedSender<Job>,
         history: &Mutex<History>,
@@ -875,13 +968,26 @@ impl VoiceBus {
             return writer.write_all(&line).await;
         }
         let started = std::time::Instant::now();
-        {
+        let number = {
             let trace = &mut history.lock().unwrap().1;
             trace.start();
             trace.mark(crate::config::engine_label(), Duration::ZERO);
-        }
+            trace.task
+        };
+        let (provider, model) = crate::config::engine_ids();
+        crate::debuglog::record(Entry::TaskStart {
+            task: number,
+            input: if recording.is_some() {
+                "recording"
+            } else {
+                "text"
+            },
+            provider: Id::new(&provider),
+            model: Id::new(&model),
+        });
+        let click_only = !matches!(from, From::User);
         // Declared after the foreground lock, so it is dropped before the next task takes over.
-        let speech = self.speech.as_ref().map(|s| {
+        let speech = self.speech.as_ref().filter(|_| !click_only).map(|s| {
             s.interrupt();
             Spoken(s, s.generation.load(Ordering::SeqCst), stops)
         });
@@ -898,6 +1004,10 @@ impl VoiceBus {
         let job = Job {
             request,
             recording,
+            kind: match from {
+                From::Act(args) => JobKind::Steps(args),
+                From::User | From::Live => JobKind::Ask,
+            },
             events,
             answers,
             cancel: cancelled,
@@ -919,7 +1029,13 @@ impl VoiceBus {
         };
         loop {
             if let Some(event) = event.take() {
-                history.lock().unwrap().1.event(&event, started.elapsed());
+                let elapsed = started.elapsed();
+                let round = {
+                    let trace = &mut history.lock().unwrap().1;
+                    trace.event(&event, elapsed);
+                    trace.round
+                };
+                crate::debuglog::task_event(number, round, elapsed.as_millis() as u64, &event);
                 if let TaskEvent::Progress { phase } = &event {
                     let state = match phase {
                         Phase::Round | Phase::Model => "model",
@@ -938,6 +1054,7 @@ impl VoiceBus {
                     TaskEvent::Approve { id, text } => {
                         // Answerable before the asker or the bar has even seen it.
                         *self.prompt.lock().unwrap() = Some((*id, answer.clone()));
+                        self.click_only.store(click_only, Ordering::SeqCst);
                         open.replace(Open(self, *id));
                         let _ = self.tx.send(VoiceEvent::Approval {
                             id: *id,
@@ -972,13 +1089,22 @@ impl VoiceBus {
                 }
                 self.show(&event);
                 use crate::task::EndKind::{Asked, Done, Partial, Said};
-                if let TaskEvent::End(e) = &event
-                    && matches!(e.kind, Done | Asked | Partial | Said)
+                let spoken = match &event {
+                    TaskEvent::Answer { text } => Some(text),
+                    TaskEvent::End(e) if matches!(e.kind, Done | Asked | Partial | Said) => {
+                        Some(&e.text)
+                    }
+                    _ => None,
+                };
+                if let Some(text) = spoken
                     && let Some(speech) = &speech
                 {
-                    speech.say(Some(clip(&e.text)));
+                    speech.say(Some(clip(text)));
                 }
-                if !matches!(event, TaskEvent::Annotate { .. }) {
+                if !matches!(
+                    event,
+                    TaskEvent::Annotate { .. } | TaskEvent::Pointer { .. }
+                ) {
                     let mut line = serde_json::to_vec(&event)?;
                     line.push(b'\n');
                     timeout(Duration::from_secs(2), writer.write_all(&line)).await??;
@@ -997,11 +1123,21 @@ impl VoiceBus {
                         if let Some(cancel) = cancel.take() {
                             let _ = cancel.send(());
                         }
+                        crate::debuglog::record(Entry::TaskEnd {
+                            task: number,
+                            ms: started.elapsed().as_millis() as u64,
+                            end: "client_gone",
+                            error: None,
+                            status: None,
+                        });
                         let _ = self.tx.send(VoiceEvent::Status { state: "stopped".into(), text: String::new() });
                         return Ok(());
                     }
                     let line = timeout(Duration::from_secs(30), read_line(reader)).await??;
-                    if let Ok(Request::Approve { id, yes }) = serde_json::from_slice(&line) {
+                    // A live session is not the user: it may only hang up.
+                    if let Ok(Request::Approve { id, yes }) = serde_json::from_slice(&line)
+                        && !click_only
+                    {
                         self.answer(id, yes);
                     }
                 }
@@ -1019,6 +1155,10 @@ impl VoiceBus {
                 });
                 return;
             }
+            TaskEvent::Pointer { cue } => {
+                let _ = self.tx.send(VoiceEvent::Pointer { cue: *cue });
+                return;
+            }
             TaskEvent::Call { text }
                 if text.starts_with("done ") || text.starts_with("ask_user ") =>
             {
@@ -1026,13 +1166,18 @@ impl VoiceBus {
             }
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
+            TaskEvent::Answer { text } => ("answer", text.clone()),
+            TaskEvent::Waiting { text } => ("waiting", text.clone()),
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.succeeded()) {
                 (Asked, _) => ("question", e.text.clone()),
                 (Partial, _) => ("partial", e.text.clone()),
                 (Done, true) => ("done", e.text.clone()),
                 (Said, true) => ("done", e.text.clone()),
-                (Said, false) => ("failed", "The model returned an empty reply.".into()),
+                (Said, false) => (
+                    "failed",
+                    "The model returned an empty reply. Try again or choose another model.".into(),
+                ),
                 (Paused, _) => ("paused", e.text.clone()),
                 (Stopped, _) => ("stopped", e.text.clone()),
                 _ => ("failed", e.text.clone()),
@@ -1073,6 +1218,7 @@ impl VoiceBus {
                     | VoiceEvent::Retry { .. }
                     | VoiceEvent::TalkTimedOut
                     | VoiceEvent::Push { .. }
+                    | VoiceEvent::Live { .. }
                     | VoiceEvent::Partial { .. }
                     | VoiceEvent::Level { percent: 0..=100 }
             ) {
@@ -1272,17 +1418,12 @@ pub async fn ask_at(
     mut on_event: impl FnMut(&TaskEvent),
     mut approve: impl FnMut(&str) -> Option<bool>,
 ) -> io::Result<Ended> {
+    fits(request)?;
     let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&Request::Ask {
         request: request.into(),
     })?;
     line.push(b'\n');
-    if line.len() > 4096 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "request too long",
-        ));
-    }
     stream.write_all(&line).await?;
     let mut reader = BufReader::new(stream);
     loop {
@@ -1353,14 +1494,12 @@ pub async fn say_recording_at(
 }
 
 async fn say_from_at(path: &Path, text: &str, context: InputContext) -> io::Result<Said> {
+    fits(text)?;
     let mut line = serde_json::to_vec(&Request::Say {
         text: text.into(),
         context,
     })?;
     line.push(b'\n');
-    if line.len() > 4096 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "text too long"));
-    }
     send_request(path, &line).await
 }
 
@@ -1711,6 +1850,8 @@ mod tests {
             running: AtomicUsize::new(0),
             foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
+            click_only: AtomicBool::new(false),
+            viewed: Mutex::new(None),
             speech: None,
         };
         let mut bar = bus.tx.subscribe();
@@ -1737,6 +1878,17 @@ mod tests {
             seconds: 60,
         };
         assert!(full.frame().is_ok());
+        // Our pointer goes the same way.
+        let cue = crate::overlay::Cue::Point {
+            x: -1920,
+            y: 7,
+            ms: 180,
+            click: true,
+        };
+        bus.show(&TaskEvent::Pointer { cue });
+        let sent = bar.recv().await.unwrap();
+        assert!(matches!(sent, VoiceEvent::Pointer { cue: c } if c == cue));
+        assert!(sent.frame().is_ok());
     }
 
     fn bus() -> Arc<VoiceBus> {
@@ -1747,6 +1899,8 @@ mod tests {
             running: AtomicUsize::new(0),
             foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
+            click_only: AtomicBool::new(false),
+            viewed: Mutex::new(None),
             speech: None,
         })
     }
@@ -1847,6 +2001,7 @@ mod tests {
                             &mut reader,
                             &mut writer,
                             ("go".into(), None),
+                            From::User,
                             None,
                             &jobs,
                             &history,
@@ -1868,6 +2023,46 @@ mod tests {
             let after: Vec<_> = said.try_iter().filter_map(|(_, _, text)| text).collect();
             assert_eq!(after, spoken);
         }
+    }
+
+    #[tokio::test]
+    async fn a_request_of_any_script_is_taken_whole_up_to_the_limit() {
+        assert!(TOO_LONG.contains(&MAX_REQUEST_CHARS.to_string()));
+        // Plain, four bytes in UTF-8, and JSON's longest escape.
+        for c in ["a", "😀", "\u{1}"] {
+            let events = bus();
+            let (jobs, mut taken) = mpsc::unbounded_channel();
+            let (client, server) = tokio::io::duplex(1 << 20);
+            let serving = tokio::spawn(handle(server, Arc::default(), events.clone(), jobs));
+            let (reader, mut writer) = tokio::io::split(client);
+            let mut reader = BufReader::new(reader);
+            let ask = |request: String| {
+                let mut line = serde_json::to_vec(&Request::Ask { request }).unwrap();
+                line.push(b'\n');
+                line
+            };
+            let over = ask(c.repeat(MAX_REQUEST_CHARS + 1));
+            writer.write_all(&over).await.unwrap();
+            assert_eq!(
+                read_line(&mut reader).await.unwrap(),
+                TOO_LONG.as_bytes(),
+                "{c:?}"
+            );
+            let whole = c.repeat(MAX_REQUEST_CHARS);
+            writer.write_all(&ask(whole.clone())).await.unwrap();
+            let job = timeout(Duration::from_secs(5), taken.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(job.request, whole, "{c:?}");
+            serving.abort();
+        }
+        let long = "x".repeat(MAX_REQUEST_CHARS + 1);
+        let nowhere = Path::new("/nonexistent/highdive.sock");
+        let refused = ask_at(nowhere, &long, |_| {}, |_| None).await.unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        let refused = say_at(nowhere, &long).await.unwrap_err();
+        assert!(refused.to_string().contains("8000"), "{refused}");
     }
 
     async fn typed(
@@ -2060,6 +2255,126 @@ mod tests {
             VoiceEvent::Heard { text, done: false } if text == VOICE_REQUEST
         ));
         assert!(taken.try_recv().is_err(), "a recording approves nothing");
+    }
+
+    /// A connection to the daemon's handler, as a live session holds one.
+    async fn connection(
+        events: &Arc<VoiceBus>,
+        jobs: &mpsc::UnboundedSender<Job>,
+        line: &str,
+    ) -> BufReader<tokio::io::DuplexStream> {
+        let (mut client, server) = tokio::io::duplex(8192);
+        let (events, jobs) = (events.clone(), jobs.clone());
+        tokio::spawn(async move { handle(server, Arc::default(), events, jobs).await });
+        client.write_all(line.as_bytes()).await.unwrap();
+        BufReader::new(client)
+    }
+
+    #[tokio::test]
+    async fn a_live_models_prompt_takes_a_click_or_typing_and_never_a_yes_of_its_own() {
+        let events = bus();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+        let act = "{\"command\":\"do\",\"steps\":[{\"op\":\"key\",\"keys\":[\"ctrl\",\"s\"]}]}\n";
+        for (line, typed) in [
+            (act, false),
+            ("{\"command\":\"live\",\"request\":\"send it\"}\n", true),
+        ] {
+            let mut client = connection(&events, &jobs, line).await;
+            let mut job = worker.recv().await.unwrap();
+            assert_eq!(matches!(job.kind, JobKind::Steps(_)), !typed);
+            let approve = TaskEvent::Approve {
+                text: "send".into(),
+                id: 7,
+            };
+            job.events.send(approve).unwrap();
+            read_line(&mut client).await.unwrap();
+            // Its own connection, a spoken yes and a task saying yes: none of them answers.
+            let own = b"{\"command\":\"approve\",\"id\":7,\"yes\":true}\n";
+            client.get_mut().write_all(own).await.unwrap();
+            let spoken = InputContext {
+                prompt: Some(7),
+                stops: None,
+                typed: false,
+            };
+            assert!(matches!(events.route("yes", spoken), Routed::Reply(STALE)));
+            let mut second = connection(
+                &events,
+                &jobs,
+                "{\"command\":\"live\",\"request\":\"yes\"}\n",
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(job.answers.try_recv().is_err());
+            assert!(events.prompt.lock().unwrap().is_some());
+            // The user's own answer does: the bar's button, or typing.
+            if typed {
+                let typed = InputContext {
+                    typed: true,
+                    ..spoken
+                };
+                assert!(matches!(
+                    events.route("yes", typed),
+                    Routed::Reply(ANSWERED)
+                ));
+            } else {
+                assert!(events.answer(7, true));
+            }
+            assert!(job.answers.recv().await.unwrap().yes);
+            let done = Ended {
+                kind: crate::task::EndKind::Done,
+                text: "Done.".into(),
+                success: true,
+            };
+            job.events.send(TaskEvent::End(done)).unwrap();
+            read_line(&mut client).await.unwrap();
+            // The waiting "yes" now runs as a request of its own, not as an answer.
+            let queued = worker.recv().await.unwrap();
+            assert_eq!(queued.request, "yes");
+            drop(queued);
+            read_line(&mut second).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn the_door_refuses_points_the_clipboard_long_lists_and_a_busy_desktop() {
+        let events = bus();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+        let wait = r#"{"op":"wait","ms":1}"#;
+        for steps in [
+            "[]".into(),
+            format!("[{}]", [wait; 6].join(",")),
+            r#"[{"op":"paste_read"}]"#.into(),
+            r#"[{"op":"check","target":"~/.ssh/id"}]"#.into(),
+            r#"[{"op":"script","code":"1"}]"#.into(),
+            r#"[{"op":"click","at":{"x":1,"y":2}}]"#.into(),
+            r#"[{"op":"click","x":1,"y":2}]"#.into(),
+        ] {
+            let line = format!("{{\"command\":\"do\",\"steps\":{steps}}}\n");
+            let mut client = connection(&events, &jobs, &line).await;
+            let end: TaskEvent =
+                serde_json::from_slice(&read_line(&mut client).await.unwrap()).unwrap();
+            assert!(matches!(end, TaskEvent::End(e) if !e.success), "{steps}");
+        }
+        assert!(worker.try_recv().is_err());
+        events.running.fetch_add(1, Ordering::SeqCst);
+        let line = format!("{{\"command\":\"do\",\"steps\":[{wait}]}}\n");
+        let mut client = connection(&events, &jobs, &line).await;
+        assert_eq!(
+            read_line(&mut client).await.unwrap(),
+            door::BUSY_ACT.as_bytes()
+        );
+        assert!(worker.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_view_is_given_at_most_once_a_second() {
+        let events = bus();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+        events.running.fetch_add(1, Ordering::SeqCst);
+        events.supervisor.viewed(vec![1, 2, 3]);
+        assert_eq!(events.view(&jobs).await.as_deref(), Some(&vec![1, 2, 3]));
+        assert!(events.view(&jobs).await.is_none());
+        assert!(worker.try_recv().is_err());
     }
 
     #[tokio::test]

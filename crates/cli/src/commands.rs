@@ -1,4 +1,5 @@
 use crate::router::{Daemon, Routed, Router};
+use highdive_core::debuglog::{self, Entry};
 use highdive_core::{
     Said, VoiceEvent,
     recording::Recording,
@@ -118,6 +119,19 @@ pub fn open_text_on_press(
     });
 }
 
+fn speech_error(error: highdive_voice::SpeechError) -> &'static str {
+    use highdive_voice::SpeechError as E;
+    match error {
+        E::Consent => "settings_changed",
+        E::Key | E::Keyring | E::MissingKey => "speech_key",
+        E::Network => "speech_network",
+        E::Timeout => "speech_timeout",
+        E::NoMicrophone | E::MicrophoneBlocked | E::Microphone => "microphone",
+        E::NoWords => "no_words",
+        E::Runtime | E::ModelPath | E::Decoder => "recognizer",
+    }
+}
+
 /// Lost or doubtful audio never acts: the bar shows what was heard and asks to repeat.
 /// Some(empty text) means the audio was lost.
 fn retry(result: &Final) -> Option<String> {
@@ -181,6 +195,8 @@ impl Feedback {
         match event {
             TalkFeedback::Push(down) => VoiceEvent::Push { down },
             TalkFeedback::Level(percent) => VoiceEvent::Level { percent },
+            // For the debug log only, which `record_turn` has seen.
+            TalkFeedback::Ended { .. } => unreachable!("not sent to the bar"),
             TalkFeedback::TimedOut { through } => {
                 *self.timed_out_through.lock().unwrap() = Some(through);
                 VoiceEvent::TalkTimedOut
@@ -220,7 +236,7 @@ impl Feedback {
 /// Both ways to talk feed one stream. The key is bound beside the button: the desktop may ask the
 /// user first or refuse, and the button must work either way. With no button to wait for (a terminal),
 /// the mic is on from the start.
-fn controls(
+pub(crate) fn controls(
     bind: impl FnOnce() -> Result<Option<Receiver<Option<bool>>>> + Send + 'static,
     button: Option<impl BufRead + Send + 'static>,
     refused: impl FnOnce(String) + Send + 'static,
@@ -255,6 +271,9 @@ fn controls(
 
 /// `bar`: the mic button's "open" and "close" arrive on stdin, and its end is the bar's.
 pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
+    if path.is_none() && highdive_core::live_settings()?.is_some() {
+        return crate::live::listen(bar);
+    }
     let (mut engine, hotkey, warm) = super::recognizer(path.is_none())?;
     let voice = Arc::new(Feedback::default());
     let session = voice.clone();
@@ -283,6 +302,9 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
             return Ok(());
         };
         if let Some(error) = result.error {
+            debuglog::record(Entry::VoiceResult {
+                outcome: speech_error(error),
+            });
             let text = error.to_string();
             // Noise is not a fault: the bar says it like any local result.
             feedback(if error == highdive_voice::SpeechError::NoWords {
@@ -330,15 +352,14 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
                 format!("{}={:.1}ms ", stage.name(), elapsed.as_secs_f64() * 1000.)
             })
             .collect();
-        highdive_core::note!(
-            "{times}{}",
-            match routed {
-                _ if retry.is_some() => "retry",
-                Routed::Halted => "halted",
-                Routed::Agent => "agent",
-                Routed::Nothing => "ignored",
-            }
-        );
+        let outcome = match routed {
+            _ if retry.is_some() => "retry",
+            Routed::Halted => "halted",
+            Routed::Agent => "agent",
+            Routed::Nothing => "ignored",
+        };
+        highdive_core::note!("{times}{outcome}");
+        debuglog::record(Entry::VoiceResult { outcome });
         if routed != Routed::Agent
             && let Err(err) = highdive_core::publish(timeline)
             && !gone(&err)
@@ -375,8 +396,13 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
             // The feedback socket accepts audio events only. A shortcut diagnostic sent
             // as a task status would close it and discard the first speech events.
             engine.listen_with_feedback(heard, emit, |event| {
+                if let TalkFeedback::Ended { why, ms } = event {
+                    debuglog::record(Entry::VoiceEnd { why, ms });
+                    return;
+                }
                 if event == TalkFeedback::Push(true) {
                     voice.begin();
+                    debuglog::record(Entry::VoiceStart);
                 }
                 voice.send(voice.capture_event(event))
             })
@@ -573,15 +599,15 @@ mod tests {
 
     #[test]
     fn garbled_clip_through_the_real_model_is_no_command() {
-        if !Recognizer::has_model("tiny", "en").unwrap() {
-            eprintln!("skipping garbled clip: Moonshine tiny is not installed");
+        if Recognizer::whisper("base", "en").is_err() {
+            eprintln!("skipping garbled clip: whisper.cpp and its base model are not installed");
             return;
         }
         let wav = garbled(include_bytes!("../../voice/tests/fixtures/en0.wav"));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("garbled.wav");
         std::fs::write(&path, wav).unwrap();
-        let mut engine = Recognizer::with_model("tiny", "en").unwrap();
+        let mut engine = Recognizer::whisper("base", "en").unwrap();
         for result in engine.transcribe(&path).unwrap() {
             eprintln!(
                 "garbled clip heard {:?} confident={}",

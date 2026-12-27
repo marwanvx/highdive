@@ -1,5 +1,5 @@
 // Pure drawing logic, no Shell imports, so `gjs -m gnome-extension/test.js` can run it.
-// The Qt overlay (crates/ui/Overlay.qml) draws the same shapes the same way.
+// The Qt overlay (crates/ui/Overlay.qml) draws the same shapes and the same pointer the same way.
 export const MAX_SHAPES = 4;
 export const MAX_LABEL = 80;
 export const MAX_MS = 60000;
@@ -14,6 +14,47 @@ const GLOW = 12;
 const HEAD = 18;
 const FONT = 22;
 const LABEL_PAD = 10;
+
+/** What Highdive's own pointer and its click ring can cover, from the tip: overlay::POINTER_BOX. */
+export const POINTER_BOX = [-24, -24, 56, 58];
+/** The click ring takes this long to grow and fade, in ms. */
+export const RING_MS = 320;
+/** A glide longer than this one is the real pointer's own, which eases both ends. */
+export const GLIDE_MS = 180;
+// Tip first: the body leans out to the right of a system arrow, which stays on top.
+const ARROW = [[0, 0], [22, 9], [12.5, 12.5], [9, 22]];
+
+/** Highdive's own pointer with its tip at [x, y]; `ring` is how far the click ring has grown, 1 for none. */
+export function paintPointer(cr, [x, y], ring = 1) {
+    cr.setLineJoin(1); // ROUND
+    if (ring < 1) {
+        cr.newSubPath();
+        cr.arc(x, y, 6 + 15 * ring, 0, 2 * Math.PI);
+        cr.setLineWidth(4.5);
+        cr.setSourceRGBA(1, 1, 1, 0.8 * (1 - ring));
+        cr.strokePreserve();
+        cr.setLineWidth(2.5);
+        cr.setSourceRGBA(...STROKE, 1 - ring * ring);
+        cr.stroke();
+    }
+    const trace = dy => {
+        ARROW.forEach(([px, py], i) => cr[i ? 'lineTo' : 'moveTo'](x + px, y + py + dy));
+        cr.closePath();
+    };
+    // A soft shadow out of a few faint strokes.
+    for (const spread of [9, 7, 5]) {
+        trace(2);
+        cr.setLineWidth(spread);
+        cr.setSourceRGBA(0, 0, 0, 0.09);
+        cr.stroke();
+    }
+    trace(0);
+    cr.setLineWidth(3.2);
+    cr.setSourceRGBA(1, 0.957, 0.925, 1);
+    cr.strokePreserve();
+    cr.setSourceRGBA(...STROKE, 1);
+    cr.fill();
+}
 
 const int = n => Number.isInteger(n) && Math.abs(n) <= LIMIT;
 

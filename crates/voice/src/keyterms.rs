@@ -44,7 +44,7 @@ fn desktop_names<'a>(entry: &'a str, language: &str) -> Vec<&'a str> {
     if app { names } else { Vec::new() }
 }
 
-/// Whether a name can be one hint in the recognizer's comma-separated list.
+/// Whether a name can be one hint for a recognizer.
 fn usable(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 96
@@ -137,13 +137,14 @@ fn commands(language: &str) -> &'static str {
 }
 
 /// Hints for the local recognizer in `language`.
-pub fn collect(language: &str) -> Result<CString, std::ffi::NulError> {
+pub fn collect(language: &str) -> Vec<CString> {
     let names: BTreeSet<_> = app_names(language).into_iter().map(|(_, n)| n).collect();
-    let terms = commands(language)
+    commands(language)
         .lines()
         .chain(names.iter().take(256).map(String::as_str))
-        .collect::<Vec<_>>();
-    CString::new(terms.join(","))
+        // No name has a NUL: `usable` drops control characters.
+        .filter_map(|term| CString::new(term).ok())
+        .collect()
 }
 
 const CLOUD_TERMS: usize = 50;

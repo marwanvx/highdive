@@ -315,7 +315,7 @@ impl Rig {
         std::fs::write(
             config.join("config.toml"),
             format!("engine = \"compatible\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\nmodel = \"scripted\"\n\
-                     voice_model = \"tiny\"\nvoice_activation = \"push-to-talk\"\n"),
+                     voice_model = \"whisper\"\nwhisper_model = \"tiny\"\nvoice_activation = \"push-to-talk\"\n"),
         )
         .unwrap();
         let mut daemon = Daemon(
@@ -354,7 +354,7 @@ impl Rig {
             highdive_core::ask(
                 &request,
                 |event| {
-                    if let TaskEvent::Risky { text } = event {
+                    if let TaskEvent::Risky { text } | TaskEvent::Waiting { text } = event {
                         eprintln!("bar: {text}");
                     }
                     let _ = seen.send(event.clone());
@@ -1077,7 +1077,7 @@ fn shortcuts(rig: &Rig) {
         assert!(message.contains("already uses"), "{message}");
     });
     let model = Command::new(env!("CARGO_BIN_EXE_highdive"))
-        .args(["setup", "voice", "download", "tiny", "en"])
+        .args(["setup", "whisper", "download", "tiny"])
         .status()
         .unwrap();
     assert!(model.success());
@@ -1125,7 +1125,7 @@ fn administrator_window(rig: &Rig) {
             turn.answer.send(vec![("screenshot", json!({}))]).unwrap();
         }
         task.events.try_iter().find_map(|event| match event {
-            TaskEvent::Risky { text } if text.contains("administrator") => Some(text),
+            TaskEvent::Waiting { text } if text.contains("administrator") => Some(text),
             _ => None,
         })
     });

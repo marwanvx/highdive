@@ -148,7 +148,7 @@ Item {
                 text: row.title
                 color: "#f2f4f8"
                 font.pixelSize: 14
-                elide: Text.ElideRight
+                wrapMode: Text.Wrap
                 textFormat: Text.PlainText
             }
             AudioTag {

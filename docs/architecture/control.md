@@ -8,7 +8,7 @@ The daemon is the one place where requests, answers and stop signals meet. The C
 
 On Windows the channel is a named pipe whose descriptor lets in only the current user, never from another computer. Claiming its name keeps a second daemon out, and a client sends nothing until it has checked that its own user owns the pipe. The protocol is the same ([linux/ipc.rs](../../crates/core/src/linux/ipc.rs), [windows/ipc.rs](../../crates/core/src/windows/ipc.rs)).
 
-Messages are one JSON object per line. A request line must fit in 4096 bytes and arrive within 30 s. Only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
+Messages are one JSON object per line. A request or correction holds at most 8000 characters (`MAX_REQUEST_CHARS`), and the first line of a message from a client, long enough for that in any script, arrives within 30 s; past 32 unread corrections the next one waits as a request. Every other line, and each one the daemon sends, fits in 4096 bytes; only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
 
 | `command` | Fields | Reply |
 |---|---|---|
@@ -28,7 +28,7 @@ Messages are one JSON object per line. A request line must fit in 4096 bytes and
 
 ## Tasks
 
-`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
+`ask` streams `call`, `result`, `risky` (a risky action sent without a question), `answer` (the agent's words while its task goes on), `waiting`, `approve` and finally `end` with `kind`, `text` and `success`. The kinds are `done`, `partial`, `asked`, `said`, `paused`, `stopped`, `refused` (spend cap, or the provider changed) and `failed`.
 
 One task runs and one request may wait behind it. A further one ends as `failed` with "The agent is busy", so background noise cannot queue stale commands. A client that hangs up stops its own task only. A queued request whose client hangs up never runs.
 
@@ -73,7 +73,7 @@ A task also stops when its client disconnects or the provider changes, and pause
 
 A stop covers the requests already queued: each records the stop count when queued and does not start if it has moved. A stop with nothing running does not carry over to the next request. A hang-up leaves the count alone, so queued requests survive it.
 
-Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, Codex gets `turn/interrupt`, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop is dropped and its session rebuilt. The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
+Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, Codex gets `turn/interrupt`, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop (150 ms with Codex, which has to confirm the interrupt) is dropped and its session rebuilt ([what is kept](agent.md#the-conversation)). The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
 
 ## Bar events
 
@@ -86,7 +86,7 @@ Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting appro
 | `heard` | A transcript or local command result (`done`) |
 | `retry` | Nothing may act. Empty text means audio was lost; otherwise it is what was heard. |
 | `speecherror`, `talktimedout` | Local speech problem, talk key held too long |
-| `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed` |
+| `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed`; `answer` carries the agent's words while its task goes on; `waiting` says what only the user can do before it goes on, and with an empty text that the wait is over |
 | `approval` | The open prompt; id 0 closes it |
 | `annotate` | Shapes for the overlay |
 | `open` | Show Settings or the text box |
@@ -103,10 +103,12 @@ On Windows the same QML gets a small native part ([ui/src/windows](../../crates/
 
 Every way of closing the bar asks the daemon to stop the task as the bar ends ([main.rs](../../crates/ui/src/main.rs)). The tray icon ([Tray.qml](../../crates/ui/Tray.qml)) is Qt's own, loaded by the bar; without a tray, or without its QML module, the bar runs without it.
 
-The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card, with high contrast, or when frames come too slowly, the same bar is drawn plainly.
+The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card or with high contrast the same bar is drawn plainly. So it is when frames stay too slow for two seconds; then it draws at 30 a second at most, and a later task tries the light again, after 30 seconds at first and then each time twice as long, up to 10 minutes.
+
+The words of a message or of speech never widen the bar, and the pointer's buttons take room only while it is there. While a task runs, the bar keeps the room its recent step names needed, so that it does not move with each one, and lets the rest go at most every eight seconds. An `answer` status is shown like a reply while the task goes on and stays through its next steps. A `waiting` status shows **Waiting for you** and its text until an empty `waiting` or another state.
 
 While a speech model is chosen, the bar runs `highdive listen --bar` on a pipe it holds, so the listener dies with the bar even after a crash. The listener binds the talk shortcut and opens the microphone only while the shortcut is held or the microphone button is on. The type shortcut is held by a second helper, `highdive type-key`, as long as the bar runs. `highdive type` works from any desktop shortcut.
 
 A new install shows the logo once ([Welcome.qml](../../crates/ui/Welcome.qml)) in a window of its own, drawn live from one clock, and the guide opens when it closes. With reduced motion or without shaders it is the still logo.
 
-Settings ([SettingsPage.qml](../../crates/ui/SettingsPage.qml)) opens on a short list: AI, Voice, Replies, Pointer and shortcuts, each with what is set now, and the two safety switches. Each row opens one small page, and each long list (models, languages, speech models) has a page of its own; Escape goes back. A setting gets the control made for it: a switch for yes or no, `Choice` for two to four short answers, `OptionRow` for a few that need explaining, `PickList` for many, `ShortcutRow` for keys, `Stepper` for a number. The dots at the top ([Mind.qml](../../crates/ui/Mind.qml)) draw only while something changes. It saves through the same [settings code](../../crates/core/src/config.rs) as everything else: the whole change is validated, comments are kept and the file is replaced atomically. API keys go to the desktop keyring, not the file. See [configuration](../CONFIGURATION.md).
+Settings ([SettingsPage.qml](../../crates/ui/SettingsPage.qml)) opens on rows in groups (AI, Talking, Controls, About you, Safety), each named with the word a person has in mind and showing what is set now, then the safety switches and the daily limit. Each row opens one small page, and each long list (providers, models, languages, speech models) has a page of its own; Escape goes back, to where the page was opened from. A setting gets the control made for it: a switch for yes or no, `Choice` for two to four short answers, `OptionRow` for a few that need explaining, `PickList` for many, `ShortcutRow` for keys, `Stepper` for a number. The dots at the top ([Mind.qml](../../crates/ui/Mind.qml)) draw only while something changes. It saves through the same [settings code](../../crates/core/src/config.rs) as everything else: the whole change is validated, comments are kept and the file is replaced atomically. API keys go to the desktop keyring, not the file. See [configuration](../CONFIGURATION.md).

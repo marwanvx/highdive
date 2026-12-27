@@ -15,7 +15,9 @@ use highdive_core::{
         Open, Preview, Text, Window,
     },
     engine::EngineError,
-    task::{Answer, EndKind, Ended, Job, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip},
+    task::{
+        Answer, EndKind, Ended, Job, JobKind, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip, clip_to,
+    },
 };
 use std::{
     io,
@@ -42,20 +44,93 @@ const SHARING_POLL: Duration = Duration::from_millis(250);
 /// dropped and the stop is reported. An engine that waits for a model never finishes in time.
 const WIND_DOWN: Duration = Duration::from_millis(50);
 
+const NEW_AFTER_STOP: &str = "This is a new conversation: the last task did not stop in time.";
+const NEW_AFTER_ERROR: &str = "This is a new conversation: the last one ended with an error.";
+const NEW_AFTER_CHANGE: &str = "This is a new conversation: your settings or memories changed.";
+const NEW_AFTER_SHARING: &str =
+    "This is a new conversation: sharing with the AI provider was turned off.";
+const NEW_AFTER_QUIET: &str = "This is a new conversation: more than two hours had passed.";
+
+fn record_session(state: &'static str, why: &'static str) {
+    highdive_core::debuglog::record(highdive_core::debuglog::Entry::Session { state, why });
+}
+
+/// Which of the notices about a lost conversation this is.
+fn lost_because(notice: &str) -> &'static str {
+    match notice {
+        NEW_AFTER_STOP => "stopped",
+        NEW_AFTER_ERROR => "error",
+        NEW_AFTER_CHANGE => "settings_changed",
+        NEW_AFTER_SHARING => "sharing_off",
+        NEW_AFTER_QUIET => "quiet",
+        _ => "other",
+    }
+}
+
+/// A conversation that a session hands to the one replacing it.
+pub type Past = Box<dyn std::any::Any + Send>;
+
+/// What becomes of a session after a task that failed or had to be dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    /// It goes on as it is.
+    Keep,
+    /// It is made anew before the next request, and takes the conversation over.
+    Rebuild,
+    /// It goes, with its conversation.
+    Forget,
+}
+
+/// How the running task was left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    Ended,
+    Dropped,
+    Revoked,
+}
+
 /// A fresh check that the configured destination may still receive task data.
 pub type Sharing = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// Said when a recording reaches a model that takes none.
-pub(crate) const CANNOT_HEAR: &str = "Nothing was sent: this AI model cannot hear. Choose a model marked Audio under AI, or another way to hear under Voice.";
+pub(crate) const CANNOT_HEAR: &str = "Nothing was sent: this AI model cannot hear. Choose a model marked Audio under Model in Settings, or another way to hear under Voice and microphone.";
 
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
+    /// Run `do` arguments with no model, as a live model's `act` asks.
+    fn replay(&mut self, _args: &str) -> impl Future<Output = io::Result<Outcome>> {
+        async { Err(io::Error::other("this session cannot act by itself")) }
+    }
+    /// Take a filtered view, which the desktop publishes while one is wanted.
+    fn view(&mut self) -> impl Future<Output = io::Result<()>> {
+        async { Err(io::Error::other("this session cannot look")) }
+    }
     /// Whether the session still matches the config (engine, consent, key) and its desktop is still
     /// there: one that does not is dropped before the next request, which then starts a new one or
     /// says why it cannot. Async, so that a stop does not wait for the desktop's keyring.
     fn reusable(&self) -> impl Future<Output = bool> {
         async { true }
+    }
+    /// What becomes of it after a task that failed with `error`, or was dropped unfinished (None).
+    fn after(&self, _error: Option<&io::Error>) -> After {
+        After::Forget
+    }
+    /// How long a stopped task is given to end by itself.
+    fn wind_down(&self) -> Duration {
+        WIND_DOWN
+    }
+    /// The conversation, for the session that replaces this one. It may be refused there.
+    fn past(&mut self) -> Option<Past> {
+        None
+    }
+    /// Go on with the conversation of the session before. False: it cannot.
+    fn resume(&mut self, _past: Past) -> bool {
+        false
+    }
+    /// Whether it started a new conversation by itself since this was last asked.
+    fn forgot(&mut self) -> bool {
+        false
     }
     /// A request is likely to follow soon: get ready without sending anything of the user's.
     fn warm(&self) {}
@@ -82,6 +157,14 @@ pub trait Session {
 impl<E: Engine, D: Desktop> Session for Agent<E, D> {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>> {
         self.run_admitted(request)
+    }
+
+    fn replay(&mut self, args: &str) -> impl Future<Output = io::Result<Outcome>> {
+        crate::replay::replay(&mut self.tools, args)
+    }
+
+    fn view(&mut self) -> impl Future<Output = io::Result<()>> {
+        crate::replay::view(&mut self.tools)
     }
 
     fn steerable(&self) -> bool {
@@ -187,10 +270,19 @@ impl Link {
         if !remembered.is_empty() {
             // Room for the notice first, so a long reply cannot cut it off.
             let room = MAX_LINE_TEXT.saturating_sub(remembered.chars().count() + 1);
-            let text: String = end.text.chars().take(room).collect();
+            let text = clip_to(&end.text, room, &format!("\n{remembered}"));
             end.text = clip(&format!("{text}\n{remembered}"));
         }
         end
+    }
+
+    /// What the task waits for the user to do, shown until the returned value is dropped.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))] // Windows holds tasks up so far.
+    pub(crate) fn waiting(&self) -> Waiting {
+        Waiting {
+            link: self.clone(),
+            told: "",
+        }
     }
 
     /// Waits for the client's answer without holding the runtime, so a stop (or the Escape watcher)
@@ -232,12 +324,13 @@ impl Link {
         let (approve, observe) = (self.clone(), self.clone());
         let progress = self.clone();
         let announce = self.clone();
+        let answer = self.clone();
         let remembered = self.remembered.clone();
         let attempted = self.text_attempted.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
             .with_text_dispatch(move || attempted.store(true, Ordering::Relaxed))
-            .with_marker()
+            .with_answer(move |text| answer.event(TaskEvent::Answer { text: clip(text) }))
             .with_memory_notice(move |line| remembered.lock().unwrap().push(line))
             .with_supervisor(self.supervisor.clone())
             .with_announcement(move |preview| {
@@ -263,6 +356,29 @@ impl Link {
                     },
                 });
             })
+    }
+}
+
+/// A wait that only the user can end. Dropping it says it is over, also when a stop dropped the
+/// task in the middle of it.
+pub(crate) struct Waiting {
+    link: Link,
+    told: &'static str,
+}
+
+impl Waiting {
+    /// Say what is waited for, unless that was said already.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub(crate) fn tell(&mut self, text: &'static str) {
+        if std::mem::replace(&mut self.told, text) != text {
+            self.link.event(TaskEvent::Waiting { text: text.into() });
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.tell("");
     }
 }
 
@@ -318,6 +434,7 @@ fn question(effect: &Effect, context: &Context, keys: &str) -> String {
             Control::Previous => "go to the previous track".into(),
         },
         Effect::Display(Display::Annotate { .. }) => "draw on the screen".into(),
+        Effect::Display(Display::Pointer { .. }) => "show Highdive's pointer".into(),
         Effect::Display(Display::Subtitles(_)) => "change how subtitles look".into(),
         Effect::Network(path) => format!(
             "reach {} over the network, which signs you in to that computer",
@@ -551,14 +668,14 @@ fn describe(outcome: io::Result<Outcome>) -> Ended {
     }
 }
 
-fn sharing_refusal() -> (io::Result<Outcome>, bool) {
+fn sharing_refusal() -> (io::Result<Outcome>, Left) {
     (
         Ok(Outcome::Refused(EngineError::SharingChanged.to_string())),
-        true,
+        Left::Revoked,
     )
 }
 
-fn task_result(outcome: io::Result<Outcome>) -> (io::Result<Outcome>, bool) {
+fn task_result(outcome: io::Result<Outcome>) -> (io::Result<Outcome>, Left) {
     match outcome {
         Err(error)
             if matches!(
@@ -570,36 +687,54 @@ fn task_result(outcome: io::Result<Outcome>) -> (io::Result<Outcome>, bool) {
         {
             sharing_refusal()
         }
-        outcome => (outcome, false),
+        outcome => (outcome, Left::Ended),
     }
 }
 
 /// A stopped task gets a moment to end by itself, then is dropped: the stop is reported either way.
 async fn wind_down(
     task: Pin<&mut impl Future<Output = io::Result<Outcome>>>,
-) -> (io::Result<Outcome>, bool) {
-    let discard = !matches!(timeout(WIND_DOWN, task).await, Ok(Ok(_)));
-    (Ok(Outcome::Stopped), discard)
+    grace: Duration,
+) -> (io::Result<Outcome>, Left) {
+    // One that failed on its way out is no more to be trusted than one that never ended.
+    let left = match timeout(grace, task).await {
+        Ok(Ok(_)) => Left::Ended,
+        Ok(failed) => match task_result(failed).1 {
+            Left::Revoked => Left::Revoked,
+            _ => Left::Dropped,
+        },
+        Err(_) => Left::Dropped,
+    };
+    (Ok(Outcome::Stopped), left)
 }
 
+/// The session for the next request: the previous one if it still holds, else a new one, with
+/// whether a conversation was left behind. `past` is kept until a session exists to take it.
 async fn prepare_session<S: Session, F>(
     previous: Option<S>,
+    stale: bool,
+    past: &mut Option<Option<Past>>,
     make: impl FnOnce(oneshot::Sender<Sharing>) -> F,
     cancel: &mut oneshot::Receiver<()>,
     supervisor: &Supervisor,
     checks: &Arc<Semaphore>,
-) -> Result<S, Ended>
+) -> Result<(S, bool), Ended>
 where
     F: Future<Output = Result<S, String>>,
 {
     let (startup, guard) = oneshot::channel();
     let prepare = async {
-        if let Some(live) = previous
-            && live.reusable().await
-        {
-            return Ok(live);
+        if let Some(mut live) = previous {
+            if !stale && live.reusable().await {
+                return Ok((live, false));
+            }
+            *past = Some(live.past());
         }
-        make(startup).await
+        let mut made = make(startup).await?;
+        let left_behind = past
+            .take()
+            .is_some_and(|past| !past.is_some_and(|past| made.resume(past)));
+        Ok((made, left_behind))
     };
     let revoked = async { sharing_revoked(guard.await.ok(), checks).await };
     tokio::select! {
@@ -610,7 +745,7 @@ where
             supervisor.stop_current();
             Err(describe(sharing_refusal().0))
         }
-        made = prepare => made.map_err(|why| {
+        made = prepare => made.map_err(|why: String| {
             if why.is_empty() {
                 ended(EndKind::Stopped, "Stopped", false)
             } else {
@@ -665,6 +800,9 @@ async fn serve_with_startup_sharing<S, F>(
     let supervisor = jobs.supervisor();
     let (link, mut session): (Link, Option<S>) = (Link::new(supervisor.clone()), None);
     let sharing_checks = Arc::new(Semaphore::new(1));
+    // A session to make anew, the conversation between two of them, whether there is one to lose,
+    // and what the user has not been told about losing it.
+    let (mut stale, mut past, mut talked, mut lost) = (false, None, false, None);
     loop {
         let job = tokio::select! {
             biased;
@@ -679,6 +817,7 @@ async fn serve_with_startup_sharing<S, F>(
         let Some(Job {
             request,
             recording,
+            kind,
             events,
             answers,
             mut cancel,
@@ -702,6 +841,8 @@ async fn serve_with_startup_sharing<S, F>(
         });
         let ready = prepare_session(
             session.take(),
+            std::mem::take(&mut stale),
+            &mut past,
             |startup| make(link.clone(), startup),
             &mut cancel,
             &supervisor,
@@ -709,8 +850,17 @@ async fn serve_with_startup_sharing<S, F>(
         )
         .await;
         match ready {
-            Ok(made) => session = Some(made),
+            Ok((made, left_behind)) => {
+                session = Some(made);
+                if left_behind && std::mem::take(&mut talked) {
+                    lost = Some(NEW_AFTER_CHANGE);
+                }
+            }
             Err(end) => {
+                if end.kind == EndKind::Refused {
+                    past = None;
+                    lost = std::mem::take(&mut talked).then_some(NEW_AFTER_SHARING);
+                }
                 if end.kind == EndKind::Failed {
                     link.event(TaskEvent::Progress {
                         phase: Phase::SessionStartFailed,
@@ -728,7 +878,42 @@ async fn serve_with_startup_sharing<S, F>(
             *link.active.lock().unwrap() = None;
             continue;
         }
-        let (outcome, discard) = {
+        if kind == JobKind::View {
+            let live = session.as_mut().expect("just made");
+            let seen = tokio::select! {
+                biased;
+                () = supervisor.stopped() => false,
+                seen = live.view() => seen.is_ok(),
+            };
+            let kind = if seen { EndKind::Done } else { EndKind::Failed };
+            let _ = events.send(TaskEvent::End(ended(kind, "", seen)));
+            *link.active.lock().unwrap() = None;
+            continue;
+        }
+        if let JobKind::Steps(args) = kind {
+            let live = session.as_mut().expect("just made");
+            let grace = live.wind_down();
+            let (outcome, _) = {
+                let task = live.replay(&args);
+                tokio::pin!(task);
+                tokio::select! {
+                    biased;
+                    () = supervisor.stopped() => wind_down(task.as_mut(), grace).await,
+                    _ = &mut cancel => {
+                        supervisor.stop_current();
+                        wind_down(task.as_mut(), grace).await
+                    }
+                    outcome = &mut task => task_result(outcome),
+                }
+            };
+            // No model took part, so whatever happened the conversation stands.
+            if !matches!(outcome, Ok(Outcome::Done { .. })) {
+                live.interrupted().await;
+            }
+            let _ = events.send(TaskEvent::End(link.finish(outcome)));
+            continue;
+        }
+        let (outcome, left) = {
             let live = session.as_mut().expect("just made");
             if live.steerable() {
                 supervisor.open();
@@ -746,31 +931,32 @@ async fn serve_with_startup_sharing<S, F>(
                 if !recordings.is_empty() {
                     // Refused before anything goes to the provider, not even the screen.
                     if !live.hears() {
-                        break (Ok(Outcome::Refused(CANNOT_HEAR.into())), false);
+                        break (Ok(Outcome::Refused(CANNOT_HEAR.into())), Left::Ended);
                     }
                     live.hear(std::mem::take(&mut recordings));
                 }
                 let sharing = live.sharing();
-                let (outcome, discard) = {
+                let grace = live.wind_down();
+                let (outcome, left) = {
                     let task = live.ask(&request);
                     tokio::pin!(task);
                     tokio::select! {
                         biased;
-                        () = supervisor.stopped() => wind_down(task.as_mut()).await,
+                        () = supervisor.stopped() => wind_down(task.as_mut(), grace).await,
                         _ = &mut cancel => {
                             supervisor.stop_current();
-                            wind_down(task.as_mut()).await
+                            wind_down(task.as_mut(), grace).await
                         }
                         () = sharing_revoked(sharing, &sharing_checks) => {
                             supervisor.stop_current();
-                            let _ = wind_down(task.as_mut()).await;
+                            let _ = wind_down(task.as_mut(), grace).await;
                             sharing_refusal()
                         }
                         outcome = &mut task => task_result(outcome),
                     }
                 };
                 // A correction too late for this answer runs next, in the same session.
-                if !discard
+                if left == Left::Ended
                     && matches!(
                         outcome,
                         Ok(Outcome::Done { .. }
@@ -780,14 +966,14 @@ async fn serve_with_startup_sharing<S, F>(
                     )
                     && let Some(next) = supervisor.next_or_close()
                 {
-                    link.event(TaskEvent::Result {
-                        ok: true,
-                        text: clip(&describe(outcome).text),
-                    });
+                    let text = describe(outcome).text;
+                    if !text.trim().is_empty() {
+                        link.event(TaskEvent::Answer { text: clip(&text) });
+                    }
                     (request, recordings) = next;
                     continue;
                 }
-                break (outcome, discard);
+                break (outcome, left);
             }
         };
         let unread = supervisor.close();
@@ -799,9 +985,52 @@ async fn serve_with_startup_sharing<S, F>(
         {
             live.interrupted().await;
         }
-        // A broken, unresponsive or revoked session must never keep its provider context.
-        if outcome.is_err() || discard {
-            session = None;
+        if let Some(live) = session.as_mut() {
+            talked = true;
+            if live.forgot() {
+                lost = Some(NEW_AFTER_QUIET);
+            }
+        }
+        // Told with this reply, unless there is none to show it with.
+        if let Some(why) = lost {
+            record_session("lost", lost_because(why));
+        }
+        if !matches!(&outcome, Ok(Outcome::Said(text)) if text.is_empty())
+            && let Some(notice) = lost.take()
+        {
+            link.remembered.lock().unwrap().push(notice.into());
+        }
+        // A broken or unresponsive session is not used again, and a revoked one must not keep its
+        // provider context.
+        if let Some(live) = &session {
+            let (after, why) = match (left, &outcome) {
+                (Left::Revoked, _) => (After::Forget, NEW_AFTER_SHARING),
+                (Left::Dropped, _) => (live.after(None), NEW_AFTER_STOP),
+                (Left::Ended, Err(error)) => (live.after(Some(error)), NEW_AFTER_ERROR),
+                (Left::Ended, Ok(_)) => (After::Keep, ""),
+            };
+            let how = match left {
+                Left::Revoked => "sharing_off",
+                Left::Dropped => "stopped",
+                Left::Ended if outcome.is_err() => "error",
+                Left::Ended => "task_ended",
+            };
+            record_session(
+                match after {
+                    After::Keep => "kept",
+                    After::Rebuild => "rebuilt",
+                    After::Forget => "dropped",
+                },
+                how,
+            );
+            match after {
+                After::Keep => {}
+                After::Rebuild => stale = true,
+                After::Forget => {
+                    session = None;
+                    lost = std::mem::take(&mut talked).then_some(why);
+                }
+            }
         }
         let mut end = link.finish(outcome);
         if let Some(unread) = unread

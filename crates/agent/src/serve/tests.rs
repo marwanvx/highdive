@@ -117,6 +117,9 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
             TaskEvent::Result { ok, .. } => format!("result {ok}"),
             TaskEvent::Approve { .. } => "approve".into(),
             TaskEvent::Annotate { .. } => "annotate".into(),
+            TaskEvent::Pointer { .. } => "pointer".into(),
+            TaskEvent::Answer { text } => format!("answer {text}"),
+            TaskEvent::Waiting { text } => format!("waiting {text}"),
             TaskEvent::End(e) => format!("end {:?}", e.kind),
         })
         .collect()
@@ -728,7 +731,7 @@ fn only_a_typed_sharing_error_is_reported_as_a_sharing_refusal() {
     for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::Other] {
         let (outcome, discard) =
             task_result(Err(io::Error::new(kind, EngineError::SharingChanged)));
-        assert!(discard);
+        assert_eq!(discard, Left::Revoked);
         assert_eq!(
             outcome.unwrap(),
             Outcome::Refused(EngineError::SharingChanged.to_string())
@@ -744,9 +747,13 @@ fn only_a_typed_sharing_error_is_reported_as_a_sharing_refusal() {
 async fn user_stop_still_discards_a_session_if_its_sharing_check_failed() {
     let task = async { Err(io::Error::other(EngineError::SharingChanged)) };
     tokio::pin!(task);
-    let (outcome, discard) = wind_down(task.as_mut()).await;
+    let (outcome, discard) = wind_down(task.as_mut(), WIND_DOWN).await;
     assert_eq!(outcome.unwrap(), Outcome::Stopped);
-    assert!(discard, "the revoked provider thread must not be reused");
+    assert_eq!(
+        discard,
+        Left::Revoked,
+        "the revoked provider thread must not be reused"
+    );
 }
 
 #[tokio::test]
@@ -771,8 +778,11 @@ async fn stopping_or_disconnecting_during_cold_or_warm_validation_never_admits_a
             let supervisor = Supervisor::default();
             let (client, mut cancel) = oneshot::channel();
             let checks = Arc::new(Semaphore::new(1));
+            let mut past = None;
             let prepare = prepare_session(
                 previous,
+                false,
+                &mut past,
                 |_| async {
                     assert!(
                         !warm,
@@ -821,8 +831,11 @@ async fn revoking_sharing_cancels_pending_session_startup() {
     let (_connected, mut cancel) = oneshot::channel();
     let supervisor = Supervisor::default();
     let checks = Arc::new(Semaphore::new(1));
+    let mut past = None;
     let start = prepare_session(
         None,
+        false,
+        &mut past,
         |startup| async move {
             let grant: Sharing = Arc::new(move || current.load(Ordering::SeqCst));
             assert!(startup.send(grant).is_ok());
@@ -1186,7 +1199,7 @@ mod interrupted_text {
             tokio::pin!(task);
             let outcome = tokio::select! {
                 biased;
-                () = link.supervisor.stopped() => wind_down(task.as_mut()).await.0,
+                () = link.supervisor.stopped() => wind_down(task.as_mut(), WIND_DOWN).await.0,
                 result = &mut task => task_result(result).0,
             };
             link.finish(outcome)
@@ -1354,6 +1367,10 @@ impl Engine for Steered {
             tokio::time::sleep(self.slow).await;
         }
         Ok(calls)
+    }
+
+    fn take_text(&mut self) -> String {
+        "a reply".into()
     }
 
     fn steerable(&self) -> bool {
@@ -1725,4 +1742,192 @@ fn a_hostile_name_cannot_fake_or_hide_the_question() {
     // Any script is kept as written.
     let name = "حذف الكل 東京 👨\u{200d}👩\u{200d}👧";
     assert!(asks(Effect::Input(InputEvent::Click(Button::Left)), &on(name)).contains(name));
+}
+
+/// Each round says something, calls something, or both, after a pause in which the user can type.
+struct Talking {
+    rounds: VecDeque<(u64, &'static str, Vec<RawCall>)>,
+    says: &'static str,
+}
+
+impl Engine for Talking {
+    async fn turn(&mut self, _: &'static [ToolSpec], _: Input) -> io::Result<Vec<RawCall>> {
+        let (pause, says, calls) = self.rounds.pop_front().unwrap_or_default();
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+        self.says = says;
+        Ok(calls)
+    }
+
+    fn take_text(&mut self) -> String {
+        self.says.into()
+    }
+
+    fn steerable(&self) -> bool {
+        true
+    }
+}
+
+fn talking(rounds: Vec<(u64, &'static str, Vec<RawCall>)>) -> (tempfile::TempDir, PathBuf, Shared) {
+    let engine = Talking {
+        rounds: rounds.into(),
+        says: "",
+    };
+    daemon_of(engine, false, highdive_core::Approvals::Dangerous)
+}
+
+/// The states and texts the bar was given, up to and including the first `last`.
+async fn statuses(
+    bar: &mut BufReader<highdive_core::Channel>,
+    last: &str,
+) -> Vec<(String, String)> {
+    let mut seen: Vec<(String, String)> = vec![];
+    while seen.last().is_none_or(|(state, _)| state != last) {
+        let mut line = String::new();
+        bar.read_line(&mut line).await.unwrap();
+        if let VoiceEvent::Status { state, text } = serde_json::from_str(&line).unwrap() {
+            seen.push((state, text));
+        }
+    }
+    seen
+}
+
+fn told<'a>(seen: &'a [(String, String)], wanted: &str) -> Vec<&'a str> {
+    let of = seen.iter().filter(|(state, _)| state == wanted);
+    of.map(|(_, text)| text.as_str()).collect()
+}
+
+/// A wait is where a task spends its longest time, so a question ends it early.
+#[tokio::test]
+async fn a_question_ends_a_wait_is_answered_and_the_task_finishes() {
+    let wait = call("wait_for_change", r#"{"timeout_ms":10000}"#);
+    let (_dir, path, _) = talking(vec![
+        (0, "", vec![wait]),
+        (0, "To reach 1000 points.", vec![]),
+        (0, "", vec![done()]),
+    ]);
+    let mut bar = subscribe(&path).await;
+    let first = asking(&path, "play");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let asked = Instant::now();
+    ask(&path, "what is your goal?", false).await;
+    let seen = statuses(&mut bar, "done").await;
+    assert!(asked.elapsed() < Duration::from_secs(5), "waited it out");
+    assert_eq!(told(&seen, "answer"), ["To reach 1000 points."]);
+    assert_eq!(first.await.unwrap().kind, EndKind::Done);
+}
+
+/// The message came too late for this reply: the reply is shown before the message runs.
+#[tokio::test]
+async fn a_reply_overtaken_by_a_late_message_is_still_shown() {
+    let (_dir, path, _) = talking(vec![
+        (500, "The first reply.", vec![]),
+        (0, "", vec![done()]),
+    ]);
+    let mut bar = subscribe(&path).await;
+    let first = asking(&path, "first");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ask(&path, "and another thing", false).await;
+    let seen = statuses(&mut bar, "done").await;
+    assert_eq!(told(&seen, "answer"), ["The first reply."]);
+    assert_eq!(first.await.unwrap().kind, EndKind::Done);
+}
+
+#[tokio::test]
+async fn a_wait_for_the_user_is_shown_once_and_taken_back_also_by_a_stop() {
+    struct Held(Link);
+    impl Session for Held {
+        async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
+            let mut wait = self.0.waiting();
+            wait.tell("Unlock the screen.");
+            wait.tell("Unlock the screen.");
+            if request == "stop me" {
+                std::future::pending::<()>().await;
+            }
+            Ok(Outcome::Said("done waiting".into()))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let worker = worker(|link: Link| async { Ok(Held(link)) });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    wait_for_daemon(&path);
+    for (request, end) in [("go", "end Said"), ("stop me", "end Stopped")] {
+        let mut bar = subscribe(&path).await;
+        let stopper = path.clone();
+        let stop = request == "stop me";
+        let stopping = tokio::spawn(async move {
+            if stop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                halt_at(&stopper, false).await.unwrap();
+            }
+        });
+        let (events, _, _) = ask(&path, request, true).await;
+        stopping.await.unwrap();
+        assert_eq!(
+            texts(&events),
+            ["waiting Unlock the screen.", "waiting ", end]
+        );
+        let shown = statuses(&mut bar, if stop { "stopped" } else { "done" }).await;
+        assert_eq!(told(&shown, "waiting"), ["Unlock the screen.", ""]);
+    }
+}
+
+/// Answers with everything it was asked, so a kept conversation shows in its replies.
+struct Remembers {
+    heard: Vec<String>,
+}
+
+impl Session for Remembers {
+    async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
+        self.heard.push(request.to_owned());
+        match request {
+            "hang" => std::future::pending().await,
+            "blip" => Err(io::ErrorKind::TimedOut.into()),
+            "break" => Err(io::ErrorKind::InvalidData.into()),
+            _ => Ok(Outcome::Said(self.heard.join(" "))),
+        }
+    }
+
+    fn after(&self, error: Option<&io::Error>) -> After {
+        match error.map(io::Error::kind) {
+            None => After::Rebuild,
+            Some(io::ErrorKind::TimedOut) => After::Keep,
+            Some(_) => After::Forget,
+        }
+    }
+
+    fn past(&mut self) -> Option<Past> {
+        Some(Box::new(std::mem::take(&mut self.heard)))
+    }
+
+    fn resume(&mut self, past: Past) -> bool {
+        past.downcast().map(|past| self.heard = *past).is_ok()
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_outlives_a_stop_and_a_blip_and_its_loss_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let worker = worker(|_| async { Ok(Remembers { heard: vec![] }) });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    wait_for_daemon(&path);
+    let said = |request: &'static str| {
+        let path = path.clone();
+        async move { ask(&path, request, true).await.1.text }
+    };
+    assert_eq!(said("one").await, "one");
+
+    let stopped = asking(&path, "hang");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    halt_at(&path, false).await.unwrap();
+    assert_eq!(stopped.await.unwrap().kind, EndKind::Stopped);
+    assert_eq!(said("two").await, "one hang two");
+
+    assert!(!said("blip").await.contains("new conversation"));
+    assert_eq!(said("three").await, "one hang two blip three");
+
+    assert!(!said("break").await.contains("new conversation"));
+    assert_eq!(said("four").await, format!("four\n{NEW_AFTER_ERROR}"));
+    assert_eq!(said("five").await, "four five");
 }

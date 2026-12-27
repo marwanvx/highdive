@@ -237,8 +237,8 @@ jobs:
         id: build
         run: cargo build --locked -p highdive-ui -p highdive-cli -p highdive-core --features highdive-ui/test-driver --bins --example stand_in_daemon
 
-      - name: Test Settings readiness
-        run: node --test crates/ui/tests/settings-readiness.test.cjs
+      - name: Test Settings readiness and bar rules
+        run: node --test crates/ui/tests/settings-readiness.test.cjs crates/ui/tests/pill.test.cjs
 
       - name: Drive the bar on the desktop
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

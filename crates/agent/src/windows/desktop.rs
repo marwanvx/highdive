@@ -2,14 +2,16 @@
 //! Automation, and input that goes only where the model saw it going.
 use crate::{
     desktop::{
-        Desktop, FrameTarget, Screens, Shown, View, drawing, focus_id, pixels, uncovered, window,
+        Desktop, FrameTarget, Screens, Shown, Trail, View, drawing, focus_id, pixels, pointing,
+        uncovered, window,
     },
     image::Image,
     serve::Link,
 };
 use highdive_core::{
     action::{Action, Authorized, Context, Effect, InputEvent, Target},
-    capture_stats, overlay,
+    capture_stats,
+    overlay::{self, Cue},
     task::TaskEvent,
 };
 use highdive_desktop::{
@@ -84,6 +86,7 @@ async fn passwords(values: &mut Values, window: u64) -> io::Result<Vec<Rect>> {
 }
 
 pub(crate) struct WindowsDesktop {
+    pointer: Trail,
     win32: Win32,
     camera: Camera,
     values: Values,
@@ -102,7 +105,7 @@ pub(crate) struct WindowsDesktop {
 fn waiting(block: Block) -> &'static str {
     match block {
         Block::HigherRights => {
-            "Waiting: an administrator window is in front, and Windows does not let Highdive control it. Do that step yourself; the task goes on when you are back in another window."
+            "Waiting: the app in front runs as administrator, and Windows does not let Highdive control it. Do that step yourself, or close the app and start it again without administrator rights. The task goes on when you switch to another window."
         }
         Block::SecureScreen => {
             "Waiting: Windows is showing a permission prompt or another protected screen. Answer it and the task goes on."
@@ -115,15 +118,16 @@ impl WindowsDesktop {
     /// Windows swallows what is sent to an administrator window, a permission prompt or a locked
     /// screen, so nothing is looked at or aimed until the user is back. Stop drops this wait.
     async fn unblocked(&self) {
-        let mut told = false;
+        let mut wait = self.link.waiting();
         while let Some(block) = self.win32.blocked(self.win32.focused()) {
-            if !std::mem::replace(&mut told, true) {
-                self.link.event(TaskEvent::Risky {
-                    text: waiting(block).into(),
-                });
-            }
+            wait.tell(waiting(block));
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
+    }
+
+    fn cue(&mut self, cue: Cue) {
+        self.pointer.cue(cue);
+        self.link.event(TaskEvent::Pointer { cue });
     }
 
     fn front(&self) -> io::Result<u64> {
@@ -177,10 +181,12 @@ impl WindowsDesktop {
         while self.win32.focused().is_none() && Instant::now() < end {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        self.pointer.settle().await;
         let mut tries = 3;
         let (model, scene): (ModelFrame, Scene) = loop {
             let front = self.front()?;
             let marks = marks.clone();
+            let trail = self.pointer.masks().to_vec();
             // The fields are looked for while the picture is taken, and waited for after it.
             let (found, searched) = mpsc::sync_channel(1);
             let values = &mut self.values;
@@ -204,6 +210,9 @@ impl WindowsDesktop {
                         scene.passwords.extend(fields.iter().flatten());
                     }
                     scene.marks.clone_from(&marks);
+                    if local {
+                        scene.overlays.extend(&trail);
+                    }
                     Ok(())
                 })
             });
@@ -293,6 +302,20 @@ impl Desktop for WindowsDesktop {
     async fn capture(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<(View, FrameTarget)> {
         self.unblocked().await;
         self.grab(marks, false).await
+    }
+
+    async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
+        let cue = pointing(authorized)?;
+        self.cue(cue);
+        Ok(())
+    }
+
+    async fn hide_pointer(&mut self, hidden: bool) {
+        self.cue(Cue::Hide { on: hidden });
+    }
+
+    async fn remove_pointer(&mut self) {
+        self.cue(Cue::Gone);
     }
 
     async fn peek(&mut self) -> io::Result<Image> {
@@ -604,6 +627,7 @@ pub(crate) fn connect(link: &Link) -> Result<WindowsDesktop, String> {
         injector,
         layout: Layout::default(),
         shown: None,
+        pointer: Trail::default(),
         refocus_window: None,
         focus_handoff: false,
         link: link.clone(),

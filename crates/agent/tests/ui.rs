@@ -429,6 +429,112 @@ fn annotations_are_drawn_click_through_and_masked_out_of_model_frames() {
     let _ = &ui.daemon;
 }
 
+/// The daemon speaks in the screen's own pixels: a drawing lands there on a scaled screen too.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_drawing_lands_on_its_pixels_on_a_scaled_screen() {
+    let mut ui = Ui::start_with("", &[("QT_SCALE_FACTOR", "2")]);
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Annotate {
+        shapes: vec![Shape::Highlight {
+            x: 100,
+            y: 100,
+            w: 50,
+            h: 20,
+        }],
+        seconds: 60,
+    });
+    let drawing = until("a drawing", || window(&c, root, "Highdive overlay"));
+    // Around 100..150, with a little margin.
+    let g = whole(&c, drawing);
+    assert!(
+        (60..=100).contains(&g.0) && (150..=190).contains(&(g.0 + g.2 as i16)),
+        "{g:?}"
+    );
+}
+
+/// Highdive's own pointer: its tip where it was sent, orange, click-through, masked like any drawing,
+/// hidden for a picture, and apart from the model's drawings. Scaled screens keep the tip in place.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn our_pointer_is_drawn_click_through_and_apart_from_the_drawings() {
+    use highdive_core::overlay::Cue;
+    for factor in [1, 2] {
+        let mut ui = Ui::start_with("", &[("QT_SCALE_FACTOR", &factor.to_string())]);
+        let (c, root, w, h) = connect();
+        let cue = |ui: &mut Ui, cue| ui.send(&VoiceEvent::Pointer { cue });
+        let point = Cue::Point {
+            x: 400,
+            y: 300,
+            ms: 180,
+            click: false,
+        };
+        cue(&mut ui, point);
+        // Just inside the tip, in the body of the arrow, in the screen's own pixels.
+        let (bx, by) = (400 + 9 * factor, 300 + 7 * factor);
+        until("our pointer", || {
+            let shot = screen(&c, root, w, h);
+            near(pixel(&shot, w, bx, by), STROKE).then_some(())
+        });
+        let win = window(&c, root, "Highdive pointer").expect("its own window");
+        let at = whole(&c, win);
+        assert_eq!(
+            (usize::from(at.0 as u16), usize::from(at.1 as u16)),
+            (400 - 24 * factor, 300 - 24 * factor),
+            "the tip is 24 from the corner, scaled"
+        );
+        assert!(
+            c.get_window_attributes(win)
+                .unwrap()
+                .reply()
+                .unwrap()
+                .override_redirect
+        );
+        let input = shape::get_rectangles(&c, win, shape::SK::INPUT)
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert!(input.rectangles.is_empty(), "{:?}", input.rectangles);
+        let own = X11::connect().unwrap().own_windows().unwrap();
+        assert!(
+            own.iter().any(|r| (r.x, r.y) == (at.0.into(), at.1.into())),
+            "masked like our other windows: {own:?}"
+        );
+
+        // A picture for the model is taken without it.
+        cue(&mut ui, Cue::Hide { on: true });
+        until("it to hide", || {
+            window(&c, root, "Highdive pointer").is_none().then_some(())
+        });
+        cue(&mut ui, Cue::Hide { on: false });
+        until("it to come back", || window(&c, root, "Highdive pointer"));
+
+        // The model's drawing comes and goes beside it.
+        ui.send(&VoiceEvent::Annotate {
+            shapes: vec![Shape::Highlight {
+                x: 100,
+                y: 100,
+                w: 50,
+                h: 20,
+            }],
+            seconds: 60,
+        });
+        until("a drawing", || window(&c, root, "Highdive overlay"));
+        ui.send(&VoiceEvent::Annotate {
+            shapes: vec![],
+            seconds: 0,
+        });
+        until("the drawing to go", || {
+            window(&c, root, "Highdive overlay").is_none().then_some(())
+        });
+        assert!(window(&c, root, "Highdive pointer").is_some());
+        cue(&mut ui, Cue::Gone);
+        until("our pointer to go", || {
+            window(&c, root, "Highdive pointer").is_none().then_some(())
+        });
+    }
+}
+
 /// The part of the window in use (its input shape), or all of it.
 fn geometry(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
     let whole = whole(c, w);
@@ -642,7 +748,7 @@ fn text_keys(text: &str) -> Vec<u32> {
 const RETURN: u32 = 0xff0d;
 const ESCAPE: u32 = 0xff1b;
 
-fn shift_tab(c: &RustConnection) {
+fn shift_code(c: &RustConnection) -> u8 {
     let setup = c.setup();
     let map = c
         .get_keyboard_mapping(setup.min_keycode, setup.max_keycode - setup.min_keycode + 1)
@@ -654,7 +760,11 @@ fn shift_tab(c: &RustConnection) {
         .chunks(usize::from(map.keysyms_per_keycode))
         .position(|k| k[0] == 0xffe1)
         .expect("a Shift key");
-    let shift = setup.min_keycode + shift as u8;
+    setup.min_keycode + u8::try_from(shift).unwrap()
+}
+
+fn shift_tab(c: &RustConnection) {
+    let shift = shift_code(c);
     c.xtest_fake_input(KEY_PRESS_EVENT, shift, 0, 0, 0, 0, 0)
         .unwrap();
     type_keys(c, &[TAB]);
@@ -889,6 +999,8 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
 
 const TAB: u32 = 0xff09;
 const UP: u32 = 0xff52;
+const DOWN: u32 = 0xff54;
+const F8: u32 = 0xffc5;
 const RIGHT: u32 = 0xff53;
 const F9: u32 = 0xffc6;
 
@@ -897,7 +1009,7 @@ const MIC: i16 = 142;
 const SETTINGS: i16 = 74;
 const CLOSE: i16 = 40;
 /// How much room the drop with Stop takes beside the body while something runs.
-const DROP: i16 = 57;
+const DROP: i16 = 49;
 
 /// Onto the body of a busy bar, which grows for its buttons.
 fn enter(c: &RustConnection, root: Window, bar: Window) {
@@ -1001,11 +1113,11 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
         (geometry(&c, bar).3 < idle.3 + 10).then_some(())
     });
     right_click();
-    click(&c, root, words, idle.1 + 6 + 52 + 19);
+    click(&c, root, words, idle.1 + 6 + 44 + 19);
     until("Settings", || window(&c, root, "Highdive settings"));
     // With Settings open, which refuses to close while Highdive runs.
     right_click();
-    click(&c, root, words, idle.1 + 6 + 52 + 42 + 19);
+    click(&c, root, words, idle.1 + 6 + 44 + 42 + 19);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
     assert!(left.success());
 }
@@ -1074,16 +1186,16 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
     let has = |ui: &Ui, what: &str, line: &str| {
         until(what, || ui.config_text().contains(line).then_some(()));
     };
-    // The home page in order: AI, Voice, Replies. There: Night, Black (chosen), Sun and Paper, then the size.
-    // A look is one readable pair, saved together.
-    type_keys(&c, &[TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
+    // The home page in order: Model, AI provider, Voice, Reply text. There: Night, Black (chosen), Sun and Paper,
+    // then the size. A look is one readable pair, saved together.
+    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "dark text", "subtitle_color = \"#161c26\"");
     has(&ui, "on white", "subtitle_background = \"#ffffff\"");
     type_keys(&c, &[TAB, UP]);
     has(&ui, "the new size", "subtitle_size = 26");
-    // Back on the home page the row it came from has the focus. Next: pointer speed, Instant to Slow.
-    type_keys(&c, &[ESCAPE, TAB, RETURN, TAB, RIGHT, RIGHT, RIGHT]);
+    // Back on the home page the row it came from has the focus. Past the shortcuts: pointer speed, Instant to Slow.
+    type_keys(&c, &[ESCAPE, TAB, TAB, RETURN, TAB, RIGHT, RIGHT, RIGHT]);
     has(&ui, "the pointer speed", "pointer_speed = \"slow\"");
     // The page shows what was saved: the chosen part is the highlighted one.
     pause(300);
@@ -1094,10 +1206,12 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
         "the choice is drawn selected"
     );
     // A shortcut is pressed, not spelled: Escape keeps the old one and does not leave the page.
-    type_keys(&c, &[TAB, RETURN, ESCAPE, RETURN, F9]);
+    type_keys(&c, &[ESCAPE]);
+    shift_tab(&c);
+    type_keys(&c, &[RETURN, TAB, TAB, RETURN, ESCAPE, RETURN, F9]);
     has(&ui, "the shortcut", "type_hotkey = \"F9\"");
-    // Then Custom instructions, Memory and "Ask before risky actions".
-    type_keys(&c, &[ESCAPE, TAB, TAB, TAB]);
+    // Then the pointer, Permissions, Custom instructions, Memory and "Ask before risky actions".
+    type_keys(&c, &[ESCAPE, TAB, TAB, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "full access", r#"approvals = "never""#);
     let saved = ui.config_text();
@@ -1126,9 +1240,9 @@ fn an_api_key_never_reaches_config_toml_even_when_the_keyring_is_missing() {
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
     let before = ui.config_text();
-    // The AI page: the chosen provider, then the key field and Connect. The keyring is asked first.
+    // The page of the provider and key: the provider, then the key field and Connect. The keyring is asked first.
     pause(750);
-    type_keys(&c, &[TAB, RETURN, TAB, TAB]);
+    type_keys(&c, &[TAB, TAB, RETURN, TAB, TAB]);
     type_keys(&c, &text_keys("sk-ant-secret-123"));
     type_keys(&c, &[TAB]);
     type_keys(&c, &[RETURN]);
@@ -1148,10 +1262,10 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'http://127.0.0.1:9/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The AI page: the chosen provider, its address, the key field, Try again (nothing answers there), then the
-    // model's own page. Return takes an ID that is not listed.
+    // Model, on the home page: "Try again" (nothing answers at the address), the thinking, then the search field.
+    // An ID that is not listed is still taken with Return.
     pause(2000);
-    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB, TAB, TAB, RETURN, TAB]);
+    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB]);
     type_keys(&c, &text_keys("google/gemini-2.5-flash"));
     type_keys(&c, &[RETURN]);
     until("the model in config.toml", || {
@@ -1167,17 +1281,104 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
 fn switching_provider_needs_no_other_switch_and_clears_the_saved_model() {
     let mut ui = Ui::start("engine = 'openai'\nmodel = 'gpt-x'\n");
     let (c, root, _, _) = connect();
-    let page = open_settings(&mut ui, &c, root);
-    let g = geometry(&c, page);
-    // AI, then the chosen provider, then the first one listed: all three are the first row of their page.
-    for _ in 0..3 {
-        click(&c, root, g.0 + 200, g.1 + 105);
-        pause(500);
-    }
+    open_settings(&mut ui, &c, root);
+    // AI provider and key, "Change provider", then the first one listed.
+    type_keys(&c, &[TAB, TAB, RETURN, TAB, RETURN, TAB, RETURN]);
     until("the provider switch", || {
         let saved = ui.config_text();
         (saved.contains(r#"engine = "codex""#) && saved.contains(r#"model = """#)).then_some(())
     });
+}
+
+/// A `highdive` for the settings pages: two models, and a language that has all it needs.
+const PAGES_STUB: &str = r#"#!/bin/sh
+case "$*" in
+"setup voice languages --json")
+    cat <<EOF
+{"setting":"","language":"en","auto":true,"unserved":null,
+ "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
+   "voice":{"published":true,"installed":true,"bytes":1},
+   "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
+ "whisper":{"model":"base","sizes":[{"size":"base","installed":true,"bytes":0}],"program":{"bytes":0,"error":null},"error":null},
+ "local":{"suggested":{"id":"base","name":"Whisper base","bytes":0,"installed":true,"path":"base"},"gguf":{"engine_bytes":0},"retired":false}}
+EOF
+    ;;
+"setup voice found --json") echo '{"found":[]}' ;;
+models*) printf 'gpt-alpha\ngpt-beta\n' ;;
+"setup controls") echo on ;;
+*) exit 1 ;;
+esac
+"#;
+
+/// Where the home page's first row, Model, is.
+fn click_model(c: &RustConnection, root: Window, page: Window) {
+    let g = geometry(c, page);
+    click(c, root, g.0 + 200, g.1 + 126);
+    pause(900);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn model_on_the_home_page_opens_the_list_and_back_returns_where_it_was_opened() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", PAGES_STUB);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    click_model(&c, root, page);
+    // The thinking, then the list: Recommended (chosen), gpt-alpha, gpt-beta.
+    type_keys(&c, &[TAB, TAB, DOWN, DOWN, RETURN]);
+    saved(&ui, r#"model = "gpt-beta""#);
+    pause(900);
+    // Picking went back to the home page: one Escape more closes the window.
+    type_keys(&c, &[ESCAPE]);
+    closed(&c, root);
+    // From the page of the provider and key, Back returns there, then home, then closes.
+    open_settings(&mut ui, &c, root);
+    type_keys(&c, &[TAB, TAB, RETURN, TAB, TAB, RETURN]);
+    pause(600);
+    for _ in 0..2 {
+        type_keys(&c, &[ESCAPE]);
+        pause(600);
+        assert!(window(&c, root, "Highdive settings").is_some());
+    }
+    type_keys(&c, &[ESCAPE]);
+    closed(&c, root);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn the_end_of_the_model_list_leads_to_another_provider_by_keyboard() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", PAGES_STUB);
+    let (c, root, _, _) = connect();
+    open_settings(&mut ui, &c, root);
+    type_keys(&c, &[TAB, RETURN]);
+    pause(600);
+    // The last stop of the page is "Change provider".
+    shift_tab(&c);
+    type_keys(&c, &[RETURN]);
+    pause(600);
+    type_keys(&c, &[TAB, TAB, RETURN]);
+    saved(&ui, r#"engine = "openai""#);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn hold_to_talk_is_one_setting_on_two_pages() {
+    let (_dir, mut ui) = bar_with_stub("voice_model = \"whisper\"\n", PAGES_STUB);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // Keyboard shortcuts is the fifth row; Hold to talk comes first there.
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
+    saved(&ui, r#"talk_hotkey = "F9""#);
+    // Voice and microphone, two rows up: Off, On this computer, the speech model, Deepgram, Astra, then
+    // the same key, which can be recorded again here.
+    type_keys(&c, &[ESCAPE]);
+    shift_tab(&c);
+    shift_tab(&c);
+    type_keys(&c, &[RETURN]);
+    pause(600);
+    shoot_page(&c, root, page, "hold-to-talk-on-voice");
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, TAB, RETURN, F8]);
+    saved(&ui, r#"talk_hotkey = "F8""#);
 }
 
 #[test]
@@ -1188,7 +1389,7 @@ fn a_new_install_has_no_provider_until_one_is_picked() {
     open_settings(&mut ui, &c, root);
     pause(500);
     assert!(ui.config_text().is_empty(), "opening chooses nothing");
-    // AI leads straight to the providers. The second one.
+    // Without a provider, Model leads straight to the providers. The second one.
     type_keys(&c, &[TAB, RETURN, TAB, TAB, RETURN]);
     until("the picked provider", || {
         ui.config_text()
@@ -1203,11 +1404,10 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'https://highdive.invalid/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The AI page: the chosen provider, its address, the key field, Try again, the model, the thinking,
-    // then the switch of the limit, off on a new install, and its field. Tab out saves.
+    // The home page: its nine rows, "Ask before risky actions", then the switch of the limit, off on a new
+    // install, and its field. Tab out saves.
     pause(2000);
-    type_keys(&c, &[TAB, RETURN]);
-    type_keys(&c, &[TAB; 7]);
+    type_keys(&c, &[TAB; 11]);
     type_keys(&c, &text_keys(" "));
     until("a limit, once turned on", || {
         ui.config_text()
@@ -1349,7 +1549,7 @@ fn stop_shown(c: &RustConnection, bar: Window) -> bool {
 
 fn plan_shown(c: &RustConnection, bar: Window) -> bool {
     let g = geometry(c, bar);
-    painted(c, bar, (60, 28, g.2.saturating_sub(130), 8), AHEAD) >= 8
+    painted(c, bar, (60, 24, g.2.saturating_sub(130), 8), AHEAD) >= 8
 }
 
 fn pause(ms: u64) {
@@ -1363,10 +1563,10 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
     let bar = until("idle bar", || window(&c, root, "Highdive"));
-    // Idle is one small body with its buttons (52 high, with room for its light), below the panel and centred.
+    // Idle is one small body with its buttons (44 high, with room for its light), below the panel and centred.
     pause(700);
     let g = geometry(&c, bar);
-    assert!(g.2 < 360 && g.3 == 76, "idle bar {g:?}");
+    assert!(g.2 < 360 && g.3 == 68, "idle bar {g:?}");
     assert!(
         g.1 >= PANEL as i16 + 8,
         "the bar sits below the panel, not on it: y = {}",
@@ -1526,7 +1726,7 @@ fn bar_layout_follows_desktop_text_size_and_high_contrast() {
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
     until("a taller bar", || {
-        (geometry(&c, bar).3 >= 110).then_some(())
+        (geometry(&c, bar).3 >= 100).then_some(())
     });
     pause(500);
     assert!(painted(&c, bar, (0, 0, 200, 60), [0, 0, 0]) > 2000, "black");
@@ -1780,7 +1980,7 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
     ui.send(&VoiceEvent::Listening);
     ui.send(&VoiceEvent::Push { down: true });
     let bar = until("the bar", || window(&c, root, "Highdive"));
-    until("larger text", || (geometry(&c, bar).3 >= 110).then_some(()));
+    until("larger text", || (geometry(&c, bar).3 >= 100).then_some(()));
     ui.send(&VoiceEvent::Approval {
         id: 1,
         text: confirmation.into(),
@@ -1810,6 +2010,15 @@ touch "$XDG_RUNTIME_DIR/stopped"
 
 /// The real bar beside a `highdive` that is `script`.
 fn bar_with_stub(config: &str, script: &str) -> (tempfile::TempDir, Ui) {
+    bar_with_stub_seen(config, script, None)
+}
+
+/// The same with these desktop settings, as `Ui::with_appearance` writes them.
+fn bar_with_stub_seen(
+    config: &str,
+    script: &str,
+    appearance: Option<&str>,
+) -> (tempfile::TempDir, Ui) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("highdive-ui");
@@ -1817,7 +2026,11 @@ fn bar_with_stub(config: &str, script: &str) -> (tempfile::TempDir, Ui) {
     let listener = dir.path().join("highdive");
     std::fs::write(&listener, script).unwrap();
     std::fs::set_permissions(listener, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let ui = Ui::start_binary(config, &[], binary);
+    let env: &[_] = match appearance {
+        Some(_) => &[("GSETTINGS_BACKEND", "keyfile")],
+        None => &[],
+    };
+    let ui = Ui::launch(Some(config), env, binary, appearance);
     (dir, ui)
 }
 
@@ -1965,7 +2178,7 @@ esac
     let page = open_settings(&mut ui, &c, root);
     assert!(!called("update"), "a start asks nothing yet");
     // Past the rows of the home page to "Check for updates", which then is "Install".
-    type_keys(&c, &[TAB; 9]);
+    type_keys(&c, &[TAB; 11]);
     type_keys(&c, &text_keys(" "));
     until("the check", || called("update check").then_some(()));
     pause(500);
@@ -1980,29 +2193,44 @@ esac
     });
 }
 
-/// A `highdive` for the Voice page: English, Moonshine Tiny not installed, and whatever
-/// `whisper_model` says does not exist.
+/// A `highdive` for the Voice page: English, Parakeet suggested. Files in the runtime folder say what
+/// is on the computer: `found` (the list), `installed`, and how a download or a try goes.
 const VOICE_STUB: &str = r#"#!/bin/sh
 D="$XDG_RUNTIME_DIR"
 case "$*" in
 "setup voice languages --json")
-    I=false; [ -e "$D/installed" ] && I=true
-    M=$(sed -n 's/^whisper_model = "\(.*\)"$/\1/p' "$XDG_CONFIG_HOME/highdive/config.toml")
+    I=false; B=762000000; [ -e "$D/installed" ] && I=true && B=0
+    C="$XDG_CONFIG_HOME/highdive/config.toml"
+    G=$(sed -n 's/^gguf_model = "\(.*\)"$/\1/p' "$C")
+    W=$(sed -n 's/^whisper_model = "\(.*\)"$/\1/p' "$C")
+    E=null; [ -n "$G" ] && [ ! -e "$G" ] && E='"gone"'
+    GONE=false; [ "$E" != null ] && GONE=true
     cat <<EOF
 {"setting":"en","language":"en","auto":false,"unserved":null,
  "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
-   "sizes":[{"size":"tiny","installed":$I,"bytes":40000000},{"size":"medium","installed":false,"bytes":1}],
    "voice":{"published":false,"installed":false,"bytes":0},
    "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
- "whisper":{"model":"$M","sizes":[],"program":{"bytes":0,"error":null},"error":"there is no file at $M"}}
+ "whisper":{"model":"$W","program":{"bytes":0,"error":null},"error":null,"sizes":[
+   {"size":"tiny","installed":false,"bytes":78000000},{"size":"base","installed":false,"bytes":148000000},
+   {"size":"small","installed":false,"bytes":488000000},{"size":"medium","installed":false,"bytes":1500000000},
+   {"size":"large-v3-turbo","installed":false,"bytes":1600000000}]},
+ "local":{"suggested":{"id":"parakeet","name":"Parakeet","bytes":$B,"installed":$I,"path":"$D/parakeet.gguf"},
+   "gguf":{"model":"$G","name":null,"file":"${G##*/}","error":$E,"gone":$GONE,"engine_bytes":0},"retired":false}}
 EOF
     ;;
-"setup voice download tiny en --json-progress")
+"setup voice found --json")
+    if [ -e "$D/found" ]; then cat "$D/found"; else echo '{"found":[]}'; fi ;;
+"setup voice download parakeet --json-progress")
     if [ -e "$D/fail" ]; then echo "highdive: the disk is full" >&2; exit 1; fi
     echo '{"done":1,"total":4}'
-    if [ -e "$D/finish" ]; then touch "$D/installed"; exit 0; fi
+    if [ -e "$D/finish" ]; then touch "$D/installed" "$D/parakeet.gguf"; exit 0; fi
     echo $$ > "$D/pid"
     exec sleep 30
+    ;;
+"setup voice try "*)
+    if [ -e "$D/slow" ]; then
+        echo "highdive: This model is slow on this computer: a short sentence took 5 s" >&2; exit 1
+    fi
     ;;
 *) exit 1 ;;
 esac
@@ -2012,24 +2240,22 @@ esac
 fn open_voice(ui: &mut Ui, c: &RustConnection, root: Window) -> Window {
     let page = open_settings(ui, c, root);
     pause(750);
-    type_keys(c, &[TAB, TAB, RETURN]);
+    type_keys(c, &[TAB, TAB, TAB, RETURN]);
     page
 }
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed() {
-    let (_dir, mut ui) = bar_with_stub(
-        "voice_model = \"tiny\"\nvoice_language = \"en\"\n",
-        VOICE_STUB,
-    );
+fn a_model_download_starts_on_a_click_cancels_fails_readably_and_is_saved_after_its_try() {
+    let (_dir, mut ui) = bar_with_stub("voice_language = \"en\"\n", VOICE_STUB);
     let (c, root, w, h) = connect();
     let page = open_voice(&mut ui, &c, root);
-    shoot(&c, root, geometry(&c, page), "voice");
+    pause(500);
+    shoot_page(&c, root, page, "nothing-found");
     let file = |name: &str| ui._runtime.path().join(name);
     assert!(!file("pid").exists(), "nothing downloads without a click");
-    // Off, On this computer, Deepgram, Astra, the speech model, then Download.
-    type_keys(&c, &[TAB; 6]);
+    // Off, On this computer, then Download.
+    type_keys(&c, &[TAB; 3]);
     type_keys(&c, &text_keys(" "));
     let pid = until("the download", || {
         std::fs::read_to_string(file("pid"))
@@ -2038,29 +2264,100 @@ fn a_model_download_starts_on_a_click_cancels_fails_readably_and_ends_installed(
     });
     let running = PathBuf::from("/proc").join(pid.trim());
     pause(300);
+    shoot_page(&c, root, page, "downloading");
     // The same button now cancels.
     type_keys(&c, &text_keys(" "));
     until("the cancelled child to end", || {
         (!running.exists()).then_some(())
     });
+    pause(500);
     let g = geometry(&c, page);
     let red = |shot: &[u8]| reddish(shot, w, g);
     assert_eq!(red(&screen(&c, root, w, h)), 0, "a cancel is not an error");
+    assert!(!ui.config_text().contains("voice_model = \"gguf\""));
     std::fs::write(file("fail"), "").unwrap();
-    pause(500);
     type_keys(&c, &text_keys(" "));
     until("why it failed", || {
         (red(&screen(&c, root, w, h)) > 2).then_some(())
     });
     std::fs::remove_file(file("fail")).unwrap();
     std::fs::write(file("finish"), "").unwrap();
-    // Installed, there is nothing left to press: the button goes.
-    let buttons = |shot: &[u8]| count(shot, w, g, [0x26, 0x2a, 0x33]);
-    let before = buttons(&screen(&c, root, w, h));
     type_keys(&c, &text_keys(" "));
-    until("the installed state", || {
-        (buttons(&screen(&c, root, w, h)) + 1000 < before).then_some(())
-    });
+    saved(&ui, r#"voice_model = "gguf""#);
+    assert!(ui.config_text().contains("parakeet.gguf"));
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_found_model_is_used_only_when_it_is_quick_enough_or_the_user_insists() {
+    let (_dir, mut ui) = bar_with_stub("voice_language = \"en\"\n", VOICE_STUB);
+    let file = |name: &str| ui._runtime.path().join(name);
+    std::fs::write(
+        file("found"),
+        r#"{"found":[{"path":"/m/a.gguf","name":"Parakeet TDT 0.6B v3","app":"Handy","gguf":true,"bytes":1,"engine_bytes":0,"knows":true},
+{"path":"/m/ggml-small.bin","name":"Whisper Small","app":"Vibe","gguf":false,"bytes":1,"engine_bytes":0,"knows":true},
+{"path":"/m/ggml-tiny.en.bin","name":"Whisper Tiny (English only)","app":"Buzz","gguf":false,"bytes":1,"engine_bytes":0,"knows":true}]}"#,
+    )
+    .unwrap();
+    std::fs::write(file("slow"), "").unwrap();
+    let (c, root, _, _) = connect();
+    let page = open_voice(&mut ui, &c, root);
+    pause(500);
+    shoot_page(&c, root, page, "one-found");
+    // Off, On this computer, "Use it", "Other models".
+    type_keys(&c, &[TAB; 4]);
+    type_keys(&c, &[RETURN]);
+    pause(700);
+    shoot_page(&c, root, page, "several-found");
+    type_keys(&c, &[ESCAPE]);
+    pause(700);
+    // Back on "Other models"; "Use it" is one before it.
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    pause(900);
+    shoot_page(&c, root, page, "too-slow");
+    assert!(!ui.config_text().contains("voice_model = \"gguf\""));
+    // "Don't use it", the smaller model, "Use it anyway".
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, r#"gguf_model = "/m/a.gguf""#);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn an_old_setting_and_a_file_that_is_gone_are_said_on_the_voice_page() {
+    for (name, config) in [
+        (
+            "old-moonshine",
+            "voice_model = \"medium\"\nvoice_language = \"en\"\n",
+        ),
+        (
+            "file-gone",
+            "voice_model = \"gguf\"\ngguf_model = \"/nowhere/a.gguf\"\nvoice_language = \"en\"\n",
+        ),
+    ] {
+        let (_dir, mut ui) = bar_with_stub(config, VOICE_STUB);
+        let (c, root, w, h) = connect();
+        let page = open_voice(&mut ui, &c, root);
+        let g = geometry(&c, page);
+        until(name, || {
+            (count(&screen(&c, root, w, h), w, g, [0xff, 0xbe, 0x6b]) > 20).then_some(())
+        });
+        shoot_page(&c, root, page, name);
+    }
+    // The narrowest the window goes, in the desktop's large text.
+    let (_dir, mut ui) = bar_with_stub_seen(
+        "voice_language = \"en\"\n",
+        VOICE_STUB,
+        Some("[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n"),
+    );
+    let (c, root, _, _) = connect();
+    let page = open_voice(&mut ui, &c, root);
+    c.configure_window(page, &ConfigureWindowAux::new().width(400))
+        .unwrap();
+    c.flush().unwrap();
+    pause(1200);
+    shoot_page(&c, root, page, "narrow-large-text");
 }
 
 /// Why no model could be listed is for the user to fix, so the page says how.
@@ -2076,7 +2373,7 @@ fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
         let (c, root, w, h) = connect();
         let page = open_settings(&mut ui, &c, root);
         pause(750);
-        type_keys(&c, &[TAB, RETURN]);
+        type_keys(&c, &[TAB, TAB, RETURN]);
         let g = geometry(&c, page);
         until(why, || {
             (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
@@ -2098,13 +2395,13 @@ exit 1
     let (c, root, w, h) = connect();
     let page = open_settings(&mut ui, &c, root);
     pause(750);
-    type_keys(&c, &[TAB, RETURN]);
+    type_keys(&c, &[TAB, TAB, RETURN]);
     let g = geometry(&c, page);
     until("the notice", || {
         (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
     });
     shoot_page(&c, root, page, "codex-sign-in");
-    // Past "Change" to "Sign in".
+    // Past "Change provider" to "Sign in".
     type_keys(&c, &[TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     let done = ui._runtime.path().join("signed-in");
@@ -2116,31 +2413,25 @@ exit 1
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn an_own_whisper_file_is_saved_from_its_path_field_and_checked_at_once() {
+fn an_own_file_is_tried_from_its_path_field_before_it_is_saved() {
     let (_dir, mut ui) = bar_with_stub(
         "voice_model = \"whisper\"\nvoice_language = \"en\"\n",
         VOICE_STUB,
     );
-    let (c, root, w, h) = connect();
+    let (c, root, _, _) = connect();
     let page = open_voice(&mut ui, &c, root);
-    // The page of the speech model: the engine and five sizes, then "My own file".
-    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN]);
-    type_keys(&c, &[TAB; 7]);
+    // The page of the speech models: opened by the "Speech model" row, under "On this computer".
+    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
+    pause(700);
+    // "My own file" is the last row, so one back from the top of the page.
+    shift_tab(&c);
     type_keys(&c, &text_keys(" "));
-    shoot(&c, root, geometry(&c, page), "speech-model");
+    shoot_page(&c, root, page, "speech-model");
     pause(300);
     type_keys(&c, &[TAB]);
     type_keys(&c, &text_keys("/nowhere/mine.bin"));
-    type_keys(&c, &[TAB]);
-    until("the path in config.toml", || {
-        ui.config_text()
-            .contains(r#"whisper_model = "/nowhere/mine.bin""#)
-            .then_some(())
-    });
-    let g = geometry(&c, page);
-    until("why the file cannot be used", || {
-        (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
-    });
+    type_keys(&c, &[RETURN]);
+    saved(&ui, r#"whisper_model = "/nowhere/mine.bin""#);
 }
 
 /// The settings window, once it is up and has drawn what it asked for.
@@ -2206,6 +2497,12 @@ fn a_new_install_is_guided_and_finishing_ends_it_for_good() {
     // X11 has nothing to allow: AI, voice, a task. Skip, Next, Finish.
     guide_button(&c, root, page, 1.0, true);
     shoot_page(&c, root, page, "guide-3-voice");
+    // Back, at the left of the footer, and forward again.
+    let g = geometry(&c, page);
+    click(&c, root, g.0 + 50, g.1 + g.3 as i16 - 34);
+    pause(900);
+    shoot_page(&c, root, page, "guide-back-to-1");
+    guide_button(&c, root, page, 1.0, true);
     guide_button(&c, root, page, 1.0, true);
     shoot_page(&c, root, page, "guide-4-try");
     assert!(ui.config_text().contains("show_guide = true"), "not yet");
@@ -2240,12 +2537,29 @@ fn skip_setup_ends_the_guide_and_the_settings_page_opens_it_again() {
     type_keys(&c, &[ESCAPE]);
     closed(&c, root);
     assert_eq!(ui.config_text(), before);
-    // Opened by hand, it ended with its window: the gear shows the settings, whose first row is AI.
+    // Opened by hand, it ended with its window: the gear shows the settings, whose first row is Model.
     let page = open_settings(&mut ui, &c, root);
     type_keys(&c, &[TAB, RETURN, TAB, RETURN]);
     pause(300);
     saved(&ui, r#"engine = "codex""#);
     shoot_page(&c, root, page, "guide-by-hand-settings");
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn recording_problems_is_turned_on_and_off_in_settings() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"openai\"\n", VOICE_STUB);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // From the end of the home page: "Setup guide", then the switch.
+    shift_tab(&c);
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, "debug_log = true");
+    pause(600);
+    shoot_page(&c, root, page, "record-problems-on");
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, "debug_log = false");
 }
 
 #[test]
@@ -2299,13 +2613,13 @@ fn gnome_wayland_is_guided_through_what_it_has_to_allow() {
     echo >> "$D/checks"
     if [ ! -e "$D/extension" ]; then
         echo "FAIL  Highdive's GNOME Shell extension is disabled."
-        printf '      Press Turn on in Settings, or run highdive setup extension.\n'
+        printf '      Press Turn on under Permissions in Settings, or run highdive setup extension.\n'
         exit 1
     fi
     echo "INFO  The Highdive GNOME extension is on (version 8)."
     if [ -e "$D/allowed" ]; then echo "PASS  Screen and input access is saved."; exit 0; fi
     echo "FAIL  Screen and input access is not allowed (missing)."
-    printf '      Press Allow in Settings, or run highdive setup screen.\n'
+    printf '      Press Allow under Permissions in Settings, or run highdive setup screen.\n'
     exit 1 ;;
 "setup extension --json-progress") touch "$D/extension" ;;
 "setup screen --json-progress") touch "$D/allowed" ;;
@@ -2552,4 +2866,589 @@ fn the_tray_icon_registers_with_its_menu_and_quit_closes_highdive() {
     let _ = own.kill();
     let _ = own.wait();
     assert!(left.success());
+}
+
+fn status(ui: &mut Ui, state: &str, text: &str) {
+    ui.send(&VoiceEvent::Status {
+        state: state.into(),
+        text: text.into(),
+    });
+}
+
+const LONG: &str = "no, not that one: open the spreadsheet with last month's numbers, fix the total in the third column, then save it and send it to Sam";
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_users_words_and_the_pointer_leave_no_room_behind() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(900);
+    let width = |c: &RustConnection| geometry(c, bar).2;
+    let busy = width(&c);
+    // A correction is confirmed inside the bar as it is.
+    status(&mut ui, "steer", LONG);
+    pause(900);
+    assert_eq!(width(&c), busy, "a message widened the bar");
+    // The pointer's buttons take room only while it is there.
+    enter(&c, root, bar);
+    assert!(width(&c) > busy);
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+        .unwrap();
+    c.flush().unwrap();
+    until("the buttons' room to go", || {
+        (width(&c) == busy).then_some(())
+    });
+    // A long step widens it, short ones keep it still for a while, and it settles back later.
+    status(
+        &mut ui,
+        "working",
+        r#"open_app {"name":"An application with a very long name indeed"}"#,
+    );
+    pause(900);
+    let wide = width(&c);
+    assert!(wide > busy + 100, "{wide} {busy}");
+    status(&mut ui, "working", "click {}");
+    pause(1500);
+    assert_eq!(width(&c), wide, "it moved with every step");
+    let end = Instant::now() + Duration::from_secs(20);
+    while width(&c) == wide {
+        assert!(Instant::now() < end, "the unused room stayed");
+        pause(200);
+    }
+    assert!(width(&c) <= busy, "{} {busy}", width(&c));
+    // Words that were heard and needed no task, on the idle bar.
+    status(&mut ui, "stopped", "");
+    pause(900);
+    let idle = width(&c);
+    ui.send(&VoiceEvent::Heard {
+        text: LONG.into(),
+        done: true,
+    });
+    pause(900);
+    assert_eq!(width(&c), idle, "heard words widened the bar");
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_answer_stays_while_the_task_goes_on_and_a_wait_for_the_user_is_shown() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let reply = |c: &RustConnection| window(c, root, "Highdive reply");
+    status(
+        &mut ui,
+        "answer",
+        "The total is 42. I am still saving the file.",
+    );
+    until("the answer", || reply(&c));
+    for state in ["checking", "capturing", "model", "working"] {
+        status(&mut ui, state, "");
+    }
+    pause(900);
+    assert!(reply(&c).is_some(), "the next step took the answer away");
+    assert!(stop_shown(&c, bar), "the task goes on");
+    // A task that ends without a last word leaves it too; Stop does not.
+    status(&mut ui, "stopped", "");
+    until("the answer to go", || reply(&c).is_none().then_some(()));
+
+    status(&mut ui, "working", "click {}");
+    status(&mut ui, "waiting", "Enter your password in the window.");
+    until("amber", || {
+        (painted(&c, bar, (0, 0, 400, 60), AMBER) > 100).then_some(())
+    });
+    until("what to do", || reply(&c));
+    pause(5000);
+    assert!(reply(&c).is_some() && stop_shown(&c, bar), "it stays");
+    shoot_all(&c, root, "en/15-waiting");
+    status(&mut ui, "waiting", "");
+    until("the text to go", || reply(&c).is_none().then_some(()));
+    until("work again", || {
+        (painted(&c, bar, (0, 0, 400, 60), AMBER) < 50).then_some(())
+    });
+    assert!(stop_shown(&c, bar));
+}
+
+/// The top of the screen, as `shoot` keeps it.
+fn shoot_all(c: &RustConnection, root: Window, name: &str) {
+    let g = geometry(c, root);
+    shoot(
+        c,
+        root,
+        (i16::try_from(g.2 / 2).unwrap() - 320, 0, 640, 420),
+        name,
+    );
+}
+
+fn clipboard(text: &str) {
+    let mut xclip = Command::new("xclip")
+        .args(["-selection", "clipboard"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("xclip");
+    xclip
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+    assert!(xclip.wait().unwrap().success());
+}
+
+/// Control and a letter.
+fn press_control(c: &RustConnection, letter: u32) {
+    let (first, last) = (c.setup().min_keycode, c.setup().max_keycode);
+    let keys = c
+        .get_keyboard_mapping(first, last - first + 1)
+        .unwrap()
+        .reply()
+        .unwrap();
+    let code = |sym: u32| {
+        let at = keys
+            .keysyms
+            .chunks(usize::from(keys.keysyms_per_keycode))
+            .position(|k| k.contains(&sym))
+            .unwrap();
+        first + u8::try_from(at).unwrap()
+    };
+    // Control_L.
+    let (control, v) = (code(0xffe3), code(letter));
+    for (kind, key) in [
+        (KEY_PRESS_EVENT, control),
+        (KEY_PRESS_EVENT, v),
+        (KEY_RELEASE_EVENT, v),
+        (KEY_RELEASE_EVENT, control),
+    ] {
+        c.xtest_fake_input(kind, key, 0, 0, 0, 0, 0).unwrap();
+    }
+    c.flush().unwrap();
+    pause(400);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_text_box_grows_to_six_lines_keeps_line_breaks_and_says_when_it_cuts() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(400);
+    let g = geometry(&c, input);
+    let one = g.3;
+    assert_eq!(one, 50);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("first line"));
+    let shift = shift_code(&c);
+    c.xtest_fake_input(KEY_PRESS_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    type_keys(&c, &[RETURN]);
+    c.xtest_fake_input(KEY_RELEASE_EVENT, shift, 0, 0, 0, 0, 0)
+        .unwrap();
+    type_keys(&c, &text_keys("second"));
+    pause(400);
+    let two = geometry(&c, input).3;
+    assert!(two > one + 15, "{one} {two}");
+    shoot_all(&c, root, "en/16-typing-two-lines");
+    type_keys(&c, &[RETURN]);
+    assert_eq!(
+        said(&mut ui),
+        r#"{"command":"say","context":{"prompt":null,"stops":null,"typed":true},"text":"first line\nsecond"}"#
+    );
+
+    ui.send(&VoiceEvent::Open { page: Page::Text });
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    pause(400);
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    let lines: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+    clipboard(&lines);
+    press_control(&c, u32::from(b'v'));
+    let six = geometry(&c, input).3;
+    assert!(
+        six > two + 60 && six < 200,
+        "six lines, then it scrolls: {six}"
+    );
+    shoot_all(&c, root, "en/17-typing-six-lines");
+    // Far too much: the end is cut, and the box says so.
+    let long = "word ".repeat(2000);
+    clipboard(&long);
+    press_control(&c, u32::from(b'v'));
+    let cut = geometry(&c, input).3;
+    assert!(cut > six, "no word about the cut: {cut} {six}");
+    shoot_all(&c, root, "en/18-typing-cut");
+    // What the box holds, by copying all of it.
+    press_control(&c, u32::from(b'a'));
+    press_control(&c, u32::from(b'c'));
+    let held = Command::new("xclip")
+        .args(["-selection", "clipboard", "-o"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(held.stdout).unwrap();
+    assert!(
+        text.starts_with("line 1\nline 2\n"),
+        "nothing older is lost"
+    );
+    assert_eq!(text.chars().count(), 8000);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn asking_for_settings_again_brings_back_a_minimized_window() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // There is no window manager: do what one does to minimize a window.
+    let state = c
+        .intern_atom(false, b"WM_STATE")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    c.change_property32(PropMode::REPLACE, page, state, state, &[3, 0])
+        .unwrap();
+    c.unmap_window(page).unwrap();
+    c.flush().unwrap();
+    pause(600);
+    assert!(window(&c, root, "Highdive settings").is_none());
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    until("the page back", || window(&c, root, "Highdive settings"));
+}
+
+/// One look at Settings: how big, how narrow, and on what config.
+struct Look {
+    name: &'static str,
+    config: &'static str,
+    scale: &'static str,
+    text: &'static str,
+    narrow: bool,
+}
+
+fn look(look: &Look) -> (tempfile::TempDir, Ui) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("highdive-ui");
+    std::fs::copy(ui_binary(), &binary).unwrap();
+    let stub = dir.path().join("highdive");
+    std::fs::write(&stub, PAGES_STUB).unwrap();
+    std::fs::set_permissions(stub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let appearance = format!(
+        "[org/gnome/desktop/interface]\ntext-scaling-factor={}\n",
+        look.text
+    );
+    let ui = Ui::launch(
+        Some(look.config),
+        &[
+            ("GSETTINGS_BACKEND", "keyfile"),
+            ("QT_SCALE_FACTOR", look.scale),
+            // Never sent: the stub lists the models.
+            ("OPENAI_API_KEY", "not-a-key"),
+        ],
+        binary,
+        Some(&appearance),
+    );
+    (dir, ui)
+}
+
+/// Every page as PNGs under `HIGHDIVE_SHOTS`, and each one drawn whatever the size.
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn every_settings_page_is_drawn() {
+    const FULL: &str = "engine = \"openai\"\nmodel = \"gpt-alpha\"\nvoice_model = \"medium\"\ndaily_spend_cap_cents = 500\n";
+    const LONG: &str = "engine = \"openai\"\nmodel = \"meta-llama/llama-4-maverick-17b-128e-instruct-preview-2026-extended\"\n";
+    let looks = [
+        ("100", FULL, "1", "1.0", false, true),
+        ("150", FULL, "1.5", "1.0", false, true),
+        ("large-text", FULL, "1", "1.5", false, true),
+        ("narrow", FULL, "1", "1.0", true, true),
+        ("narrow-large-text", FULL, "1", "1.5", true, true),
+        ("no-provider", "", "1", "1.0", false, false),
+        ("long-model", LONG, "1", "1.0", false, false),
+        (
+            "no-key",
+            "engine = \"anthropic\"\n",
+            "1",
+            "1.0",
+            false,
+            false,
+        ),
+    ];
+    for (name, config, scale, text, narrow, every) in looks {
+        let it = Look {
+            name,
+            config,
+            scale,
+            text,
+            narrow,
+        };
+        let (_dir, mut ui) = look(&it);
+        let (c, root, _, _) = connect();
+        let page = open_settings(&mut ui, &c, root);
+        if it.narrow {
+            c.configure_window(page, &ConfigureWindowAux::new().width(400))
+                .unwrap();
+            c.flush().unwrap();
+        }
+        pause(1500);
+        let shot = |what: &str| shoot_page(&c, root, page, &format!("{}-{what}", it.name));
+        let keys = |keys: &[u32]| {
+            type_keys(&c, keys);
+            pause(600);
+        };
+        shot("home");
+        shift_tab(&c);
+        pause(600);
+        shot("home-bottom");
+        // Closed and opened again, it is at the top with nothing focused.
+        keys(&[ESCAPE]);
+        closed(&c, root);
+        let reopen = |ui: &mut Ui| {
+            open_settings(ui, &c, root);
+            pause(900);
+        };
+        reopen(&mut ui);
+        if !every {
+            // Model, then the provider's page.
+            keys(&[TAB, RETURN]);
+            shot("model");
+            if !it.config.is_empty() {
+                keys(&[ESCAPE, TAB, RETURN]);
+                shot("provider");
+            }
+            continue;
+        }
+        // Above the title there is only the page's own colour: the software renderer once left icons of
+        // rows scrolled out of the list there.
+        let bare_top = |what: &str| {
+            let g = geometry(&c, page);
+            let (_, _, w, h) = geometry(&c, root);
+            let pixels = screen(&c, root, w, h);
+            let stray = count_if(&pixels, w, (g.0, g.1, g.2, 14), |p| p != [0x07, 0x08, 0x0b]);
+            assert_eq!(
+                stray, 0,
+                "{}-{what}: something is drawn above the title",
+                it.name
+            );
+        };
+        let rows = [
+            "model",
+            "provider",
+            "voice",
+            "reply-text",
+            "shortcuts",
+            "pointer",
+            "permissions",
+            "instructions",
+            "memory",
+        ];
+        for row in rows {
+            keys(&[TAB, RETURN]);
+            shot(row);
+            bare_top(row);
+            if row == "provider" {
+                keys(&[TAB, RETURN]);
+                shot("choose-a-provider");
+                keys(&[ESCAPE]);
+            }
+            if row == "voice" {
+                shift_tab(&c);
+                pause(600);
+                shot("voice-bottom");
+                keys(&[RETURN]);
+                shot("spoken-language");
+                keys(&[ESCAPE]);
+                // Back on the row of the language: how well it hears is above the key and the switch.
+                for _ in 0..3 {
+                    shift_tab(&c);
+                }
+                keys(&[RETURN]);
+                shot("how-well");
+                keys(&[ESCAPE]);
+            }
+            keys(&[ESCAPE]);
+        }
+    }
+}
+
+/// The listener, the connection check and what the voice page asks, as one stub `highdive`.
+fn live_stub() -> String {
+    VOICE_STUB.replacen(
+        "case \"$*\" in\n",
+        r#"case "$*" in
+"listen --bar") while read -r line; do echo "$line" >> "$D/lines"; done ;;
+"setup live-check --json-progress")
+    if [ -e "$D/fail" ]; then echo "highdive: Google rejected the key. Check it under Model in Settings." >&2; exit 1; fi ;;
+"#,
+        1,
+    )
+}
+
+fn live(ui: &mut Ui, state: &str, text: &str, screen: bool) {
+    ui.send(&VoiceEvent::Live {
+        state: state.into(),
+        text: text.into(),
+        screen,
+    });
+}
+
+const LARGE_TEXT: &str = "[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n";
+
+/// From the home page: to the voice page, then to its last row, live conversation, and into its list.
+fn walk_live_settings(ui: &mut Ui, dir: &std::path::Path, prefix: &str) {
+    let (c, root, _, _) = connect();
+    let page = open_settings(ui, &c, root);
+    let shot = |name: &str| shoot_page(&c, root, page, &format!("{prefix}{name}"));
+    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
+    pause(900);
+    shift_tab(&c);
+    shot("1-voice-page");
+    type_keys(&c, &[RETURN]);
+    pause(900);
+    shot("2-models");
+    // Off, then Gemini Live.
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    shot("3-before-turning-on");
+    assert!(
+        !ui.config_text().contains("live_model"),
+        "a pick saves nothing"
+    );
+    // Around the top of the page to its last button.
+    shift_tab(&c);
+    shift_tab(&c);
+    shift_tab(&c);
+    shot("3-turn-on");
+    std::fs::write(dir.join("fail"), "").unwrap();
+    type_keys(&c, &text_keys(" "));
+    pause(1500);
+    shot("4-failed");
+    assert!(
+        !ui.config_text().contains("gemini-live-1"),
+        "a failed check changes nothing: {}",
+        ui.config_text()
+    );
+    std::fs::remove_file(dir.join("fail")).unwrap();
+    type_keys(&c, &text_keys(" "));
+    saved(ui, r#"live_model = "gemini-live-1""#);
+    pause(900);
+    assert!(!ui.config_text().contains("live_screen = true"));
+    // Back onto the list, and on to the switch below it.
+    shift_tab(&c);
+    shot("5-ready");
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    saved(ui, "live_screen = true");
+    shot("6-sees-screen");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn live_conversation_is_checked_before_it_is_turned_on() {
+    let (_dir, mut ui) = bar_with_stub("voice_language = \"en\"\n", &live_stub());
+    let runtime = ui._runtime.path().to_owned();
+    walk_live_settings(&mut ui, &runtime, "settings-");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn live_conversation_settings_fit_large_text() {
+    let (_dir, mut ui) =
+        bar_with_stub_seen("voice_language = \"en\"\n", &live_stub(), Some(LARGE_TEXT));
+    let runtime = ui._runtime.path().to_owned();
+    walk_live_settings(&mut ui, &runtime, "large-settings-");
+}
+
+/// Every state of a live conversation, as the bar draws it.
+fn show_live_states(ui: &mut Ui, prefix: &str) {
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let shot = |name: &str| {
+        pause(900);
+        let g = geometry(&c, bar);
+        let w = geometry(&c, root).2 as i16;
+        let area = (0, 0, w as u16, (g.1 + g.3 as i16 + 150) as u16);
+        shoot(&c, root, area, &format!("{prefix}{name}"));
+    };
+    for state in ["connecting", "listening", "speaking", "working", "waiting"] {
+        live(ui, state, "", false);
+        until("Stop beside every live state", || {
+            stop_shown(&c, bar).then_some(())
+        });
+        shot(state);
+    }
+    live(ui, "listening", "", true);
+    shot("sees-screen");
+    ui.send(&VoiceEvent::Approval {
+        id: 7,
+        text: "Delete the file report.txt".into(),
+    });
+    shot("approval");
+    ui.send(&VoiceEvent::Approval {
+        id: 0,
+        text: String::new(),
+    });
+    live(
+        ui,
+        "ended",
+        "Live conversation ended after two quiet minutes.",
+        false,
+    );
+    until("the bar to be idle", || {
+        (!stop_shown(&c, bar)).then_some(())
+    });
+    shot("ended");
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn the_bar_says_live_in_every_state_and_ends_it_at_once() {
+    let (_dir, mut ui) = bar_with_stub("live_model = \"gemini-live-1\"\n", &live_stub());
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(750);
+    let lines = ui._runtime.path().join("lines");
+    let said = move || std::fs::read_to_string(&lines).unwrap_or_default();
+    let heard = |what: &str| until(what, || (said() == what).then_some(()));
+    // No speech model is chosen, and the button still starts it.
+    click_tool(&c, root, bar, MIC);
+    heard("open\n");
+    live(&mut ui, "listening", "", false);
+    pause(900);
+    // The button with a task's Stop beside it: microphone, keyboard, close.
+    click_tool(&c, root, bar, MIC - 34 + DROP);
+    heard("open\nclose\n");
+    live(&mut ui, "ended", "Ended by you.", false);
+    pause(900);
+    // The talk key starts it without a click; Stop ends it without waiting for an answer.
+    live(&mut ui, "connecting", "", false);
+    live(&mut ui, "speaking", "", false);
+    until("Stop", || stop_shown(&c, bar).then_some(()));
+    pause(900);
+    let g = geometry(&c, bar);
+    click(&c, root, g.0 + g.2 as i16 - 36, g.1 + 28);
+    heard("open\nclose\nclose\n");
+    asked_to_stop(&mut ui);
+    until("the bar to be idle", || {
+        (!stop_shown(&c, bar)).then_some(())
+    });
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
+        .unwrap();
+    c.flush().unwrap();
+    show_live_states(&mut ui, "bar-");
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn the_live_bar_fits_large_text() {
+    let (_dir, mut ui) = bar_with_stub_seen(
+        "live_model = \"gemini-live-1\"\n",
+        &live_stub(),
+        Some(LARGE_TEXT),
+    );
+    show_live_states(&mut ui, "large-bar-");
 }

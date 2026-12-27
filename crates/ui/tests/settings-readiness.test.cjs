@@ -110,7 +110,8 @@ test("replacing a saved key discards the previous account's model list", () => {
             activeModelRequest: "old-request", invalidateModels() { this.activeModelRequest = "" },
             syncModels() { this.atSync = [this.listedFor, this.activeModelRequest] },
         }
-        Function("page", "return (" + handler + ")")(page)(request, "openai", true, why)
+        const livePage = { keyFor: () => null }
+        Function("page", "livePage", "return (" + handler + ")")(page, livePage)(request, "openai", true, why)
         return page.atSync
     }
     assert.deepEqual(settle("save"), ["", ""])
@@ -171,20 +172,44 @@ test("how Highdive hears is one choice that leaves the task model alone", () => 
     // One key holds the choice, so picking one engine drops the other, in both directions.
     for (const [from, to] of [["tiny", "astra"], ["astra", "tiny"], ["astra", "deepgram-flux"], ["whisper", ""]])
         assert.deepEqual(select(from, to), { voice_model: to })
-    // A first choice of a local model gets the most accurate one, not the smallest.
-    const best = moonshineSizes => evaluate(voice, "readonly property string bestMoonshine:", { moonshineSizes })
-    assert.equal(best(["tiny", "medium"]), "medium")
-    assert.equal(best([]), "")
     // The local model's rows follow that same key, and a change restarts the listener.
-    assert.match(voice, /readonly property bool local: moonshine \|\| cfg\.voice_model === "whisper"/)
-    assert.match(source("Bar"), /JSON\.stringify\(\[c\.voice_model,/)
+    assert.match(voice, /readonly property bool local: cfg\.voice_model === "whisper" \|\| cfg\.voice_model === "gguf"/)
+    assert.match(source("Bar"), /JSON\.stringify\(\[c\.voice_model,.*c\.gguf_model/)
+})
+
+test("a local model is saved only after it was tried, and a cancel saves nothing", () => {
+    const voice = source("VoiceSettings")
+    const choice = { kind: "gguf", model: "/m/parakeet.gguf", download: ["voice", "download", "engine"] }
+    const run = (why, { trying = true, id, pending = choice } = {}) => {
+        const root = { pending, trying, slow: false, tryProblem: "", used: false, tried: false,
+            tryCommand: ["voice", "try", "gguf", "/m/parakeet.gguf"] }
+        const context = { ...root, id: id ?? JSON.stringify(trying ? root.tryCommand : choice.download), why }
+        // The function assigns to the page's properties, so give it an object to assign to.
+        const body = voice.split("    function picked(id, why) {\n")[1].split("\n    }")[0]
+        Function("page", "id", "why", "with (page) {" + body + "}")(Object.assign(context, {
+            usePending: () => { context.used = true }, tryPending: () => { context.tried = true },
+        }), context.id, why)
+        return context
+    }
+    assert.equal(run("").used, true)
+    assert.equal(run("This model is slow on this computer: a short sentence took 5 s").slow, true)
+    const failed = run("transcribe.cpp: gguf load error")
+    assert.deepEqual([failed.used, failed.slow, failed.tryProblem], [false, false, "Transcribe.cpp: gguf load error"])
+    // The download is followed by the try; a failed one is not.
+    assert.equal(run("", { trying: false }).tried, true)
+    assert.equal(run("the disk is full", { trying: false }).tried, false)
+    // Cancelled: forgotten before the child ends, which then reports nothing wrong.
+    assert.equal(run("", { pending: null }).used, false)
+    // Another download ending meanwhile is not this choice's try.
+    assert.equal(run("", { id: JSON.stringify(["ocr", "download", "en"]) }).used, false)
 })
 
 test("speech key results never settle an agent request or refresh its model list", () => {
     const handler = settings.match(/onKeyState: (function\(request, provider, saved, why\) \{[\s\S]*?\n        \})/)[1]
     const page = { activeKeyRequest: "key-1", config: { engine: "openai" }, keyOp: "save" }
     const voice = { activeKeyRequest: "key-2", keyOp: "check", keyStateKind: "checking" }
-    const settle = Function("page", "voicePage", "return (" + handler + ")")(page, voice)
+    const livePage = { keyFor: () => null }
+    const settle = Function("page", "voicePage", "livePage", "return (" + handler + ")")(page, voice, livePage)
     settle("key-1", "deepgram", true, "")
     assert.equal(voice.keyStateKind, "checking")
     settle("key-2", "deepgram", true, "")
@@ -199,19 +224,18 @@ test("the language page says why English is used instead and what a language lac
     const languages = [{ code: "ko", name: "Korean" }, { code: "en", name: "English" }]
     const notes = (info, language, languageRow, os = "linux") => {
         const context = { Qt: { platform: { os } }, cfg: { voice_language: language, voice_model: "tiny" }, qsTr: qs, languageInfo: { languages, ...info },
-            languageRow, moonshine: true }
+            languageRow }
         context.languageName = code => languages.find(l => l.code === code)?.name ?? code
         return evaluate(voice, "function languageNotes()", context).map(String)
     }
-    assert.deepEqual(notes({ language: "en", unserved: "ko" }, ""), ["There is no local speech model for your system language (Korean), so English is used."])
+    assert.deepEqual(notes({ language: "en", unserved: "eo" }, ""), ["Highdive does not know your system language (eo), so English is used."])
     // Used as it is, the page already shows it beside "Language".
     assert.deepEqual(notes({ language: "en", unserved: null }, ""), [])
     // A chosen language needs no explanation of where it came from.
     assert.deepEqual(notes({ language: "en", unserved: null }, "en"), [])
     // What a language lacks is said plainly.
-    const korean = { name: "Korean", sizes: [], reflexes: false, voice: { published: false }, ocr: { installed: false, pinned: false } }
+    const korean = { name: "Korean", reflexes: false, voice: { published: false }, ocr: { installed: false, pinned: false } }
     const text = notes({ language: "ko" }, "ko", korean).join("\n")
-    assert.match(text, /Moonshine does not know Korean\. Use Whisper/)
     assert.match(text, /There is no voice for Korean yet/)
     assert.match(text, /say stop, cancel, yes and no in English/)
     // Windows has voices of its own, whatever Highdive publishes.
@@ -246,4 +270,63 @@ test("a secret field is accepted by Enter only, never by losing focus", () => {
     const field = source("Field")
     assert.match(field, /onAccepted: if \(field\.secret\) field\.accepted\(\)/)
     assert.match(field, /onEditingFinished: if \(!field\.secret\) field\.accepted\(\)/)
+})
+
+const qs = text => Object.assign(new String(text), { arg: value => qs(String(text).replace(/%\d/, value)) })
+
+test("the home page's Model row says what to do first, or what is set", () => {
+    const text = over => String(evaluate(settings, "readonly property string modelText:", {
+        chosen: true, setupComplete: true, config: { model: "", base_url: "" }, working: false, custom: false,
+        usesKey: true, keyringKeySaved: true, environmentKeyInBar: false, needsModel: false, capped: true, qsTr: qs, ...over,
+    }))
+    assert.equal(text({ chosen: false }), "Choose a provider first")
+    assert.equal(text({}), "Recommended")
+    assert.equal(text({ config: { model: "m-1", base_url: "" } }), "m-1")
+    assert.equal(text({ setupComplete: false, keyringKeySaved: false }), "Needs a key")
+})
+
+test("the model page and the provider list go back the way they were opened", () => {
+    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", ...from })
+    assert.equal(above("model", {}), "")
+    assert.equal(above("model", { modelFrom: "ai" }), "ai")
+    assert.equal(above("model", { modelFrom: "voice" }), "voice")
+    assert.equal(above("providers", { providersFrom: "model" }), "model")
+    assert.equal(above("providers", { providersFrom: "ai" }), "ai")
+    // The provider page opened from the model page that has no key goes back to it.
+    assert.equal(above("ai", { aiFrom: "model" }), "model")
+    assert.equal(above("speech", {}), "voice")
+    assert.equal(above("keyboard", {}), "")
+})
+
+test("the home page says what Highdive does with sound", () => {
+    const voice = source("VoiceSettings")
+    const does = (model, spoken, canSpeak = true, live = "") => String(evaluate(voice, "readonly property string does:",
+        { cfg: { voice_model: model, spoken_replies: spoken, live_model: live }, canSpeak, qsTr: qs }))
+    assert.equal(does("tiny", true), "It listens, and reads its replies aloud")
+    assert.equal(does("tiny", false), "It listens")
+    assert.equal(does("", true), "It reads its replies aloud")
+    assert.equal(does("", true, false), "Off")
+    assert.equal(does("", false, false, "gemini-live-1"), "Live conversation is on")
+})
+
+test("Permissions says what is off, never that all is well while something is missing", () => {
+    const controls = source("ControlsSettings")
+    const summary = (over) => {
+        const context = { gnomeWayland: true, bridgeChecking: false, bridgeReport: "INFO  on", ready: true,
+            extensionStep: "", controlsListed: "on", controlsAsked: true, qsTr: text => text, ...over }
+        return String(evaluate(controls, "readonly property string summary:", context))
+    }
+    assert.equal(summary({}), "Ready")
+    assert.equal(summary({ bridgeReport: "", bridgeChecking: true }), "Checking…")
+    assert.equal(summary({ ready: false, extensionStep: "Turn on" }), "Extension is off")
+    assert.equal(summary({ ready: false, extensionStep: "Log out…" }), "Log out needed")
+    assert.equal(summary({ ready: false, bridgeReport: "FAIL  Screen and input access is not allowed (missing)." }), "Screen access is off")
+    assert.equal(summary({ controlsListed: "off" }), "Buttons and text are off")
+    assert.equal(summary({ gnomeWayland: false, controlsListed: "", controlsAsked: false }), "Checking…")
+    assert.equal(summary({ gnomeWayland: false, controlsListed: "" }), "Could not check")
+})
+
+test("Hold to talk is one component on the voice page and on Keyboard shortcuts", () => {
+    for (const name of ["VoiceSettings", "ControlsSettings"]) assert.match(source(name), /HoldToTalk \{/, name)
+    assert.match(source("HoldToTalk"), /talk_hotkey/)
 })

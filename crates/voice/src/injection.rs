@@ -35,7 +35,6 @@ fn fake() -> (Recognizer, Arc<AtomicUsize>) {
     let finished = Arc::new(AtomicUsize::new(0));
     let engine = Recognizer {
         engine: Box::new(Fake(finished.clone())),
-        decode_cost: None,
         partial: None,
         hints: Default::default(),
     };
@@ -296,7 +295,7 @@ fn the_cap_ends_the_hold_on_the_bar_even_with_a_backlogged_decoder() {
             TalkFeedback::Push(true) => sequence.borrow_mut().push("press"),
             TalkFeedback::Push(false) => sequence.borrow_mut().push("release"),
             TalkFeedback::TimedOut { .. } => sequence.borrow_mut().push("time limit"),
-            TalkFeedback::Level(_) => {}
+            TalkFeedback::Level(_) | TalkFeedback::Ended { .. } => {}
         }),
         |packet| {
             if packet.kind == Kind::End {
@@ -331,7 +330,7 @@ fn push_to_talk_keeps_the_onset_during_a_slow_connection() {
     let mut out = Vec::new();
     pipeline(inputs, Mode::Live, Turns::default(), |rx| {
         wait_for(&produced);
-        engine.decode(rx, false, |f| {
+        engine.decode(rx, |f| {
             out.push(f);
             Ok(())
         })
@@ -369,7 +368,7 @@ fn overflow_spoils_one_command_and_listening_goes_on() {
     let mut out = Vec::new();
     pipeline(inputs, Mode::Live, open(), |rx| {
         wait_for(&produced);
-        engine.decode(rx, false, |f| {
+        engine.decode(rx, |f| {
             out.push(f);
             Ok(())
         })
@@ -501,7 +500,6 @@ fn cloud_partials_are_independent_of_previous_turn_latency() {
     }
     let (mut engine, _) = fake();
     engine.engine = Box::new(Cloud);
-    engine.decode_cost = Some(Duration::from_secs(8));
     let updates = Arc::new(AtomicUsize::new(0));
     let count = updates.clone();
     engine.on_partial(move |_, _| {
@@ -594,7 +592,7 @@ fn split(inputs: Vec<Input>, tail: turn::Tail) -> usize {
     produce(inputs.into_iter().map(Ok), None, turns, None, |packet| {
         // As the decoder would after each partial.
         if packet.kind == Kind::Audio && packet.quiet >= 4 {
-            hints.set(packet.turn, tail);
+            hints.set(packet.turn, tail, false);
         }
         ended += usize::from(packet.kind == Kind::End);
         Ok(())
@@ -654,9 +652,16 @@ fn a_hold_with_the_microphone_on_is_one_utterance_and_listening_goes_on() {
 }
 
 #[test]
-fn an_engine_that_ends_turns_decides_in_place_of_the_pause() {
+fn an_engine_that_ends_turns_still_waits_out_a_short_pause() {
     use turn::Tail;
-    for (tail, turns_made) in [(Tail::Unknown, 1), (Tail::Ended, 2)] {
+    for (ms, said, turns_made) in [
+        // With no word from the engine the fallback is longer than all the silence here.
+        (1500, None, 0),
+        // The server heard an end at 640 ms; the words say how much longer to give the speaker.
+        (900, Some(Tail::Finished), 1),
+        (1500, Some(Tail::Finished), 2),
+        (1500, Some(Tail::Unfinished), 1),
+    ] {
         let turns = Turns {
             engine_ends: true,
             ..open()
@@ -664,27 +669,77 @@ fn an_engine_that_ends_turns_decides_in_place_of_the_pause() {
         let hints = turns.hints.clone();
         let mut ended = 0;
         produce(
-            paused(1500).into_iter().map(Ok),
+            paused(ms).into_iter().map(Ok),
             None,
             turns,
             None,
             |packet| {
-                // The server notices a pause.
-                if packet.kind == Kind::Audio && packet.quiet == 40 {
-                    hints.set(packet.turn, tail);
+                if packet.kind == Kind::Audio
+                    && packet.quiet >= 40
+                    && let Some(tail) = said
+                {
+                    hints.set(packet.turn, tail, true);
                 }
                 ended += usize::from(packet.kind == Kind::End);
                 Ok(())
             },
         )
         .unwrap();
-        // With no word from the engine the fallback is longer than all the silence here.
-        assert_eq!(
-            ended,
-            if tail == Tail::Ended { turns_made } else { 0 },
-            "{tail:?}"
-        );
+        // The turn under way when the input ends is closed by no packet.
+        assert_eq!(ended, turns_made, "{ms} ms {said:?}");
     }
+}
+
+#[test]
+fn noise_after_the_engine_ended_a_turn_does_not_keep_it_open() {
+    let turns = Turns {
+        engine_ends: true,
+        ..open()
+    };
+    let hints = turns.hints.clone();
+    let mut ended = 0;
+    // Sound that the gate takes for voice, without a quiet frame long enough to count.
+    let audio = speech();
+    let at = onset(&audio);
+    let inputs = audio[..at + 30]
+        .iter()
+        .cloned()
+        .chain((0..20).flat_map(|_| audio[at..at + 30].to_vec()));
+    produce(inputs.map(Ok), None, turns, None, |packet| {
+        hints.set(packet.turn, turn::Tail::Finished, true);
+        ended += usize::from(packet.kind == Kind::End);
+        Ok(())
+    })
+    .unwrap();
+    assert!(ended >= 1);
+}
+
+#[test]
+fn every_way_a_turn_ends_says_why() {
+    let why = |inputs: Vec<Input>, turns: Turns| {
+        let mut whys = Vec::new();
+        let mut hear = |event| {
+            if let TalkFeedback::Ended { why, ms } = event {
+                assert!(ms > 100, "{why}: {ms}");
+                whys.push(why);
+            }
+        };
+        produce(
+            inputs.into_iter().map(Ok),
+            None,
+            turns,
+            Some(&mut hear),
+            |_| Ok(()),
+        )
+        .unwrap();
+        whys
+    };
+    let pause = [speech(), quiet(TURN_END)].concat();
+    assert_eq!(why(pause, open()), ["pause"]);
+    let mic_off = [speech(), vec![Input::Open(false)]].concat();
+    assert_eq!(why(mic_off, open()), ["mic_off"]);
+    let released = [vec![Input::Key(true)], speech(), vec![Input::Key(false)]].concat();
+    assert_eq!(why(released, Turns::default()), ["released"]);
 }
 
 #[test]

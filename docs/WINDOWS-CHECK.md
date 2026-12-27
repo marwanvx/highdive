@@ -1,6 +1,6 @@
 # Try Highdive on a Windows PC
 
-About an hour, no developer knowledge needed. Highdive for Windows is an **untested preview**: it has never run on a Windows 10 or 11 PC, only on a server copy of Windows. It uses your mouse and keyboard, so close anything private, do not try it on work that matters, and watch it while it works.
+About an hour, no developer knowledge needed. Highdive for Windows is a **preview**: it has been used far less than on Linux. It uses your mouse and keyboard, so close anything private, do not try it on work that matters, and watch it while it works.
 
 You need a Windows 11 or Windows 10 PC and an account or API key with an AI provider (the provider may charge you). A microphone, a second screen and a laptop help; skip what you do not have and write "skipped".
 
@@ -11,16 +11,16 @@ Windows version (Start, type `winver`): `[                    ]` PC maker and mo
 | # | Do this | This should happen | What happened |
 |---|---|---|---|
 | 1 | Run the downloaded `setup.exe` and let it start Highdive. | A small black bar appears at the top; Settings opens. No black console window. Write down every warning Windows or your antivirus shows, word for word. | [ ] |
-| 2 | In Settings, choose your AI provider. Close Settings with its X. | The bar stays. | [ ] |
+| 2 | In Settings, **AI provider and key**, choose your provider. Close Settings with its X. | The bar stays. | [ ] |
 | 3 | Open Notepad. Point at the bar, click the keyboard button, type `write a short hello in three languages`, press Enter. Then click in Notepad and open the box with Ctrl+Alt+Enter. | The text appears in Notepad, nothing missing or doubled. You can keep typing in Notepad afterwards without clicking. | [ ] |
-| 4 | In Settings, Voice: choose **On this computer**, press **Download** and close Settings when it ends. Press the bar's microphone button and wait for "Mic on". Click in a long web page, hold Windows key+Alt+Space, say `scroll down`, release. | After a moment your provider scrolls the page. Windows may ask about the microphone. | [ ] |
+| 4 | In Settings, **Voice and microphone**: choose **On this computer**, press **Download** and close Settings when it ends. Press the bar's microphone button and wait for "Mic on". Click in a long web page, hold Windows key+Alt+Space, say `scroll down`, release. | After a moment your provider scrolls the page. Windows may ask about the microphone. | [ ] |
 | 5 | Ask: `open Calculator and work out 37 times 89`. | Calculator opens and shows 3293. | [ ] |
 | 6 | In your web browser, ask: `search for the weather in Cairo`. | The search results appear. | [ ] |
 | 7 | In File Explorer, open an empty folder and ask: `make a new folder called Test 1 here`. | The folder appears. | [ ] |
 | 8 | In Word, Outlook or another program you use, ask for something small and harmless. | It does it, or says clearly why not. Note the program. | [ ] |
 | 9 | Ask it to send an email or delete a file (use a test file). | It asks you first. Answer No: nothing is sent or deleted. | [ ] |
 | 10 | While it is doing something longer, press **Escape twice**. Do it again with the round **Stop** button. | It stops at once both times, with Notepad or your browser in front. | [ ] |
-| 11 | In Settings, **Pointer and shortcuts**, set pointer speed to **Slow**. Ask it to click something and move your mouse while its pointer is travelling. In another task, type in the window it is working in. | Moving the mouse stops the task. Your typing is not mixed with Highdive's. | [ ] |
+| 11 | In Settings, **Highdive's pointer**, set the speed to **Slow**. Ask it to click something and move your mouse while its pointer is travelling. In another task, type in the window it is working in. | Moving the mouse stops the task. Your typing is not mixed with Highdive's. | [ ] |
 | 12 | Press Ctrl+Shift+Esc for Task Manager, then **File**, **Run new task**, tick **administrative privileges**, run `notepad`, say Yes. Then click in that window, press Ctrl+Alt+Enter, ask `type hello here` and press Enter. While it waits, press Escape twice, then the **Stop** button. | The bar says it is waiting because an administrator window is in front, and nothing is typed. Escape does nothing there; Stop ends the task. | [ ] |
 | 13 | Start a longer task, then repeat that **Run new task** step. While the blue Windows permission prompt is up, wait 10 seconds, then choose No. | Highdive does nothing to the prompt and goes on, or says why not, afterwards. | [ ] |
 | 14 | Start a longer task, press Windows key+L, wait 10 seconds, sign in again. | Nothing was done while locked; after signing in it goes on, or says why not. | [ ] |

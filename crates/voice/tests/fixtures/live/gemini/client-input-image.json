@@ -1,0 +1,8 @@
+{
+    "event_type": "input",
+    "content": [{
+        "type": "image",
+        "mime_type": "image/jpeg",
+        "data": "BASE64_IMAGE"
+    }]
+}

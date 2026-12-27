@@ -401,16 +401,6 @@ fn tool_goes_through_the_same_approval_as_any_call() {
 }
 
 #[test]
-fn teach_me_reads_but_changes_nothing() {
-    let mut b = bench(true);
-    b.put("a", "a");
-    b.tools.set_teach_me(true);
-    assert!(b.ok(r#"print(read("$D/a"))"#).starts_with('a'));
-    assert!(b.fails(r#"write("$D/b", "x")"#).contains("teach-me"));
-    assert_eq!(b.text("b"), None);
-}
-
-#[test]
 fn dates_read_as_utc() {
     assert_eq!(utc(0), "1970-01-01T00:00:00Z");
     assert_eq!(utc(1_709_251_199), "2024-02-29T23:59:59Z");

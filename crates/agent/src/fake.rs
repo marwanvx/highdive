@@ -5,6 +5,7 @@ use crate::{
     run::Tools,
 };
 use highdive_core::action::{Authorized, Control, Effect, InputEvent, Open, Target};
+use highdive_core::overlay::Cue;
 use highdive_desktop::{
     capture::filter::Rect as Bounds,
     coords::{Layout, ModelPoint, Rect, Stream},
@@ -41,8 +42,14 @@ pub(crate) struct Shared {
     pub field_delays: Arc<Mutex<VecDeque<Duration>>>,
     /// A static screen: no new frame arrives, so a fresh look times out.
     pub quiet: Arc<Mutex<bool>>,
+    /// What Highdive's own pointer was told, in order, with `picture` for each frame for the model.
+    pub own_pointer: Arc<Mutex<Vec<String>>>,
+    /// Where the user's pointer is, when the desktop can say.
+    pub pointer: Arc<Mutex<Option<(f64, f64)>>>,
     /// The overlay draws, then answers with an error (a call that timed out after it took effect).
     pub draw_fails: Arc<Mutex<bool>>,
+    /// Masks our pointer's way out of samples, as the real adapters do.
+    pub trail: Arc<Mutex<crate::desktop::Trail>>,
     pub fixture: Arc<Mutex<Option<Image>>>,
     pub layout: Arc<Mutex<Layout>>,
     pub events: Arc<Mutex<Vec<InputEvent>>>,
@@ -142,70 +149,8 @@ pub(crate) struct Fake {
     shown: Option<u64>,
 }
 
-impl Desktop for Fake {
-    type FrameTarget = Option<u64>;
-
-    async fn clipboard(&mut self, authorized: Authorized) -> io::Result<String> {
-        let mut clip = self.shared.clipboard.lock().unwrap();
-        match authorized.into_action().effect {
-            Effect::ClipboardRead => Ok(clip.clone()),
-            Effect::ClipboardWrite(t) => {
-                *clip = t.text;
-                Ok("copied".into())
-            }
-            _ => panic!("wrong clipboard authorization"),
-        }
-    }
-    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
-        self.shared.ocr_calls.lock().unwrap().push(area);
-        self.shared.readings.lock().unwrap().pop_front()
-    }
-    async fn capture(
-        &mut self,
-        marks: Vec<(u32, Bounds)>,
-    ) -> io::Result<(View, Self::FrameTarget)> {
-        let window = self.focused_window().await;
-        if *self.shared.capture_error.lock().unwrap() {
-            return Err(io::Error::other("private title"));
-        }
-        *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
-        let unmarked = self.peek().await?;
-        let view = if *self.shared.paint_marks.lock().unwrap()
-            && !self.shared.marks.lock().unwrap().is_empty()
-        {
-            let mut image = unmarked.clone();
-            let badge = image.bgr.len().min(420);
-            image.bgr[..badge].fill(255);
-            View {
-                image,
-                unmarked: Some(unmarked),
-                full: None,
-            }
-        } else {
-            unmarked.into()
-        };
-        Ok((view, window))
-    }
-
-    fn frame_window(target: &Self::FrameTarget) -> Option<u64> {
-        *target
-    }
-
-    fn clear_frame(&mut self) {
-        self.shown = None;
-    }
-
-    fn screens(&mut self) -> Option<Screens> {
-        self.shared.screens.lock().unwrap().clone()
-    }
-
-    fn show_frame(&mut self, _: Self::FrameTarget) {
-        let mut layout = self.shared.layout.lock().unwrap();
-        layout.replace(vec![window(100.)]);
-        self.shown = Some(layout.generation());
-    }
-
-    async fn peek(&mut self) -> io::Result<Image> {
+impl Fake {
+    async fn screen_sample(&mut self) -> io::Result<Image> {
         wait_for_sample(&self.shared.peek_delays).await;
         if *self.shared.quiet.lock().unwrap() {
             return Err(highdive_desktop::capture::filter::denied(
@@ -248,7 +193,104 @@ impl Desktop for Fake {
             .clone();
         Ok(image)
     }
+}
 
+impl Desktop for Fake {
+    type FrameTarget = Option<u64>;
+
+    async fn clipboard(&mut self, authorized: Authorized) -> io::Result<String> {
+        let mut clip = self.shared.clipboard.lock().unwrap();
+        match authorized.into_action().effect {
+            Effect::ClipboardRead => Ok(clip.clone()),
+            Effect::ClipboardWrite(t) => {
+                *clip = t.text;
+                Ok("copied".into())
+            }
+            _ => panic!("wrong clipboard authorization"),
+        }
+    }
+    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
+        self.shared.ocr_calls.lock().unwrap().push(area);
+        self.shared.readings.lock().unwrap().pop_front()
+    }
+    async fn capture(
+        &mut self,
+        marks: Vec<(u32, Bounds)>,
+    ) -> io::Result<(View, Self::FrameTarget)> {
+        let window = self.focused_window().await;
+        if *self.shared.capture_error.lock().unwrap() {
+            return Err(io::Error::other("private title"));
+        }
+        *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
+        self.shared
+            .own_pointer
+            .lock()
+            .unwrap()
+            .push("picture".into());
+        let unmarked = self.peek().await?;
+        let view = if *self.shared.paint_marks.lock().unwrap()
+            && !self.shared.marks.lock().unwrap().is_empty()
+        {
+            let mut image = unmarked.clone();
+            let badge = image.bgr.len().min(420);
+            image.bgr[..badge].fill(255);
+            View {
+                image,
+                unmarked: Some(unmarked),
+                full: None,
+            }
+        } else {
+            unmarked.into()
+        };
+        Ok((view, window))
+    }
+
+    fn frame_window(target: &Self::FrameTarget) -> Option<u64> {
+        *target
+    }
+
+    fn clear_frame(&mut self) {
+        self.shown = None;
+    }
+
+    fn screens(&mut self) -> Option<Screens> {
+        self.shared.screens.lock().unwrap().clone()
+    }
+
+    fn show_frame(&mut self, _: Self::FrameTarget) {
+        let mut layout = self.shared.layout.lock().unwrap();
+        layout.replace(vec![window(100.)]);
+        self.shown = Some(layout.generation());
+    }
+
+    async fn peek(&mut self) -> io::Result<Image> {
+        let trail = self.shared.trail.lock().unwrap().clone();
+        trail.settle().await;
+        let mut image = self.screen_sample().await?;
+        // Where a point of the frame is on screen, to mask the pointer's way as the adapters do.
+        let Some(shown) = self.shown else {
+            return Ok(image);
+        };
+        let layout = self.shared.layout.lock().unwrap();
+        let at = |x, y| layout.to_logical(&ModelPoint::new(shown, 0, x, y));
+        let (Ok(a), Ok(b)) = (at(0., 0.), at(100., 100.)) else {
+            return Ok(image);
+        };
+        let (sx, sy) = ((b.0 - a.0) / 100., (b.1 - a.1) / 100.);
+        for r in trail.masks() {
+            let span = |from: i32, len: i32, origin: f64, scale: f64, max: u32| {
+                let to = |v: i32| (((f64::from(v) - origin) / scale).max(0.) as u32).min(max);
+                to(from)..to(from + len)
+            };
+            for y in span(r.y, r.height, a.1, sy, image.height) {
+                for x in span(r.x, r.width, a.0, sx, image.width) {
+                    let i = ((y * image.width + x) * 3) as usize;
+                    image.bgr[i..i + 3].fill(0);
+                }
+            }
+        }
+        Ok(image)
+    }
     async fn focused_control(&mut self, _: u64) -> Option<highdive_core::action::Element> {
         wait_for_sample(&self.shared.focus_read_delays).await;
         if let Some(id) = self.shared.focus_moves_during_read.lock().unwrap().take() {
@@ -371,6 +413,44 @@ impl Desktop for Fake {
     async fn clear_annotations(&mut self) -> io::Result<()> {
         *self.shared.drawn.lock().unwrap() = None;
         Ok(())
+    }
+
+    async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
+        Ok(*self.shared.pointer.lock().unwrap())
+    }
+
+    async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
+        let Cue::Point { x, y, ms, click } = crate::desktop::pointing(authorized)? else {
+            unreachable!("only a point is authorized");
+        };
+        self.shared
+            .trail
+            .lock()
+            .unwrap()
+            .cue(Cue::Point { x, y, ms, click });
+        self.shared.own_pointer.lock().unwrap().push(format!(
+            "point {x},{y} {ms}ms{}",
+            if click { " click" } else { "" }
+        ));
+        if *self.shared.draw_fails.lock().unwrap() {
+            return Err(io::Error::other("timed out"));
+        }
+        Ok(())
+    }
+
+    async fn hide_pointer(&mut self, hidden: bool) {
+        let cue = if hidden { "hide" } else { "show" };
+        self.shared
+            .trail
+            .lock()
+            .unwrap()
+            .cue(Cue::Hide { on: hidden });
+        self.shared.own_pointer.lock().unwrap().push(cue.into());
+    }
+
+    async fn remove_pointer(&mut self) {
+        self.shared.trail.lock().unwrap().cue(Cue::Gone);
+        self.shared.own_pointer.lock().unwrap().push("gone".into());
     }
 
     async fn default_browser(&mut self) -> Option<String> {

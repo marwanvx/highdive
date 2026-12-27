@@ -1,4 +1,4 @@
-//! Moonshine reports no probabilities, so doubt comes from what a transcript cannot
+//! The local engines give Highdive no probabilities, so doubt comes from what a transcript cannot
 //! plausibly be. These rules reject hallucinated text, not misheard but fluent words.
 use std::{collections::HashMap, time::Duration};
 

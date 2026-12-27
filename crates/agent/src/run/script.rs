@@ -9,6 +9,7 @@ use crate::{
     system::files,
     tools::{GROUP, OPS, parse_offered, step},
 };
+use highdive_core::debuglog::utc;
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Position};
 use std::{
     cell::RefCell,
@@ -230,7 +231,7 @@ impl<D: Desktop> Tools<D> {
         let mut said = Vec::with_capacity(calls.len());
         for (_, call) in calls {
             if *first {
-                footing.seen = self.baseline().await;
+                footing.seen = self.clean_sample().await;
             }
             self.ready(&call, footing, *first)
                 .await
@@ -466,27 +467,6 @@ fn not_moved(source: &Path, target: &Path, error: &std::io::Error) -> String {
 
 fn io_error(path: &Path) -> impl Fn(std::io::Error) -> Fail {
     move |e| fail(format!("{}: {e}", path.display()))
-}
-
-/// `2026-03-05T14:02:11Z`: sorts and slices as text.
-fn utc(seconds: u64) -> String {
-    let (days, day) = (seconds / 86_400, seconds % 86_400);
-    // Days since 0000-03-01 to a civil date (H. Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + u64::from(m <= 2);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        day / 3600,
-        day / 60 % 60,
-        day % 60
-    )
 }
 
 impl Host {

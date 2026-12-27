@@ -65,7 +65,7 @@ jobs:
       - name: Download the engines with Highdive's pinned downloader
         run: cargo test --locked -p highdive-voice download_the_engines -- --ignored --nocapture
 
-      - name: Unit tests and Moonshine on the test clips
+      - name: Unit tests on the test clips
         run: cargo test --locked -p highdive-voice -- --nocapture --test-threads=1
 
       - name: Whisper on the test clips

@@ -150,6 +150,7 @@ begin
   begin
     DelTree(ExpandConstant('{userappdata}\highdive'), True, True, True);
     DelTree(ExpandConstant('{localappdata}\highdive'), True, True, True);
+    // Speech models of versions up to 0.2.2.
     DelTree(ExpandConstant('{localappdata}\moonshine_voice'), True, True, True);
   end;
 end;

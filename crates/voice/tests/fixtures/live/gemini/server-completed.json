@@ -1,0 +1,5 @@
+{
+    "event_type": "interaction.completed",
+    "status": {"code": 0},
+    "usage": {"total_input_tokens": 32, "total_output_tokens": 12}
+}

@@ -172,6 +172,16 @@ pub enum TaskEvent {
         ok: bool,
         text: String,
     },
+    /// The agent's words to the user while its task goes on. Only shown (and spoken): it answers
+    /// no prompt and changes nothing.
+    Answer {
+        text: String,
+    },
+    /// The task is held up by something only the user can do; an empty text means the wait is
+    /// over.
+    Waiting {
+        text: String,
+    },
     /// The trusted prompt: the client answers with `approve` and this `id`, and silence is a no.
     Approve {
         text: String,
@@ -183,14 +193,45 @@ pub enum TaskEvent {
         shapes: Vec<crate::overlay::Shape>,
         seconds: u32,
     },
+    /// Highdive's own pointer. Only the bar shows it.
+    Pointer {
+        cue: crate::overlay::Cue,
+    },
     End(Ended),
 }
 
-/// Longest text of a line, so a frame always fits the 4096-byte limit.
+/// The longest request or correction, in characters of any script.
+pub const MAX_REQUEST_CHARS: usize = 8000;
+
+/// The longest line a client may send: every character of a request as JSON's longest escape
+/// (`\u0000`, six bytes), and room for the fields around it.
+pub const MAX_REQUEST_FRAME: usize = MAX_REQUEST_CHARS * 6 + 1024;
+
+/// Longest text of a line, in characters and in bytes as JSON writes it, so that a frame always
+/// fits the 4096-byte limit whatever the script.
 pub const MAX_LINE_TEXT: usize = 1000;
+const MAX_LINE_BYTES: usize = 3900;
 
 pub fn clip(text: &str) -> String {
-    text.chars().take(MAX_LINE_TEXT).collect()
+    clip_to(text, MAX_LINE_TEXT, "")
+}
+
+/// [`clip`], leaving room in the line for `after`.
+pub fn clip_to(text: &str, chars: usize, after: &str) -> String {
+    let escaped = |c: char| match c {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        ..' ' => 6,
+        c => c.len_utf8(),
+    };
+    let mut room = MAX_LINE_BYTES.saturating_sub(after.chars().map(escaped).sum());
+    text.chars()
+        .take(chars)
+        .take_while(|&c| {
+            let fits = escaped(c) <= room;
+            room = room.saturating_sub(escaped(c));
+            fits
+        })
+        .collect()
 }
 
 /// What the user decided about the prompt with this id. An answer for any other id is ignored, so an
@@ -201,11 +242,23 @@ pub struct Answer {
     pub yes: bool,
 }
 
+/// What the worker is to do with a [`Job`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobKind {
+    /// Run the request on the chosen provider.
+    Ask,
+    /// Run these `do` arguments with no model.
+    Steps(String),
+    /// Take a filtered view of the desktop for [`Supervisor::view`].
+    View,
+}
+
 /// One request for the worker. Dropping `events` without an `End` fails the task.
 pub struct Job {
     pub request: String,
     /// What the user said, when the model is to hear it itself. `request` is then only a label.
     pub recording: Option<crate::recording::Recording>,
+    pub kind: JobKind,
     pub events: UnboundedSender<TaskEvent>,
     /// The answers to `Approve` events, from the asking client or the bar. Closed when the client is gone.
     pub answers: UnboundedReceiver<Answer>,
@@ -231,5 +284,20 @@ impl Jobs {
     /// reaches them without the worker's help.
     pub fn supervisor(&self) -> Supervisor {
         self.supervisor.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clipped_text_fits_a_frame_in_any_script() {
+        for c in ["a", "é", "東", "😀", "\"", "\n", "\u{1}", "😀\n"] {
+            let text = clip(&c.repeat(5000));
+            let line = serde_json::to_vec(&TaskEvent::Answer { text }).unwrap();
+            assert!(line.len() < 4000, "{c:?}: {}", line.len());
+        }
+        assert_eq!(clip(&"a".repeat(5000)).len(), MAX_LINE_TEXT);
     }
 }

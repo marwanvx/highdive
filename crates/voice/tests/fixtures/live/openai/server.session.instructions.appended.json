@@ -1,0 +1,7 @@
+{
+  "type": "session.instructions.appended",
+  "event_id": "evt_instructions_002",
+  "client_event_id": "evt_instructions_001",
+  "start_ms": 1200,
+  "end_ms": 1400
+}

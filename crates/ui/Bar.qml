@@ -20,11 +20,13 @@ Window {
         reduced: !bar.animations
         textScale: bar.textScale
         transientParent: null
-        clearOfBar: bar.windows && bar.spot === "" ? bar.home.y - bar.core - bar.full.y + Math.ceil((pill.brim + 52 + pill.foot) * bar.textScale) + bar.gap
+        clearOfBar: bar.windows && bar.spot === "" ? bar.home.y - bar.core - bar.full.y + Math.ceil((pill.brim + pill.tall + pill.foot) * bar.textScale) + bar.gap
             + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0
         // Settings shows it too, so a busy bar need not.
         onUpdateReady: version => { if (bar.phase === "Idle" && !bar.inFlight) said.say(bar.words.updateReady.arg(version)) }
         onFirstStart: welcome.play()
+        // Later: Qt says shown before Windows has shown the window.
+        onBrought: if (bar.windows) Qt.callLater(daemon.takeKeyboard, title)
     }
     // Not inside Settings: Qt 6.4 shows no window whose surrounding window is hidden.
     Welcome {
@@ -66,7 +68,7 @@ Window {
     Screen.onDevicePixelRatioChanged: { again.start(); locate() }
     readonly property real gap: Math.round(9 * textScale)
     // The middle of its line of words, from the top of the window.
-    readonly property real core: (pill.brim + 26) * textScale
+    readonly property real core: (pill.brim + pill.tall / 2) * textScale
     readonly property point home: Qt.point(work.x + work.width / 2, work.y + (work.y > full.y ? 0 : panelGuess) + gap + core)
     // Where the user put it, as "x y" in thousandths of the work area; empty: at home.
     property string spot: preferencesWindow.config.bar_place ?? ""
@@ -79,7 +81,7 @@ Window {
     }
     // At an edge it moves in as it grows. The space for a hint is always kept, or the bar would jump under the pointer.
     x: Math.round(Math.max(work.x + pill.room.width / 2, Math.min(work.x + work.width - pill.room.width / 2, middle.x)) - pill.width / 2)
-    y: Math.round(Math.max(work.y, Math.min(work.y + work.height - Math.max(pill.room.height, 94 * textScale), middle.y - core)))
+    y: Math.round(Math.max(work.y, Math.min(work.y + work.height - Math.max(pill.room.height, (pill.brim + pill.tall + 36) * textScale), middle.y - core)))
     function drag(dx, dy) {
         grip = Qt.point(x + pill.width / 2 + dx, y + core + dy)
         dragged = true
@@ -110,7 +112,8 @@ Window {
         onTriggered: { bar.settle(); if (--left <= 0) stop() }
     }
     readonly property rect room: pill.room
-    onRoomChanged: settle()
+    // Later, once: the room's width and height change one after the other.
+    onRoomChanged: Qt.callLater(settle)
     function settle() {
         const s = Screen.devicePixelRatio
         daemon.settle(title, room.x * s, room.y * s, room.width * s, room.height * s)
@@ -138,8 +141,13 @@ Window {
     property int peak: 0
     property string transcript
     property string note
-    // A prompt waiting for the user outranks what the agent was doing.
-    readonly property string shown: approvalId !== 0 ? "Waiting" : phase
+    // A live conversation's state while its microphone is open, else empty; and whether it sees the screen.
+    property string live
+    property bool liveScreen: false
+    // Ended by a click, so its last words are not news.
+    property bool liveDismissed: false
+    // A prompt waiting for the user outranks what the agent was doing, and a live conversation the rest.
+    readonly property string shown: approvalId !== 0 ? "Waiting" : live !== "" ? "Live" : phase
 
     // The open prompt, or 0: Allow and Deny answer only this one.
     property real approvalId: 0
@@ -160,10 +168,15 @@ Window {
         listening: qsTr("Listening"), thinking: qsTr("Thinking…"),
         working: qsTr("Working"), paused: qsTr("Paused"),
         error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partly done"),
+        held: qsTr("Waiting for you"),
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         type: qsTr("Type"), settings: qsTr("Settings"), quit: qsTr("Quit Highdive"), placeholder: qsTr("Type a request…"),
         retry: qsTr("Please repeat that"),
+        live: qsTr("Live"), liveScreen: qsTr("Sees screen"),
+        liveStates: { connecting: qsTr("Connecting…"), listening: qsTr("Listening"), speaking: qsTr("Speaking"),
+                      working: qsTr("Working"), waiting: qsTr("Waiting for you") },
+        liveLost: qsTr("Live conversation stopped unexpectedly. Press the microphone to start again."),
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry."),
         updateReady: qsTr("Highdive %1 is ready. Open Settings to install it.")
     })
@@ -302,6 +315,8 @@ Window {
         voiceReady: bar.voiceReady
         voice: bar.voice
         voiceFailed: bar.voiceFailed
+        live: bar.live
+        liveScreen: bar.liveScreen
         level: bar.phase === "Listening" ? bar.peak / 100 : 0
         maxWidth: bar.work.width - 32
         onMicrophone: {
@@ -309,7 +324,7 @@ Window {
             // A voice model chosen outside Settings since then counts too.
             if (start) preferencesWindow.reload()
             const config = preferencesWindow.config
-            if (start && !config.voice_model) {
+            if (start && !config.voice_model && !config.live_model) {
                 preferencesWindow.openSettings("voice")
                 return
             }
@@ -322,6 +337,7 @@ Window {
         onSettings: preferencesWindow.openSettings()
         onQuit: bar.quit()
         onStop: {
+            if (bar.live !== "") bar.microphone(false)
             // "close" would send what was said, so Stop ends the listener and it starts over, mic off.
             if (!bar.inFlight && ["Listening", "Thinking"].includes(bar.phase)) {
                 bar.voice = false
@@ -339,6 +355,7 @@ Window {
     BarInput {
         id: box
         visible: bar.typing
+        longest: preferencesWindow.maxRequest
         property double startedPrompt: 0
         property bool sent: false
         onVisibleChanged: {
@@ -361,7 +378,8 @@ Window {
         width: Math.round(Math.min(bar.work.width - 32, 440 * bar.textScale))
         x: Math.round(Math.max(bar.work.x + 16, Math.min(bar.work.x + bar.work.width - 16 - width, bar.middle.x - width / 2)))
         readonly property real below: bar.y + Math.round(pill.needH * bar.textScale)
-        readonly property bool above: below + height > bar.work.y + bar.work.height
+        // By its tallest, so that it does not change sides while the user types.
+        readonly property bool above: below + tallest > bar.work.y + bar.work.height
         y: above ? bar.y - height : below
         onSubmitted: function(text) {
             sent = true
@@ -396,7 +414,6 @@ Window {
 
     Overlay {
         id: marks
-        transientParent: null
         reduced: !bar.animations
     }
 
@@ -419,6 +436,25 @@ Window {
             Qt.callLater(bar.changeListener)
         }
         onDisconnected: bar.quit()
+        onLiveState: function(state, text, screen) {
+            if (state === "connecting") bar.liveDismissed = false
+            if (state === "ended") {
+                bar.live = ""
+                bar.liveScreen = false
+                bar.voice = false
+                bar.voiceReady = false
+                if (!bar.liveDismissed && text !== "") said.say(text)
+                bar.liveDismissed = false
+                return
+            }
+            // Words still on their way after the click that ended it.
+            if (bar.liveDismissed) return
+            bar.live = state
+            bar.liveScreen = screen
+            // The talk key starts it too, and the button has to end it then.
+            bar.voice = true
+            bar.voiceReady = true
+        }
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
         onOpened: function(page) {
             if (page === "text") bar.typing = true
@@ -485,18 +521,31 @@ Window {
                 return
             }
             if (state === "question" && text.indexOf("Allow? ") === 0) return
+            // The agent's words while its task goes on: shown like a reply, the bar keeps showing the task.
+            if (state === "answer") {
+                if (text.trim() !== "") said.say(text, false, false, true)
+                return
+            }
+            if (state === "waiting" && text === "") {
+                if (bar.phase !== "Held") return
+                bar.reset("Acting")
+                bar.step = bar.words.working
+                said.hush()
+                return
+            }
             // An accepted correction: the task goes on, so it only shows that it was heard.
             if (state === "steer") {
                 bar.tell(text)
                 return
             }
-            bar.inFlight = ["working", "checking", "recovering", "model", "capturing"].includes(state)
+            bar.inFlight = ["working", "checking", "recovering", "model", "capturing", "waiting"].includes(state)
             if (!bar.inFlight && state !== "paused") {
                 bar.milestones = []
                 bar.current = 0
             }
             silence.stop()
-            if (bar.inFlight) said.hush()
+            // An answer stays until it has been read, or something else is said.
+            if (bar.inFlight && !said.answer) said.hush()
             if (["checking", "recovering", "model", "capturing"].includes(state)) {
                 bar.reset("Acting")
                 bar.step = bar.words[state]
@@ -505,6 +554,11 @@ Window {
             } else if (state === "working") {
                 bar.reset("Acting")
                 bar.step = bar.stepLine(text)
+            } else if (state === "waiting") {
+                bar.reset("Held")
+                bar.step = ""
+                // What only the user can do, readable until the wait is over.
+                said.say(text, false, true)
             } else if (state === "paused") {
                 bar.reset("Paused")
                 // It may say what only the user can do, such as filling in a password.
@@ -522,7 +576,8 @@ Window {
             } else {
                 bar.reset(state === "partial" ? "Partial" : state === "done" ? "Done" : state === "question" ? "Question" : "Idle")
                 bar.step = ""
-                said.say(text, false, state === "question")
+                // A task that ends without a last word leaves its answer to be read.
+                if (text !== "" || !said.answer) said.say(text, false, state === "question")
                 if (state === "done" || state === "partial") doneTimer.restart()
             }
         }
@@ -553,7 +608,8 @@ Window {
     // works without the button. It reads these once: a change restarts it, between utterances.
     readonly property string listenSettings: {
         const c = preferencesWindow.config
-        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.talk_hotkey])
+        return JSON.stringify([c.voice_model, c.voice_language, c.whisper_model, c.gguf_model, c.talk_hotkey,
+                               c.live_model, c.live_screen])
     }
     property string listensWith: ""
     // A listener should be running. After a second crash it stays down until a click or a new setting.
@@ -575,9 +631,14 @@ Window {
     function restartListener() {
         listensWith = listenSettings
         voiceReady = false
-        const wanted = preferencesWindow.config.voice_model !== ""
+        const c = preferencesWindow.config
+        const wanted = c.voice_model !== "" || !!c.live_model
+        // Restarting ends a conversation, and a new one never starts by itself: it costs money.
+        const reopen = voice && live === "" && !c.live_model
+        live = ""
+        liveScreen = false
         listening = daemon.listen(wanted) && wanted
-        if (voice) voice = listening && daemon.microphone(true)
+        voice = reopen && listening && daemon.microphone(true)
         if (wanted && !listening) voiceFailed = true
     }
 
@@ -586,10 +647,16 @@ Window {
         voiceFailed = false
         if (on) {
             crashes = 0
+            liveDismissed = false
             if (listensWith !== listenSettings || !daemon.voiceRunning()) {
                 voice = false
                 restartListener()
             }
+        }
+        else if (live !== "") {
+            liveDismissed = true
+            live = ""
+            liveScreen = false
         }
         const sent = daemon.microphone(on)
         voice = on && sent
@@ -603,6 +670,12 @@ Window {
         onTriggered: if (!daemon.voiceRunning()) {
             bar.voiceReady = false
             if (bar.phase === "Listening") bar.reset("Idle")
+            if (bar.live !== "") {
+                bar.live = ""
+                bar.liveScreen = false
+                bar.voice = false
+                said.say(bar.words.liveLost, true)
+            }
             if (bar.crashes++ < 1) {
                 bar.restartListener()
                 return

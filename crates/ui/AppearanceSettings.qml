@@ -1,13 +1,11 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// How replies look, shown on a real one, and whether they are spoken. A few pairs that are always readable; any
-// other can be asked for in words ("yellow text on navy") and then shows here as the user's own.
+// How replies look, shown on a real one. A few pairs that are always readable; any other can be asked for in words
+// ("yellow text on navy") and then shows here as the user's own.
 Column {
     id: root
     property var controller
-    // The VoiceSettings page, which knows what a spoken reply still needs.
-    property var voice
     readonly property var cfg: controller.config
     readonly property var pairs: [
         { name: qsTr("Night"), color: "#f5f8ff", background: "#161c26" },
@@ -20,6 +18,9 @@ Column {
     }
     readonly property var shown: pairs.some(chosen) ? pairs
         : pairs.concat([{ name: qsTr("Yours"), color: String(cfg.subtitle_color).toLowerCase(), background: String(cfg.subtitle_background).toLowerCase() }])
+
+    // For the home page.
+    readonly property string summary: qsTr("%1, size %2").arg((shown.find(chosen) || shown[0]).name).arg(cfg.subtitle_size)
 
     function resize(by) {
         const next = Math.max(14, Math.min(48, cfg.subtitle_size + by))
@@ -139,49 +140,6 @@ Column {
                 to: 48
                 onStepped: by => root.resize(by * 2)
             }
-        }
-    }
-
-    SettingsSection {
-        width: parent.width
-
-        SwitchRow {
-            visible: !fetch.visible
-            title: qsTr("Spoken replies")
-            hint: root.voice.speakingNeeds !== "" ? root.voice.speakingNeeds : qsTr("Highdive also reads its replies aloud.")
-            enabled: root.voice.canSpeak
-            checked: root.cfg.spoken_replies && root.voice.canSpeak
-            onToggled: root.controller.apply({ spoken_replies: root.cfg.spoken_replies ? "false" : "true" })
-        }
-
-        // Windows has voices of its own, added in its settings.
-        SettingRow {
-            visible: Qt.platform.os === "windows"
-            title: qsTr("Windows voices")
-            hint: qsTr("Add one under Settings > Time & language > Speech.")
-
-            SettingsButton {
-                label: qsTr("Open")
-                Accessible.name: qsTr("Open Windows speech settings")
-                onClicked: Qt.openUrlExternally("ms-settings:speech")
-            }
-        }
-
-        // Only the voice is missing: fetching it is how they are turned on.
-        DownloadRow {
-            id: fetch
-            visible: root.voice.voiceless && root.voice.speakingNeeds === ""
-            name: qsTr("Spoken replies")
-            why: qsTr("Needs a voice")
-            bytes: root.voice.languageRow ? root.voice.languageRow.voice.bytes : 0
-            size: root.controller.sizeText(bytes)
-            command: ["voice", "download", "tts", root.voice.languageInfo.language]
-            jobs: root.voice.jobs
-            onStart: command => {
-                if (!root.cfg.spoken_replies) root.controller.apply({ spoken_replies: "true" })
-                root.voice.startDownload(command)
-            }
-            onCancel: command => root.voice.cancelDownload(command)
         }
     }
 

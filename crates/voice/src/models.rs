@@ -1,10 +1,9 @@
 //! Pinned model files: resumable download with a SHA-256 check, per language.
 //!
-//! Every file comes from the data manifests next to this module (`sha256 size path`): Moonshine
-//! speech models (`models.sha256`), Piper voices (`piper.sha256`), Tesseract data (`ocr.sha256`),
-//! the Moonshine library wheels (`wheels.sha256`) and Whisper models (`whisper.sha256`). A hash is pinned
-//! per published file; the vendors' own size and CRC-32C listings were checked against each one when it was
-//! added.
+//! Piper voices (`piper.sha256`), Tesseract data (`ocr.sha256`) and Whisper models
+//! (`whisper.sha256`) come from the data manifests next to this module (`sha256 size path`); the
+//! Parakeet model is pinned here. A hash is pinned per published file; the vendors' own size and
+//! CRC-32C listings were checked against each one when it was added.
 //! Everything lives under the XDG cache and data directories.
 use crate::Result;
 use highdive_core::folders::cache_home;
@@ -17,18 +16,21 @@ use std::{
     time::Duration,
 };
 
-const BASE: &str = "https://download.moonshine.ai/model";
 const PIPER_BASE: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
 const OCR_BASE: &str = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main";
-const MOONSHINE: &str = include_str!("models.sha256");
 const PIPER: &str = include_str!("piper.sha256");
 const OCR: &str = include_str!("ocr.sha256");
-const WHEELS: &str = include_str!("wheels.sha256");
 const WHISPER: &str = include_str!("whisper.sha256");
 const WHISPER_BASE: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
-/// Moonshine's streaming sizes, smallest first.
-const SIZES: [&str; 3] = ["tiny", "small", "medium"];
+/// Parakeet TDT 0.6B v3 by NVIDIA (CC BY 4.0), converted to GGUF by handy-computer: the file Handy
+/// uses, at a fixed revision.
+const PARAKEET: (&str, u64, &str) = (
+    "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
+    739_508_576,
+    "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+);
+const PARAKEET_BASE: &str = "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/d8d8c32cb2017c57e5307767343e97870f8a7f53";
 
 struct Entry<'a> {
     sha256: &'a str,
@@ -267,109 +269,6 @@ fn plan(id: &str, dir: Option<&Path>, system: &[String]) -> Option<Ocr> {
     })
 }
 
-/// Moonshine's cache layout, shared with its own Python package.
-pub(crate) fn root() -> Result<PathBuf> {
-    Ok(cache_home()?.join("moonshine_voice/download.moonshine.ai/model"))
-}
-
-/// The sizes Moonshine publishes a streaming model of for this language, smallest first.
-pub fn moonshine_sizes(language: &str) -> Vec<&'static str> {
-    SIZES
-        .into_iter()
-        .filter(|size| {
-            manifest(MOONSHINE, &format!("{size}-streaming-{language}/"))
-                .is_ok_and(|e| !e.is_empty())
-        })
-        .collect()
-}
-
-pub fn moonshine_languages() -> Vec<&'static str> {
-    let mut all: Vec<&str> = manifest(MOONSHINE, "")
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|e| e.path.split_once("-streaming-")?.1.split('/').next())
-        .collect();
-    all.sort_unstable();
-    all.dedup();
-    all
-}
-
-/// The size to load for `language`: the one asked for, else the nearest published one (smaller
-/// first, so a slow machine is not given more than it asked for). The bool says it was not the one asked for.
-pub fn pick_size(language: &str, wanted: &str) -> Result<(&'static str, bool)> {
-    let have = moonshine_sizes(language);
-    let rank = |s: &str| SIZES.iter().position(|x| *x == s);
-    let want = rank(wanted)
-        .ok_or_else(|| format!("unknown speech model {wanted}; choose tiny, small or medium"))?;
-    have.iter()
-        .rev()
-        .find(|s| rank(s) <= Some(want))
-        .or(have.first())
-        .map(|s| (*s, *s != wanted))
-        .ok_or_else(|| {
-            format!(
-                "Moonshine publishes no streaming model for '{language}' (it has {}). Choose another language, or Whisper in Settings → Voice.",
-                moonshine_languages().join(", ")
-            )
-            .into()
-        })
-}
-
-/// `<root>/<size>-streaming-<language>/<dated directory>` for a pinned model.
-pub(crate) fn moonshine_dir(size: &str, language: &str) -> Result<PathBuf> {
-    let prefix = format!("{size}-streaming-{language}/");
-    let first = manifest(MOONSHINE, &prefix)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| format!("no pinned {size} model for '{language}'"))?;
-    let (dir, _) = first
-        .path
-        .rsplit_once('/')
-        .ok_or("invalid model manifest path")?;
-    Ok(root()?.join(dir))
-}
-
-fn entries(model: &str, language: &str) -> Result<Vec<Entry<'static>>> {
-    let found = match model {
-        "tts" => manifest(PIPER, &format!("{language}/"))?,
-        "tiny" | "small" | "medium" => {
-            manifest(MOONSHINE, &format!("{model}-streaming-{language}/"))?
-        }
-        _ => {
-            return Err(format!(
-                "no pinned checksums for {model}; choose tiny, small, medium or tts"
-            )
-            .into());
-        }
-    };
-    if found.is_empty() {
-        return Err(if model == "tts" {
-            format!("no pinned Piper voice for '{language}'")
-        } else {
-            format!(
-                "no {model} model for '{language}'; Moonshine publishes: {}",
-                moonshine_sizes(language).join(", ")
-            )
-        }
-        .into());
-    }
-    Ok(found)
-}
-
-/// Setup creates the directory before the first download. Only finished components count.
-pub(super) fn moonshine_ready(dir: &Path, model: &str, language: &str) -> Result<bool> {
-    for entry in entries(model, language)? {
-        let (_, filename) = entry
-            .path
-            .rsplit_once('/')
-            .ok_or("invalid model manifest path")?;
-        if file_size(&dir.join(filename))? != entry.size {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 // Missing components (or a non-directory in their path) mean not installed; keep real I/O errors.
 pub(super) fn file_size(path: &Path) -> io::Result<u64> {
     match fs::metadata(path) {
@@ -387,23 +286,27 @@ pub(super) fn file_size(path: &Path) -> io::Result<u64> {
     }
 }
 
-/// Fetch every file of `model` (tiny, small, medium or tts) for `language` that is missing or
-/// fails its checksum. Returns how many were downloaded.
-pub fn download(model: &str, language: &str, progress: &mut Progress) -> Result<usize> {
-    if cfg!(windows) && model == "tts" {
+fn voice_entries(language: &str) -> Result<Vec<Entry<'static>>> {
+    let found = manifest(PIPER, &format!("{language}/"))?;
+    if found.is_empty() {
+        return Err(format!("no pinned Piper voice for '{language}'").into());
+    }
+    Ok(found)
+}
+
+/// Fetch every file of the Piper voice for `language` that is missing or fails its checksum.
+/// Returns how many were downloaded.
+pub fn download_voice(language: &str, progress: &mut Progress) -> Result<usize> {
+    if cfg!(windows) {
         return Err("Windows has its own voices: add one for this language in Settings → Time & language → Speech".into());
     }
-    let (root, base) = if model == "tts" {
-        (piper_dir()?, PIPER_BASE)
-    } else {
-        (root()?, BASE)
-    };
-    let items = entries(model, language)?
+    let dir = piper_dir()?;
+    let items = voice_entries(language)?
         .into_iter()
         .map(|e| Item {
             name: e.path.into(),
-            url: format!("{base}/{}", e.path),
-            dest: root.join(e.path),
+            url: format!("{PIPER_BASE}/{}", e.path),
+            dest: dir.join(e.path),
             sha256: e.sha256,
             size: e.size,
         })
@@ -411,12 +314,34 @@ pub fn download(model: &str, language: &str, progress: &mut Progress) -> Result<
     fetch_all(items, progress)
 }
 
-/// The bytes of one model or voice; 0 when none is published, and for voices on Windows.
-pub fn size(model: &str, language: &str) -> u64 {
-    if cfg!(windows) && model == "tts" {
+/// The bytes of one voice; 0 when none is published, and on Windows.
+pub fn voice_size(language: &str) -> u64 {
+    if cfg!(windows) {
         return 0;
     }
-    entries(model, language).map_or(0, |e| e.iter().map(|e| e.size).sum())
+    voice_entries(language).map_or(0, |e| e.iter().map(|e| e.size).sum())
+}
+
+/// Where the Parakeet model that Highdive downloads is kept.
+pub fn parakeet_path() -> Result<PathBuf> {
+    Ok(cache_home()?.join("highdive/gguf").join(PARAKEET.2))
+}
+
+pub const PARAKEET_SIZE: u64 = PARAKEET.1;
+
+pub fn parakeet_installed() -> bool {
+    parakeet_path().is_ok_and(|path| len(&path) == PARAKEET.1)
+}
+
+pub(crate) fn parakeet_item() -> Result<Item> {
+    let (sha256, size, name) = PARAKEET;
+    Ok(Item {
+        name: name.into(),
+        url: format!("{PARAKEET_BASE}/{name}"),
+        dest: parakeet_path()?,
+        sha256,
+        size,
+    })
 }
 
 fn whisper_entry(size: &str) -> Result<Entry<'static>> {
@@ -488,7 +413,7 @@ pub fn tts_installed(language: &str) -> bool {
     return crate::speech::has_voice(language);
     #[cfg(not(windows))]
     piper_dir().is_ok_and(|dir| {
-        entries("tts", language).is_ok_and(|e| e.iter().all(|e| len(&dir.join(e.path)) == e.size))
+        voice_entries(language).is_ok_and(|e| e.iter().all(|e| len(&dir.join(e.path)) == e.size))
     })
 }
 
@@ -497,7 +422,7 @@ pub fn tts_installed(language: &str) -> bool {
 pub(crate) fn piper_model(language: &str) -> Option<PathBuf> {
     static CHECKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let trusted = CHECKED.lock().ok()?.iter().any(|l| l == language);
-    let model = installed(&piper_dir().ok()?, entries("tts", language).ok()?, trusted)?;
+    let model = installed(&piper_dir().ok()?, voice_entries(language).ok()?, trusted)?;
     if !trusted {
         CHECKED.lock().ok()?.push(language.to_owned());
     }
@@ -522,26 +447,6 @@ fn installed(dir: &Path, entries: Vec<Entry>, trusted: bool) -> Option<PathBuf> 
         }
     }
     model
-}
-
-pub(crate) struct Wheel {
-    pub name: &'static str,
-    pub url: &'static str,
-    pub sha256: &'static str,
-    pub size: u64,
-}
-
-pub(crate) fn wheel(tag: &str) -> Result<Wheel> {
-    let e = manifest(WHEELS, "")?
-        .into_iter()
-        .find(|e| e.path.ends_with(&format!("{tag}.whl")))
-        .ok_or_else(|| format!("no pinned Moonshine library for {tag}"))?;
-    Ok(Wheel {
-        name: e.path.rsplit('/').next().unwrap_or(e.path),
-        url: e.path,
-        sha256: e.sha256,
-        size: e.size,
-    })
 }
 
 fn len(path: &Path) -> u64 {
@@ -851,33 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn moonshine_readiness_requires_all_finished_components_of_the_selected_model() {
-        for (name, language) in [("tiny", "en"), ("medium", "en"), ("tiny", "ar")] {
-            let dir = tempfile::tempdir().unwrap();
-            let ready = || moonshine_ready(dir.path(), name, language).unwrap();
-            let mut files = entries(name, language).unwrap().into_iter().map(|entry| {
-                (
-                    dir.path().join(Path::new(entry.path).file_name().unwrap()),
-                    entry.size,
-                )
-            });
-            let (first, size) = files.next().unwrap();
-            for (file, size) in files {
-                // Sparse files exercise the real manifest sizes without loading any model data.
-                File::create(file).unwrap().set_len(size).unwrap();
-            }
-            assert!(!ready(), "missing component");
-            let part = first.with_extension("ort.part");
-            File::create(&part).unwrap().set_len(size).unwrap();
-            assert!(!ready(), "a .part file is not installed");
-            fs::rename(part, &first).unwrap();
-            assert!(ready());
-            File::create(&first).unwrap().set_len(size - 1).unwrap();
-            assert!(!ready(), "truncated component");
-        }
-    }
-
-    #[test]
     fn a_voice_is_hashed_once_and_then_only_measured() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("en")).unwrap();
@@ -905,12 +783,7 @@ mod tests {
 
     #[test]
     fn every_manifest_line_is_a_whole_pinned_file() {
-        for (text, what) in [
-            (MOONSHINE, "moonshine"),
-            (PIPER, "piper"),
-            (OCR, "ocr"),
-            (WHEELS, "wheels"),
-        ] {
+        for (text, what) in [(PIPER, "piper"), (OCR, "ocr"), (WHISPER, "whisper")] {
             let all = manifest(text, "").unwrap();
             assert!(!all.is_empty(), "{what}");
             let mut seen = std::collections::HashSet::new();
@@ -930,62 +803,18 @@ mod tests {
     }
 
     #[test]
-    fn each_model_is_pinned_whole_and_an_unpublished_one_is_refused_with_what_exists() {
-        for (model, language, files) in [
-            ("tiny", "en", 8),
-            ("medium", "en", 8),
-            ("tiny", "es", 8),
-            ("tiny", "ja", 8),
-            ("tts", "en", 2),
-            ("tts", "es", 2),
-        ] {
-            assert_eq!(
-                entries(model, language).unwrap().len(),
-                files,
-                "{model} {language}"
-            );
-        }
-        // Moonshine publishes no Korean streaming model, and Medium only exists for English.
-        let err = entries("tiny", "ko").err().unwrap().to_string();
-        assert!(err.contains("no tiny model for 'ko'"), "{err}");
-        assert!(entries("medium", "es").is_err());
-        // Small is published for English, German, Spanish and Japanese but not pinned yet.
-        assert_eq!(pick_size("es", "small").unwrap(), ("tiny", true));
-        assert!(entries("huge", "en").is_err());
-        assert!(entries("tts", "xx").is_err());
+    fn a_voice_is_pinned_whole_and_the_parakeet_file_has_a_checksum() {
+        assert_eq!(voice_entries("en").unwrap().len(), 2);
         assert!(
-            entries("tts", "en")
+            voice_entries("es")
                 .unwrap()
                 .iter()
-                .all(|e| e.path.starts_with("en/"))
+                .all(|e| e.path.starts_with("es/"))
         );
-        // Every language's files sit in one dated directory.
-        for language in moonshine_languages() {
-            for size in moonshine_sizes(language) {
-                let dirs: std::collections::HashSet<_> = entries(size, language)
-                    .unwrap()
-                    .iter()
-                    .map(|e| e.path.rsplit_once('/').unwrap().0)
-                    .collect();
-                assert_eq!(dirs.len(), 1, "{size} {language}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_size_that_is_not_published_falls_back_to_the_nearest_smaller_one() {
-        assert_eq!(pick_size("en", "medium").unwrap(), ("medium", false));
-        assert_eq!(pick_size("ar", "medium").unwrap(), ("tiny", true));
-        assert_eq!(pick_size("ar", "tiny").unwrap(), ("tiny", false));
-        assert!(
-            pick_size("ko", "tiny")
-                .unwrap_err()
-                .to_string()
-                .contains("no streaming model for 'ko'")
-        );
-        assert!(pick_size("en", "huge").is_err());
-        // Languages with a model are the ones the catalog in highdive-core says (see crates/cli/tests/languages.rs).
-        assert!(moonshine_languages().contains(&"en") && !moonshine_languages().contains(&"fr"));
+        assert!(voice_entries("xx").is_err());
+        let item = parakeet_item().unwrap();
+        assert!(item.sha256.len() == 64 && item.sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(item.url.ends_with(&item.name) && item.size == PARAKEET_SIZE);
     }
 
     #[test]
@@ -1016,19 +845,5 @@ mod tests {
             parse_langs("List of available languages in \"/x\" (3):\neng\nara\nosd\n"),
             ["eng", "ara"]
         );
-    }
-    #[test]
-    #[ignore = "hashes 300 MB of installed models; slow in a debug build"]
-    fn installed_files_match_their_pins() {
-        // Skips models that are not installed on this machine.
-        let root = root().unwrap();
-        for model in ["tiny", "medium"] {
-            for e in entries(model, "en").unwrap() {
-                let path = root.join(e.path);
-                if path.exists() {
-                    assert!(verified(&path, e.sha256, e.size), "{}", e.path);
-                }
-            }
-        }
     }
 }

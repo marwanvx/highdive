@@ -1,6 +1,6 @@
 # Desktops and languages
 
-On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](../README.md#from-source). Windows is an [untested preview](#windows).
+On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](../README.md#from-source). Windows is a [preview](#windows).
 
 ## Desktops
 
@@ -13,7 +13,7 @@ Evidence levels: **CI** means automated tests in isolated sessions, **checked on
 | GNOME 45 to 49 Wayland | Declared | Code only; see [GNOME Shell versions](#gnome-shell-versions) |
 | KDE Plasma Wayland | No | Highdive has no source of window positions and focus there |
 | Sway, Hyprland, River, labwc, Wayfire, niri, COSMIC and other Wayland desktops | No | Same reason |
-| [Windows](#windows) 10 (2004 or newer) and 11 | Untested preview | CI on Windows Server 2025; never run on a Windows 10 or 11 PC |
+| [Windows](#windows) 10 (2004 or newer) and 11 | Preview | CI on Windows Server 2025; earlier versions tried by hand on a PC |
 | macOS | No | Not supported |
 
 On an unsupported Wayland desktop the agent refuses to start and names it, and `highdive doctor` fails with the same message. A Wayland session that names no desktop is tried as GNOME. The choice follows the session type (`XDG_SESSION_TYPE`, then `WAYLAND_DISPLAY`, then `DISPLAY`) and `XDG_CURRENT_DESKTOP`.
@@ -22,7 +22,7 @@ The bar runs through X11 or XWayland on every Linux desktop, so that it does not
 
 ## Windows
 
-**Untested preview: never run on a Windows 10 or 11 PC.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. The [release](https://github.com/marwanvx/highdive/releases/latest) has a per-user installer. If you have a PC, please run [the one-hour check](WINDOWS-CHECK.md).
+**Preview: it has been used on Windows PCs, but far less than on Linux.** It needs a 64-bit Intel or AMD processor and Windows 10 version 2004 (build 19041) or newer, and no administrator rights. The [release](https://github.com/marwanvx/highdive/releases/latest) has a per-user installer. If you have a PC, please run [the one-hour check](WINDOWS-CHECK.md).
 
 CI on Windows Server 2025 runs whole tasks with a scripted model, not a real provider, tests capture, input, controls, the key watch and the bar on one screen, and installs, upgrades and removes the installer.
 
@@ -69,38 +69,42 @@ Time limits for accessibility, the GNOME extension, frames and `doctor` checks a
 
 Processors without AVX2 are tested only by emulating one in CI, not on a real old machine.
 
+## Live conversation
+
+Tested on Linux with local servers that imitate Google's and OpenAI's and with made-up audio devices: never against the real services, a real microphone or a real speaker, and not on Windows. Echo removal needs no AVX2.
+
 ## Voice languages
 
-One `voice_language` setting (**Settings → Voice**) drives speech recognition, reading text on screen, spoken controls and the reply voice. Empty means automatic: your system language, or English if the chosen Moonshine model or Flux cannot serve it. The interface is English only. `highdive setup voice languages` shows what is installed.
+One `voice_language` setting (**Settings → Voice and microphone → Spoken language**) drives speech recognition, reading text on screen, spoken controls and the reply voice. Empty means automatic: your system language, or English if Highdive does not know it. The interface is English only. `highdive setup voice languages` shows what is installed.
 
-| Language | Moonshine (local, streaming) | Piper reply voice |
+| Language | Parakeet (local) | Piper reply voice |
 |---|---|---|
-| English | Tiny, Medium | Amy |
-| Arabic | Tiny | Kareem |
-| German | Tiny | Thorsten |
-| Spanish | Tiny | davefx |
-| Japanese | Tiny | Kokoro |
-| Chinese (Simplified) | Tiny | Huayan |
-| Vietnamese | Tiny | VAIS1000 |
-| Tagalog | Tiny | none |
-| French | none | Siwis |
-| Hindi | none | Pratham |
-| Italian | none | Paola |
-| Korean | none | KSS |
-| Dutch | none | Pim |
-| Portuguese | none | Faber |
-| Russian | none | Irina |
-| Turkish | none | DFKI |
-| Ukrainian | none | Lada |
+| English | yes | Amy |
+| Arabic | no | Kareem |
+| German | yes | Thorsten |
+| Spanish | yes | davefx |
+| Japanese | no | Kokoro |
+| Chinese (Simplified) | no | Huayan |
+| Vietnamese | no | VAIS1000 |
+| Tagalog | no | none |
+| French | yes | Siwis |
+| Hindi | no | Pratham |
+| Italian | yes | Paola |
+| Korean | no | KSS |
+| Dutch | yes | Pim |
+| Portuguese | yes | Faber |
+| Russian | yes | Irina |
+| Turkish | no | DFKI |
+| Ukrainian | yes | Lada |
 
-All of these have screen-text reading (Tesseract) and spoken controls.
+Whisper and Deepgram know all of them. All of them have screen-text reading (Tesseract) and spoken controls.
 
 Highdive ships no speech model or voice. Each download keeps its publisher's licence: the Korean voice, for example, is for non-commercial use (CC BY-NC-SA 4.0). Check the voice's model card in [piper-voices](https://huggingface.co/rhasspy/piper-voices) before commercial use.
 
-- **Without a Moonshine model**, choose Whisper (multilingual; an English-only `.en` model is refused) or type. Accuracy has not been measured outside English.
+- **Local speech** is Parakeet TDT 0.6B v3 (25 languages), Whisper (multilingual; an English-only `.en` model is refused) or another `.gguf` speech model that knows your language. Accuracy and speed have not been measured. Text appears after you stop speaking; captions while you speak need Deepgram.
 - **Deepgram Flux** (cloud) takes every language in the table.
 - **Speaking to the AI model directly** needs a model that takes audio: `gpt-6.3-astra` with an OpenAI key, or a ChatGPT-plan model that Codex lists with audio. It has been tried only against fake servers, not against OpenAI or a real plan.
-- **Moonshine library**: Linux x86-64 (glibc 2.34 or newer) or aarch64 (glibc 2.31 or newer), and Windows x86-64. Elsewhere local Moonshine needs `HIGHDIVE_MOONSHINE_LIB` pointing at a build you trust.
+- **transcribe.cpp**, for `.gguf` models: Linux x86-64 or aarch64 and Windows x86-64, without needing AVX2. Elsewhere it needs `HIGHDIVE_TRANSCRIBE_LIB` pointing at a 0.6.0 build you trust. Of its builds only Linux x86-64 has been loaded, and no model has been run with it here.
 - **Spoken replies** need `piper` and `aplay` on Linux; Windows uses its own voices. A voice reads only its own script; without one the reply stays on screen. Japanese, Korean and Chinese voices need a Piper build with their phonemizer, which has not been verified.
 - **Screen text** needs Tesseract installed. Highdive's downloaded data is preferred, else Tesseract's own.
 - **Spoken controls** (stop, cancel, pause, yes, no) work in English and the voice language; a spoken yes [never approves](SAFETY.md). The non-English phrases have had no native-speaker review.

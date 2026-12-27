@@ -184,9 +184,11 @@ impl Wire for Generate {
         }
         if let Some(reason) = finished {
             if !matches!(reason, "STOP" | "FINISH_REASON_UNSPECIFIED") {
-                return Err(io::Error::other(format!(
-                    "the response ended early ({reason})"
-                )));
+                let early = io::Error::other(format!("the response ended early ({reason})"));
+                if reason != "MAX_TOKENS" {
+                    return Err(early);
+                }
+                round.cut = Some(early);
             }
             round.done = true;
         }

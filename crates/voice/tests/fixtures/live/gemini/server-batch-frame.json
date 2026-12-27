@@ -1,0 +1,16 @@
+{
+    "events": [
+        {
+            "event_type": "interaction.connected",
+            "interaction_id": "different_server_id"
+        },
+        {
+            "event_type": "error",
+            "error": {
+                "code": "INVALID_ARGUMENT",
+                "message": "ordinary event"
+            }
+        },
+        {"event_type": "interaction.completed"}
+    ]
+}

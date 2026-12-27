@@ -1,0 +1,10 @@
+{
+  "type": "session.delegation.created",
+  "event_id": "event_delegation",
+  "offset_ms": 1000,
+  "delegation": {
+    "id": "item_9tA2bF3h7K9m2P5q8R1s4",
+    "type": "delegation",
+    "target": "client"
+  }
+}

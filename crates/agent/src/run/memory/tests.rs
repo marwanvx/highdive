@@ -117,7 +117,6 @@ fn nothing_changes_without_the_users_yes_even_when_actions_are_never_asked_about
 fn an_approved_change_is_kept_announced_and_ends_the_conversation_that_holds_old_text() {
     let mut b = bench(true);
     b.tools.set_approvals(Approvals::Never);
-    b.tools.set_teach_me(true);
     let r = save(&mut b.tools, "أحب الشاي");
     assert_eq!((r.ok, r.text.as_str()), (true, "saved as memory 1"));
     assert_eq!(asked(&b.desk), 1);

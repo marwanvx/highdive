@@ -3,8 +3,9 @@
 // Anyone else gets AccessDenied, and Changed is sent only to that owner, never broadcast.
 // Residual risk: another process of the same user that claims the name first.
 // PointerTakeover is the one thing seen of the mouse: physical pointer input while the agent is using
-// the one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. Nothing is
-// hidden or drawn in place of the user's pointer; afterwards it goes back where the user left it.
+// the one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. The user's
+// pointer is never hidden or replaced (Highdive draws its own beside it); afterwards it goes back where
+// the user left it.
 // EscapePressed is the one thing seen of the keyboard: a fresh Escape press, observed on the stage
 // without consuming it and sent to that same owner only. No other key is read or reported.
 // CommitText puts the agent's text into the focused text field, as the on-screen keyboard does.
@@ -18,7 +19,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 // With this file's own query, so an update replaces these too (see extension.js).
 const query = import.meta.url.match(/\?.*/)?.[0] ?? '';
-const {bounds, clip, lifetime, paint, parse, place, DRAW_MS, MAX_MS} = await import(`./overlay.js${query}`);
+const {bounds, clip, lifetime, paint, paintPointer, parse, place, DRAW_MS, GLIDE_MS, MAX_MS, POINTER_BOX, RING_MS} = await import(`./overlay.js${query}`);
 const {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} = await import(`./windows.js${query}`);
 
 const DEBOUNCE_MS = 30;
@@ -30,6 +31,7 @@ export default class HighdiveWindows {
         this._generation = 1;
         this._windows = new Set();
         this._timer = 0;
+        this._commits = new Map();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(XML, this);
         this._dbus.export(Gio.DBus.session, PATH);
 
@@ -47,9 +49,11 @@ export default class HighdiveWindows {
             this._watch(a.meta_window);
         this._drawing = null;
         this._pointer = null;
+        this._own = null;
         this._daemon = Gio.bus_watch_name_on_connection(Gio.DBus.session, TRUSTED_NAME,
             Gio.BusNameWatcherFlags.NONE, null, () => {
                 this._clear();
+                this._removeOwnPointer();
                 this._release();
             });
         global.stage.connectObject('captured-event', (_stage, event) => {
@@ -64,6 +68,7 @@ export default class HighdiveWindows {
 
     disable() {
         this._clear();
+        this._removeOwnPointer();
         this._release();
         Gio.bus_unwatch_name(this._daemon);
         for (const obj of [global.display, global.backend.get_monitor_manager(), global.workspace_manager,
@@ -71,8 +76,14 @@ export default class HighdiveWindows {
             obj.disconnectObject(this);
         if (this._timer)
             GLib.source_remove(this._timer);
+        for (const [source, answer] of this._commits) {
+            GLib.source_remove(source);
+            answer();
+        }
         this._dbus.unexport();
-        this._windows = this._dbus = null;
+        this._windows = null;
+        this._dbus = null;
+        this._commits = null;
         this._timer = 0;
     }
 
@@ -230,10 +241,13 @@ export default class HighdiveWindows {
             const field = !!Main.inputMethod.currentFocus;
             if (field)
                 Main.inputMethod.commit(text);
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, field ? COMMIT_MS : 0, () => {
-                invocation.return_value(new GLib.Variant('(b)', [field]));
+            const answer = () => invocation.return_value(new GLib.Variant('(b)', [field]));
+            const source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, field ? COMMIT_MS : 0, () => {
+                this._commits.delete(source);
+                answer();
                 return GLib.SOURCE_REMOVE;
             });
+            this._commits.set(source, answer);
         });
     }
 
@@ -257,8 +271,115 @@ export default class HighdiveWindows {
         });
     }
 
+    // Highdive's own pointer: a drawing, never the seat pointer, which stays the user's and on top of it.
+    PointAsync([x, y, ms, click], invocation) {
+        this._trusted(invocation, () => {
+            this._point(x, y, ms, click);
+            invocation.return_value(null);
+        });
+    }
+
+    HidePointerAsync([on], invocation) {
+        this._trusted(invocation, () => {
+            const p = this._own;
+            if (p)
+                p.actor.visible = !on;
+            invocation.return_value(null);
+        });
+    }
+
+    RemovePointerAsync(_params, invocation) {
+        this._trusted(invocation, () => {
+            this._removeOwnPointer();
+            invocation.return_value(null);
+        });
+    }
+
     OverlaysAsync(_params, invocation) {
-        this._trusted(invocation, () => invocation.return_value(new GLib.Variant('(a(iiii))', [this._drawing ? [this._drawing.rect] : []])));
+        this._trusted(invocation, () => {
+            const rects = this._drawing ? [this._drawing.rect] : [];
+            // Where it is going, not where it is: the frame check refuses rectangles that move under it.
+            const p = this._own;
+            const own = p?.actor.visible && clip([p.goal[0] + POINTER_BOX[0], p.goal[1] + POINTER_BOX[1], POINTER_BOX[2], POINTER_BOX[3]],
+                [global.stage.width, global.stage.height]);
+            if (own)
+                rects.push(own);
+            invocation.return_value(new GLib.Variant('(a(iiii))', [rects]));
+        });
+    }
+
+    _point(x, y, ms, click) {
+        const animate = St.Settings.get().enable_animations;
+        const [left, top, width, height] = POINTER_BOX;
+        let p = this._own;
+        const first = !p;
+        if (first) {
+            const actor = new St.DrawingArea({reactive: false, x: x + left, y: y + top, width, height});
+            const own = {actor, goal: [x, y], arrives: 0, ring: 1, ringing: 0, timer: 0};
+            actor.connect('repaint', () => {
+                const cr = actor.get_context();
+                paintPointer(cr, [-left, -top], own.ring);
+                cr.$dispose();
+            });
+            place(Main.layoutManager, actor);
+            p = this._own = own;
+        }
+        p.actor.visible = true;
+        if (first || p.goal[0] !== x || p.goal[1] !== y) {
+            this._stopRing();
+            p.goal = [x, y];
+            const duration = first || !animate ? 0 : ms;
+            p.arrives = GLib.get_monotonic_time() + duration * 1000;
+            p.actor.remove_all_transitions();
+            if (duration)
+                p.actor.ease({x: x + left, y: y + top, duration,
+                    mode: duration > GLIDE_MS ? Clutter.AnimationMode.EASE_IN_OUT_SINE : Clutter.AnimationMode.EASE_OUT_CUBIC});
+            else
+                p.actor.set_position(x + left, y + top);
+        }
+        if (click && animate) {
+            this._stopRing();
+            // The ring grows on arrival.
+            const start = Math.max(GLib.get_monotonic_time(), p.arrives);
+            p.ringing = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => {
+                const u = Math.min(1, Math.max(0, (GLib.get_monotonic_time() - start) / (RING_MS * 1000)));
+                p.ring = u > 0 ? 1 - (1 - u) ** 2 : 1;
+                p.actor.queue_repaint();
+                if (u < 1)
+                    return GLib.SOURCE_CONTINUE;
+                p.ringing = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        // A daemon that hangs says nothing more.
+        if (p.timer)
+            GLib.source_remove(p.timer);
+        p.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MAX_MS, () => {
+            p.timer = 0;
+            this._removeOwnPointer();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _stopRing() {
+        const p = this._own;
+        if (p.ringing)
+            GLib.source_remove(p.ringing);
+        p.ringing = 0;
+        p.ring = 1;
+        p.actor.queue_repaint();
+    }
+
+    _removeOwnPointer() {
+        const p = this._own;
+        if (!p)
+            return;
+        this._stopRing();
+        this._own = null;
+        if (p.timer)
+            GLib.source_remove(p.timer);
+        Main.layoutManager.removeChrome(p.actor);
+        p.actor.destroy();
     }
 
     _clear() {
@@ -297,11 +418,16 @@ export default class HighdiveWindows {
                 invocation.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', `only the owner of ${TRUSTED_NAME} may call`);
                 return;
             }
+            // Turned off while the owner was looked up: nothing would clean up after the call.
+            if (!this._dbus) {
+                invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', 'the extension is off');
+                return;
+            }
             run();
         }).catch(e => invocation.return_dbus_error('org.freedesktop.DBus.Error.Failed', String(e)));
     }
 
     get Version() {
-        return 10;
+        return 11;
     }
 }

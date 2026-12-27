@@ -2,11 +2,13 @@
 
 **Choosing a provider is the consent** to send it your requests. Choosing Deepgram Flux and saving a key is the consent to send Deepgram your speech. Choosing under Voice that your AI model hears you directly is the consent to send your provider what you say. A new install has none of these, so no request, screenshot or speech is sent.
 
-Speech recognition with Moonshine or Whisper, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
+Speech recognition with a model on this computer, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
+
+While **Settings → Voice and microphone** or the setup guide's voice step is open, Highdive looks for speech models that other apps already downloaded: in the model folders of Highdive, Handy, Buzz, Vibe, OpenWhispr, Whispering, Voxtype, Vocalinux, hyprwhspr, Speech Note and the Hugging Face cache, in your Downloads folder and, on Linux, in system whisper.cpp packages. It lists those folders one level deep and reads the header of model files. Nothing is copied, moved or sent.
 
 ## Your provider
 
-Choose it in **Settings → AI**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen provider's API or your own server. A saved key goes only to the provider or server it was [saved for](CONFIGURATION.md#providers), and redirects are not followed. A request can contain:
+Choose it in **Settings → AI provider and key**. Codex goes through the signed-in Codex program on your computer; the others go to the chosen provider's API or your own server. A saved key goes only to the provider or server it was [saved for](CONFIGURATION.md#providers), and redirects are not followed. A request can contain:
 
 - what you typed or said, as text, and the conversation so far;
 - your computer's local date, time and UTC offset;
@@ -33,6 +35,10 @@ With "GPT-6.3 Astra hears you directly" under Voice, your recording is the reque
 Flux needs three things: you select it, you save a Deepgram key, and you hold the talk key or turn the microphone on. Holding the key connects to Deepgram, without audio. Once speech is detected on your computer, the audio of that hold or turn is streamed to Deepgram, including a short lead-in, pauses, background voices and spoken controls. Deepgram processes the audio and transcript, keeps usage metadata and can charge even when no agent request follows. Highdive's spending cap does not cover it. Every stream opts out of [Deepgram's Model Improvement Program](https://developers.deepgram.com/trust-security/your-data). With the audio go the language and up to 50 words to listen for: command phrases and names of installed apps.
 
 To end an active stream, turn the microphone off. To remove the saved key, use **Remove key** under Flux before switching to another speech model.
+
+## Live conversation
+
+Off by default. While a session is open (from the mic button until it ends), everything the microphone hears is streamed to Google or OpenAI, the maker of the chosen live model, including other people and sounds nearby. With **live screen** on, a picture of the focused window goes too, at most once a second; without it, one goes only when the model asks to look. Pictures are masked as [below](#what-the-images-hide). Highdive writes no audio or transcript to disk and asks both makers not to store the session; what they keep is set by their own terms. The connection check sends no audio.
 
 ## What the images hide
 
@@ -70,6 +76,16 @@ Each service has its own terms. Check them for your account before sharing.
 | [DeepSeek](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html) | Data is stored in China and may be used for training unless you opt out. |
 | [OpenCode Go and Zen](https://opencode.ai/docs/console/models/) | Retention and training differ by model, and some models train on what you send. |
 | OpenAI-compatible endpoint or Anthropic-compatible server of your own | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
+
+## Debug log
+
+Off unless you turn on **Settings → Record problems** (`debug_log` in the config file, or `highdive debug log on`). Highdive then writes one file a day, `debug-YYYY-MM-DD.jsonl`, to `~/.local/state/highdive/` (`%LOCALAPPDATA%\highdive\` on Windows). Your user account alone can read it, a day's file stops at 5 MB, and files older than a week are removed when a new one starts. Highdive sends it nowhere.
+
+It holds the time, the Highdive version, system and processor type, the provider and model ID, when tasks and their steps started and ended and how long they took, token counts, the kind of each action (click, type, open) and whether it worked, that you were asked something and what you answered (yes or no), errors as a category and status code, whether the conversation was kept, the names of settings you changed, and when a voice turn started, how long it was and why it ended.
+
+It never holds what you said or typed, replies, screen content, window titles, control names, file names or paths, addresses, clipboard text, pictures, audio or keys. A model ID that looks like a path, address or key is written as `other`.
+
+To delete it, turn it off and delete the `debug-*.jsonl` files. Turning it off alone keeps them.
 
 ## What stays on your computer
 

@@ -2,6 +2,7 @@
 mod apps;
 mod ask;
 mod commands;
+mod live;
 mod router;
 mod setup;
 mod update;
@@ -32,7 +33,7 @@ fn recognizer(
 ) -> highdive_voice::Result<(highdive_voice::Recognizer, Option<String>, Warm)> {
     let settings = highdive_core::voice_settings()?;
     if live && settings.model.is_empty() {
-        return Err("choose a speech model in Settings → Voice".into());
+        return Err("choose a speech model in Settings → Voice and microphone".into());
     }
     let language = settings.language().code;
     if settings.model == "deepgram-flux" {
@@ -74,11 +75,12 @@ fn recognizer(
             Box::new(|| {}),
         ));
     }
-    let (model, whisper) = (settings.model, settings.whisper_model);
-    let load = move || match model.as_str() {
-        "whisper" => highdive_voice::Recognizer::whisper(&whisper, &language),
-        _ => highdive_voice::Recognizer::configured(&model, &language),
-    };
+    // Said when listening starts, not at the first words: the engine of this setting is gone.
+    if matches!(settings.model.as_str(), "tiny" | "small" | "medium") {
+        return Err(highdive_voice::RETIRED.into());
+    }
+    let (model, whisper, gguf) = (settings.model, settings.whisper_model, settings.gguf_model);
+    let load = move || highdive_voice::Recognizer::local(&model, &whisper, &gguf, &language);
     if !live {
         return Ok((load()?, settings.talk_hotkey, Box::new(|| {})));
     }
@@ -119,7 +121,7 @@ fn talk_keys(
         }
         Err(err) => {
             return Err(format!(
-                "push-to-talk key unavailable ({err}); check the shortcut in Settings → Voice"
+                "push-to-talk key unavailable ({err}); check it in Settings → Keyboard shortcuts"
             )
             .into());
         }
@@ -134,7 +136,9 @@ fn talk_keys(
             let _ = edges.send(edge);
         })
         .map_err(|err| {
-            format!("push-to-talk key unavailable ({err}); change the shortcut in Settings → Voice")
+            format!(
+                "push-to-talk key unavailable ({err}); change it in Settings → Keyboard shortcuts"
+            )
         })?;
         Ok(Some(highdive_core::start_key::start_key(keys)))
     }
@@ -404,14 +408,12 @@ fn main() -> ExitCode {
             .and_then(|rt| rt.block_on(highdive_agent::live::models()));
         return match listed {
             Ok(models) => {
-                for id in models.ids {
+                for id in &models.ids {
                     println!("{id}");
                 }
                 // The settings page shows this beside the list.
-                if models.unknown {
-                    eprintln!(
-                        "highdive: models: The provider does not say which of these can see pictures and use tools."
-                    );
+                if let Some(note) = models.note() {
+                    eprintln!("highdive: models: {note}");
                 }
                 ExitCode::SUCCESS
             }
@@ -434,7 +436,6 @@ fn main() -> ExitCode {
         {
             setup::ocr(rest.first().and_then(|l| l.to_str()), json)
         }
-        [cmd, mode] if cmd == "setup" && mode == "library" => setup::library(json),
         [cmd, mode, action, rest @ ..]
             if cmd == "setup"
                 && mode == "update"
@@ -457,7 +458,7 @@ fn main() -> ExitCode {
         [cmd, mode, action, size]
             if cmd == "setup" && mode == "whisper" && action == "download" =>
         {
-            setup::whisper(size.to_str().unwrap_or_default(), json)
+            setup::whisper_download(size.to_str().unwrap_or_default(), json)
         }
         [cmd, mode, action, rest @ ..]
             if cmd == "setup"
@@ -469,7 +470,24 @@ fn main() -> ExitCode {
         }
         [cmd] if cmd == "bench" => highdive_bench::run(),
         [cmd, mode] if cmd == "bench" && mode == "replay" => highdive_bench::run(),
-        [cmd, mode] if cmd == "setup" && mode == "voice" => highdive_bench::recommend::run(),
+        [cmd, mode] if cmd == "setup" && mode == "live-check" => live::check(),
+        [cmd, mode] if cmd == "setup" && mode == "voice" => setup::try_model(None),
+        [cmd, mode, action, kind, model]
+            if cmd == "setup" && mode == "voice" && action == "try" =>
+        {
+            match model.to_str() {
+                Some(model) => setup::try_model(Some((kind.to_str().unwrap_or_default(), model))),
+                None => Err(highdive_voice::SpeechError::ModelPath.into()),
+            }
+        }
+        [cmd, mode, action, rest @ ..]
+            if cmd == "setup"
+                && mode == "voice"
+                && action == "found"
+                && (rest.is_empty() || rest == ["--json"]) =>
+        {
+            setup::found(!rest.is_empty())
+        }
         [cmd, mode, action, model, rest @ ..]
             if cmd == "setup" && mode == "voice" && action == "download" && rest.len() <= 1 =>
         {
@@ -487,6 +505,9 @@ fn main() -> ExitCode {
                 && rest.iter().all(|a| a == "--json-progress") =>
         {
             setup_screen()
+        }
+        [debug, cmd, rest @ ..] if debug == "debug" && cmd == "log" && rest.len() <= 1 => {
+            debug_log(rest.first().and_then(|a| a.to_str()))
         }
         [cmd, mode] if cmd == "setup" && mode == "codex" => {
             highdive_core::sign_in_to_codex().map_err(Into::into)
@@ -562,7 +583,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice download <tiny|small|medium|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup library | {own}listen | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice found [--json] | setup voice try <whisper|gguf> <model> | setup voice download <parakeet|engine|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup live-check | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }
@@ -572,6 +593,30 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// `debug log`: say whether it is on and where, or turn it on or off.
+fn debug_log(action: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let folder = highdive_core::debuglog::folder()?;
+    match action {
+        Some(on @ ("on" | "off")) => {
+            let on = (on == "on").to_string();
+            highdive_core::change_settings(&[("debug_log".into(), on)])?;
+        }
+        Some("path") => {
+            println!("{}", folder.display());
+            return Ok(());
+        }
+        None => {}
+        Some(_) => return Err("debug log takes on, off, path or nothing".into()),
+    }
+    let on = highdive_core::debug_log_on();
+    println!(
+        "The debug log is {}. Its files are debug-YYYY-MM-DD.jsonl in {}",
+        if on { "on" } else { "off" },
+        folder.display()
+    );
+    Ok(())
 }
 
 fn memory(clear: bool) -> io::Result<()> {

@@ -13,8 +13,13 @@ Item {
     readonly property bool ring: activeFocus && Window.window !== null && Window.window.byKeys === true
     signal opened
 
+    // What the name, the value and the hint have between the icon and the arrow.
+    readonly property real space: width - words.x - 38
+    // The value does not fit beside the name: it goes under it.
+    readonly property bool stacked: value !== "" && name.implicitWidth + 16 + shown.implicitWidth > space
+
     width: parent ? parent.width : 300
-    implicitHeight: hint !== "" ? 62 : 54
+    implicitHeight: Math.max(54, words.implicitHeight + 24)
     height: implicitHeight
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -44,22 +49,42 @@ Item {
         color: "#a9d2ff"
     }
 
+    // The name comes first; a value too long even for its own line is cut short.
     Column {
         id: words
         x: icon.visible ? 49 : 16
         anchors.verticalCenter: parent.verticalCenter
-        // The name comes first; the value takes what is left.
-        width: row.hint !== "" ? row.width - x - 40 - (shown.visible ? shown.implicitWidth + 12 : 0) : name.implicitWidth
+        width: row.space
         spacing: 3
 
-        Text {
-            id: name
-            width: Math.min(implicitWidth, row.width - words.x - 40)
-            text: row.title
-            color: "#f2f4f8"
-            font.pixelSize: 14
-            elide: Text.ElideRight
-            textFormat: Text.PlainText
+        Item {
+            width: parent.width
+            implicitHeight: row.stacked ? name.height + 3 + shown.height : Math.max(name.height, shown.height)
+
+            Text {
+                id: name
+                width: Math.min(implicitWidth, parent.width)
+                text: row.title
+                color: "#f2f4f8"
+                font.pixelSize: 14
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+            Text {
+                id: shown
+                visible: row.value !== ""
+                x: row.stacked ? 0 : parent.width - width
+                y: row.stacked ? name.height + 3 : 0
+                width: row.stacked ? parent.width : implicitWidth
+                // Words may take two lines; a model ID has nowhere to break and is elided.
+                wrapMode: row.stacked ? Text.Wrap : Text.NoWrap
+                maximumLineCount: 2
+                text: row.value
+                color: row.wanting ? "#ffbe6b" : "#8f96a4"
+                font.pixelSize: 14
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+            }
         }
         Text {
             visible: row.hint !== ""
@@ -67,22 +92,9 @@ Item {
             text: row.hint
             color: "#8f96a4"
             font.pixelSize: 12
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap
             textFormat: Text.PlainText
         }
-    }
-
-    Text {
-        id: shown
-        visible: row.value !== ""
-        x: arrow.x - 8 - width
-        anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(implicitWidth, arrow.x - 8 - words.x - name.width - 16)
-        text: row.value
-        color: row.wanting ? "#ffbe6b" : "#8f96a4"
-        font.pixelSize: 14
-        elide: Text.ElideRight
-        textFormat: Text.PlainText
     }
 
     Glyph {

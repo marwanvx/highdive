@@ -4,6 +4,8 @@ import QtQuick
 Column {
     id: section
     property string title
+    // A quiet mark beside the title, such as "New".
+    property string tag
     default property alias content: inner.data
 
     width: parent ? parent.width : 320
@@ -20,7 +22,28 @@ Column {
         elide: Text.ElideRight
         textFormat: Text.PlainText
         Accessible.role: Accessible.Heading
-        Accessible.name: section.title
+        Accessible.name: section.tag === "" ? section.title : section.title + ", " + section.tag
+
+        Rectangle {
+            visible: section.tag !== ""
+            x: parent.contentWidth + 8
+            anchors.verticalCenter: parent.verticalCenter
+            width: mark.implicitWidth + 12
+            height: mark.implicitHeight + 2
+            radius: height / 2
+            color: "transparent"
+            border.width: 1
+            border.color: "#8cc4ff"
+            Text {
+                id: mark
+                anchors.centerIn: parent
+                text: section.tag
+                color: "#8cc4ff"
+                font.pixelSize: 10
+                textFormat: Text.PlainText
+                Accessible.ignored: true
+            }
+        }
     }
 
     Rectangle {

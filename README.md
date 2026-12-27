@@ -38,7 +38,7 @@ Highdive is an open-source AI desktop assistant and computer use agent for Linux
 | Linux, GNOME on Wayland | Supported: GNOME 45 to 50, run on 50.1 |
 | Linux, X11 | Supported, with [limits](docs/COMPATIBILITY.md#native-x11) |
 | Linux, KDE and other Wayland desktops | Not yet |
-| Windows 10 and 11 | [Untested preview](docs/COMPATIBILITY.md#windows) |
+| Windows 10 and 11 | [Preview](docs/COMPATIBILITY.md#windows) |
 | macOS | Not supported |
 
 ## Install
@@ -55,7 +55,7 @@ Then start **Highdive** from your apps. A short guide has a button for each step
 
 On **GNOME Wayland**, that includes logging out and back in once, so that GNOME loads Highdive's extension: press **Log out…** in the guide, log in and start Highdive again. Then press **Allow…**, allow the screen, pointer and keyboard in the system dialog, and let it be remembered.
 
-### Windows (untested preview)
+### Windows (preview)
 
 Run the `setup.exe` from the [latest release](https://github.com/marwanvx/highdive/releases/latest). It is not signed, so Windows warns about it: see [Highdive on Windows](docs/USING.md#windows).
 
@@ -107,7 +107,7 @@ For another Ubuntu version or distribution.
 3. Click the keyboard button on the bar, type `Type hello in this empty document and check the text. Leave it unsaved.` and press Enter.
 4. Before a risky action the bar asks **Allow this?** Check what it names before you click **Allow**.
 
-API use has no daily limit by default. You can set one in Settings → AI; read [what it covers](docs/CONFIGURATION.md#provider-and-spending) before you rely on it.
+API use has no daily limit by default. You can set one in Settings, under Safety; read [what it covers](docs/CONFIGURATION.md#provider-and-spending) before you rely on it.
 
 ## Good to know
 

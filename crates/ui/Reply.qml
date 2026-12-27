@@ -36,6 +36,8 @@ Window {
     property bool bad: false
     // It waits for an answer, so it does not leave by itself.
     property bool stays: false
+    // Said while the task goes on: the task's next steps do not take it away.
+    property bool answer: false
     property bool open: false
     property int spoken: 0
     property int wiped: 0
@@ -66,13 +68,14 @@ Window {
         return null
     }
 
-    function say(words, wrong, waits) {
+    function say(words, wrong, waits, during) {
         leave.stop()
         gone.stop()
         voice.stop()
         if (words.trim() === "") { open = false; return }
         bad = wrong === true
         stays = waits === true
+        answer = during === true
         text = words.trim()
         spoken = 0
         wiped = 0

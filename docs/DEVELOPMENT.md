@@ -16,7 +16,7 @@ cargo build --locked -p highdive-cli -p highdive-ui
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-node --test crates/ui/tests/settings-readiness.test.cjs
+node --test crates/ui/tests/settings-readiness.test.cjs crates/ui/tests/pill.test.cjs
 gjs -m gnome-extension/test.js
 ```
 
@@ -172,6 +172,10 @@ env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$n/home" XDG_DATA_HOME="$n/data" XD
 
 The Shell's output is in `$n/shell.log`. It still sees the system bus.
 
+## Debug log
+
+[Testers' log](PRIVACY.md#debug-log) of what happened, one JSON object per line with a `time` (UTC) and an `event`. Code adds to it through `highdive_core::debuglog::record`, which takes only fixed words, numbers and checked IDs: keep it that way, and never add a field that takes a message.
+
 ## Timing trace
 
 `highdive timing` (`./run timing`) shows where the latest agent task spent its time. The daemon keeps the last 1,024 milestones of that task in memory, says how many it dropped, and also prints each one to its standard error. Read it before starting another task or restarting the daemon. It holds milliseconds since dispatch, the round number and fixed labels, plus the engine and model names and one line per model reply (milliseconds, token counts, actions; `?` where the engine does not say). A `tool_error` or `runtime_failed` label carries the error's first line without quoted text, paths, addresses or non-ASCII text; none for tools that read content. No arguments, page content or reply text.
@@ -201,7 +205,7 @@ A running daemon is reused even after you rebuild. Quit the bar and its daemon b
 
 ## Replay benchmark
 
-`highdive bench` (or `bench replay`) runs two computer-made [English clips](../crates/voice/tests/fixtures/README.md) through the speech gate and router against a fake desktop: no microphone, desktop or network. With the English Moonshine model installed it also scores transcripts; otherwise it uses recorded results and says accuracy is unavailable. It is unpaced, so it does not predict live latency. A running daemon receives the timelines.
+`highdive bench` (or `bench replay`) runs two computer-made [English clips](../crates/voice/tests/fixtures/README.md) through the speech gate and router against a fake desktop: no microphone, desktop or network. With a local speech model chosen it also scores transcripts; otherwise it uses recorded results and says accuracy is unavailable. It is unpaced, so it does not predict live latency. A running daemon receives the timelines.
 
 CI checks the stage times against [budgets.rs](../crates/bench/src/budgets.rs); a median more than 20% over fails:
 
@@ -213,7 +217,7 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 
 - **Ubuntu**: script tests, format, clippy, `cargo test`, replay budgets.
 - **X11**: the X11 suites above.
-- **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, Moonshine transcription of a file). Not a packaged install, microphone or desktop test.
+- **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, whisper.cpp transcription of a file). Not a packaged install, microphone or desktop test.
 
 Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the build setup changed, to save a build cache for later pull requests. Only `main` saves caches.
 

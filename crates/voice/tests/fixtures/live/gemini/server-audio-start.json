@@ -1,0 +1,5 @@
+{
+    "event_type": "output.audio.start",
+    "stream_id": "out_0",
+    "mime_type": "audio/pcm;rate=24000"
+}

@@ -4,6 +4,34 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-27
+
+- Talk to Highdive live with Gemini Live or GPT-Live, and interrupt it whenever you want. Off until you turn it on, and paid per minute with your own key.
+- Live can do small things right away, and works on long tasks while you keep talking.
+- Live conversation is new and not yet tested with real accounts, so tell us what breaks.
+- Moonshine is gone, as it got too many words wrong. If you used it, choose a speech model again in **Settings → Voice and microphone**.
+- Highdive uses the speech models other apps already put on your computer, such as Handy, Buzz or Vibe.
+- No speech model yet? It suggests one to download and tries it on your computer first.
+- Words now appear while you speak only with Deepgram.
+- Ask a question while a task is running and get the answer without stopping it.
+- Highdive has its own orange pointer, so you can see where it is working. GNOME on Wayland needs the updated extension.
+- The "Teach me" switch is gone. Ask to be shown how to do something and Highdive points it out.
+- Settings are easier to find your way in, and you can change the model from the first page.
+- Highdive remembers the conversation for 2 hours, up from 15 minutes, also after a stop or a lost connection.
+- Stopping to think no longer sends half a sentence.
+- Replies no longer go missing.
+- Your messages can be longer, up to 8000 characters, and keep their line breaks.
+- The bar is smaller, no longer stretches, and says **Waiting for you** when only you can go on.
+- On Windows, Highdive tells you when a permission window, an administrator window or the lock screen is blocking it.
+- On Windows, the bar's log no longer fills with harmless clipboard warnings from Qt.
+- Tasks scroll at a normal speed: one scroll step now moves most of a page.
+- Turn on **Record problems** in Settings to make a file you can send us when something goes wrong. It never holds what you said, typed or had on screen.
+- Drawings are in the right place on scaled screens on X11 and Windows.
+- The model list says which models it leaves out and why.
+- Opening Settings again brings back a minimized window.
+- The bar no longer stays plain until a restart after a moment of heavy load.
+- Turning off the GNOME extension no longer leaves anything running.
+
 ## [0.2.2] - 2026-12-26
 
 - Tasks finish sooner: an action and its closing answer now come in one reply of the AI model.

@@ -43,7 +43,7 @@ What a daily limit covers:
 | `compatible` | pick one | `HIGHDIVE_COMPATIBLE_API_KEY` | Chat completions at `base_url` + `/chat/completions` |
 | `compatible-anthropic` | pick one | `HIGHDIVE_ANTHROPIC_COMPATIBLE_API_KEY` | Anthropic Messages at `base_url` + `/v1/messages` |
 
-- The model must accept pictures and use tools. The model list leaves out those a provider says cannot, and says when a provider does not tell.
+- The model must accept pictures and use tools. The model list leaves out those a provider says cannot, says how many and why, and says when a provider does not tell. You can type the id of one that is not listed.
 - "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
 - A key saved in Settings goes only to the provider it was saved for, and a key for your own server only to that server (scheme, host and port). A key in a variable is not tied to an address: it goes to whatever `base_url` says.
 - [OpenCode describes Go](https://opencode.ai/v2/docs/console/go/) as made for coding agents and monitors its use. Check that your use is allowed before choosing it.
@@ -53,12 +53,12 @@ What a daily limit covers:
 | Key | Default | Values and effect |
 |---|---|---|
 | `approvals` | `"dangerous"` | `dangerous` asks before risky actions; `never` sends them at once and shows them. See [Safety](SAFETY.md). |
-| `teach_me` | `false` | Highdive points and explains but does not act. |
 | `custom_instructions` | `""` | Your own words on how to work and answer, sent with every conversation. At most 4000 characters. |
 | `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `update_automatically` | `true` | Look for a new release once a day and download it. You choose when to install it. A copy built from source never updates itself. |
 | `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
+| `debug_log` | `false` | Write what happened, without any content, to a file in the state folder. See [Privacy](PRIVACY.md#debug-log). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
 
@@ -66,12 +66,22 @@ What a daily limit covers:
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `voice_model` | `""` | `""` (off), `tiny`, `small`, `medium`, `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). No `small` model is published, so `small` loads the nearest size. Medium is English only. |
+| `voice_model` | `""` | `""` (off), `gguf` (the model in `gguf_model`), `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). `tiny`, `small` and `medium` still load, but the engine they named is gone: the microphone does not start until you choose a model again. |
 | `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
+| `gguf_model` | `""` | Absolute path of the `.gguf` speech model that `voice_model = "gguf"` runs. |
 | `voice_activation` | `"hands-free"` | No effect. `hands-free` or `push-to-talk` are accepted so that older files load. |
 | `talk_hotkey` | `"Super+Alt+Space"` | Hold to talk; always available beside the microphone button. |
 | `spoken_replies` | `true` | Speak replies when a voice is installed. |
+
+Live conversation:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `live_model` | `""` | `""` (off), `gemini-live-1`, `gpt-live-1.2` or `gemini-live-duplex-1`. It uses the Gemini or OpenAI key saved under Model, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
+| `live_screen` | `false` | Show the model the focused window while talking (Gemini models only). |
+
+`highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.
 
 ### Appearance
 
@@ -103,18 +113,20 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
 | `setup controls [on\|off]` | Turn the desktop's accessibility support on or off, so that apps list their buttons and share their text. Without a word: print which it is. |
 | `forget-keys` | Windows only: delete every saved key. The uninstaller uses it. |
-| `setup voice` | Benchmark the installed English Moonshine models and recommend one. |
-| `setup voice download <tiny\|medium\|tts> [language]` | Download a Moonshine model or a reply voice. |
+| `setup voice` | Try the chosen local speech model on a bundled clip. |
+| `setup voice try <whisper\|gguf> <model>` | Try this model without choosing it: `<model>` is a path, or a Whisper size. |
+| `setup voice found [--json]` | List the speech models already on this computer. |
+| `setup voice download <parakeet\|engine\|tts> [language]` | Download Parakeet and transcribe.cpp, transcribe.cpp alone, or a reply voice. |
 | `setup voice languages [--json]` | List voice languages and what is installed. |
-| `setup library` | Install the Moonshine library. |
 | `setup whisper download <size>` | Download a Whisper model, or with `program` in place of a size, the Whisper program. |
 | `setup ocr download [language]` | Download screen-text data for a language and English. |
 | `models` | Ask the chosen provider for its models. |
+| `debug log [on\|off\|path]` | Turn the [debug log](PRIVACY.md#debug-log) on or off, or print its folder. Without a word: say whether it is on, and where. |
 | `memory [clear]` | List what is remembered, or delete all of it. |
 | `setup update check [--json]`, `setup update download`, `setup update install` | Look for a new release, download it, install it. |
 | `timing` | List the steps of the latest request with times. |
 
-Models, voices and OCR data are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and `debug` commands are in [Development](DEVELOPMENT.md).
+Models, voices and OCR data are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and the other `debug` commands are in [Development](DEVELOPMENT.md).
 
 ## Environment variables
 
@@ -124,7 +136,7 @@ The background service and the voice listener read these, so set them where you 
 |---|---|
 | The key variables of [providers](#providers) | API key, used when the keyring has none. |
 | `HIGHDIVE_TIME_FACTOR` | `1` to `4`. Stretches desktop time limits on a slow machine instead of measuring. |
-| `HIGHDIVE_MOONSHINE_LIB` | Absolute path of your own `libmoonshine.so`. |
+| `HIGHDIVE_TRANSCRIBE_LIB` | Absolute path of your own transcribe.cpp 0.6.0 library. |
 | `HIGHDIVE_WHISPER_CLI` | Your own `whisper-cli` program. |
 | `HIGHDIVE_WHISPER_MODEL` | Whisper model file, overriding `whisper_model`. |
 
@@ -136,11 +148,11 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 |---|---|
 | `~/.config/highdive/config.toml` | Settings. |
 | `~/.local/state/highdive/remote-desktop.token` | Saved GNOME screen and input grant. |
+| `~/.local/state/highdive/debug-*.jsonl` | The [debug log](PRIVACY.md#debug-log), while it is on. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
 | `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
-| `~/.cache/highdive/` | Whisper models, reply voices and screen-text data. |
-| `~/.cache/moonshine_voice/` | Moonshine models. |
-| `~/.local/share/highdive/` | Moonshine library and Whisper program. |
+| `~/.cache/highdive/` | Speech models, reply voices and screen-text data. |
+| `~/.local/share/highdive/` | transcribe.cpp and the Whisper program. |
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
 | System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If your login does not unlock that keyring, your desktop asks for its password when Highdive first needs a key. |
 
@@ -151,8 +163,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, and downloaded speech and screen-text files. |
-| `%LOCALAPPDATA%\moonshine_voice\` | Moonshine models. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech and screen-text files. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 
 The control channel there is a named pipe. [Privacy](PRIVACY.md) says what leaves your computer.

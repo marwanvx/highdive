@@ -4,7 +4,6 @@ use crate::{Result, SpeechError};
 use ::windows::{
     Security::Authorization::AppCapabilityAccess::{AppCapability, AppCapabilityAccessStatus},
     Win32::{
-        Globalization::{CP_ACP, CP_UTF8, GetACP, WC_NO_BEST_FIT_CHARS, WideCharToMultiByte},
         Storage::FileSystem::GetShortPathNameW,
         System::{
             Com::CoTaskMemFree,
@@ -17,10 +16,10 @@ use ::windows::{
             FOLDERID_CommonPrograms, FOLDERID_Programs, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
         },
     },
-    core::{BOOL, GUID, HSTRING, PCSTR, PCWSTR, w},
+    core::{GUID, HSTRING, PCWSTR, w},
 };
 use std::{
-    ffi::{CString, OsString},
+    ffi::OsString,
     os::windows::{ffi::OsStrExt, ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
@@ -118,72 +117,9 @@ pub(crate) fn microphone_blocked() -> bool {
         })
 }
 
-/// A path for a library that takes `char*` and reads it in the system's code page, as Moonshine
-/// does: the path itself when the code page can write it, else its short (8.3) name.
-pub(crate) fn narrow_path(path: &Path) -> Result<CString> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    if let Some(narrow) = narrow(&wide) {
-        return Ok(CString::new(narrow)?);
-    }
-    let short = short_path(path).and_then(|short| {
-        let wide: Vec<u16> = short.as_os_str().encode_wide().collect();
-        narrow(&wide)
-    });
-    match short {
-        Some(narrow) => Ok(CString::new(narrow)?),
-        // Short names can be turned off for a drive.
-        None => Err(SpeechError::ModelPath.into()),
-    }
-}
-
-/// `wide` in the system's code page, or None when some character has no place in it.
-fn narrow(wide: &[u16]) -> Option<Vec<u8>> {
-    // SAFETY: takes nothing and only reads a system setting.
-    if unsafe { GetACP() } == CP_UTF8 {
-        return String::from_utf16(wide).ok().map(String::into_bytes);
-    }
-    let mut out = vec![0; wide.len() * 4 + 1];
-    let mut lossy = BOOL(0);
-    // SAFETY: both slices carry their lengths, and `lossy` outlives the call.
-    let length = unsafe {
-        WideCharToMultiByte(
-            CP_ACP,
-            WC_NO_BEST_FIT_CHARS,
-            wide,
-            Some(&mut out),
-            PCSTR::null(),
-            Some(&mut lossy),
-        )
-    };
-    if length <= 0 || lossy.as_bool() {
-        return None;
-    }
-    out.truncate(length as usize);
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_path_in_any_language_reaches_a_narrow_library() {
-        let dir = tempfile::tempdir().unwrap();
-        for name in [
-            "plain",
-            "Jos\u{e9} M\u{fc}ller",
-            "\u{645}\u{631}\u{648}\u{627}\u{646} \u{65e5}\u{672c}",
-        ] {
-            let folder = dir.path().join(name);
-            std::fs::create_dir(&folder).unwrap();
-            let file = folder.join("tokenizer.bin");
-            std::fs::write(&file, name).unwrap();
-            let narrow = narrow_path(&file).unwrap();
-            // What the C++ runtime does with it: read the bytes in the system's code page.
-            let back = widen(narrow.as_bytes());
-            assert_eq!(std::fs::read_to_string(back).unwrap(), name);
-        }
-    }
 
     #[test]
     fn whisper_gets_an_ascii_name_whatever_the_folder_is_called() {
@@ -197,15 +133,5 @@ mod tests {
             assert!(ascii.is_ascii(), "{ascii}");
             assert_eq!(std::fs::read_to_string(folder.join(ascii)).unwrap(), name);
         }
-    }
-
-    fn widen(bytes: &[u8]) -> PathBuf {
-        use ::windows::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
-        let mut wide = vec![0; bytes.len() + 1];
-        // SAFETY: both slices carry their lengths.
-        let length =
-            unsafe { MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, bytes, Some(&mut wide)) };
-        assert!(length > 0);
-        OsString::from_wide(&wide[..length as usize]).into()
     }
 }

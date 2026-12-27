@@ -4,7 +4,7 @@
 //! only the catalogue registered as dynamic tools, and anything else the model reaches
 //! for is refused and cancels the turn. MCP servers from the user's config are switched off
 //! on the app-server itself (a thread cannot), and the refusal below is the second layer.
-use super::{EngineError, Image, ToolHost, ToolSpec};
+use super::{EngineError, Image, STEERED, ToolHost, ToolSpec};
 use crate::recording::Recording;
 use crate::task::{Phase, Reply};
 use serde_json::{Value, json};
@@ -609,6 +609,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
     /// Add what the user said meanwhile to the running turn. The model reads it with the result of
     /// the call that is being answered. False when this CLI does not take it.
     async fn steer(&mut self, turn: &str, text: &str, recordings: &[Recording]) -> bool {
+        let text = format!("{STEERED}\n{text}");
         let mut input = vec![json!({"type": "text", "text": text, "text_elements": []})];
         input.extend((recordings.iter()).map(|r| json!({"type": "audio", "url": r.data_url()})));
         let params = json!({"threadId": self.thread, "expectedTurnId": turn, "input": input});
@@ -722,6 +723,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                 }
                 if method == "item/completed" && kind == "agentMessage" {
                     *reply = p["item"]["text"].as_str().unwrap_or_default().to_owned();
+                    host.said(reply);
                 }
             }
             ("turn/completed", None) if ours => {
@@ -818,11 +820,16 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                     },
                 };
                 called |= msg["method"] == "item/tool/call";
+                let completed = msg["method"] == "turn/completed";
                 if let Some(done) = self
                     .handle(msg, &turn, &mut reply, host, &mut first_inbound, &mut meter)
                     .await?
                 {
                     meter.report(host);
+                    if completed && let Some(note) = host.carry_on(&done) {
+                        input = vec![json!({"type": "text", "text": note, "text_elements": []})];
+                        continue 'turn;
+                    }
                     return Ok(done);
                 }
             }

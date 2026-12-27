@@ -28,7 +28,18 @@ pub struct Supervisor(
     Arc<AtomicU64>,
     Arc<Mutex<Typed>>,
     Arc<Notify>,
+    Arc<Mutex<Look>>,
 );
+
+/// The newest filtered view of the desktop, kept only while a live session asks for one.
+#[derive(Debug, Default)]
+struct Look {
+    wanted: Option<Instant>,
+    picture: Option<(Instant, Arc<Vec<u8>>)>,
+}
+
+/// How long after a request a view is still wanted, and how old a given one may be.
+const LOOKING: Duration = Duration::from_secs(10);
 
 /// What the user types while a task runs.
 #[derive(Debug, Default)]
@@ -45,6 +56,32 @@ struct Typed {
 impl Supervisor {
     pub fn state(&self) -> State {
         *self.0.borrow()
+    }
+
+    fn look(&self) -> MutexGuard<'_, Look> {
+        self.4.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn want_view(&self) {
+        self.look().wanted = Some(Instant::now());
+    }
+
+    pub fn view_wanted(&self) -> bool {
+        self.look().wanted.is_some_and(|at| at.elapsed() < LOOKING)
+    }
+
+    /// A JPEG of what a provider would be shown: already filtered.
+    pub fn viewed(&self, jpeg: Vec<u8>) {
+        self.look().picture = Some((Instant::now(), Arc::new(jpeg)));
+    }
+
+    pub fn view(&self) -> Option<Arc<Vec<u8>>> {
+        let look = self.look();
+        let fresh = look
+            .picture
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < LOOKING);
+        fresh.map(|(_, jpeg)| jpeg.clone())
     }
 
     fn change(&self, from: State, to: State) {
@@ -106,7 +143,9 @@ impl Supervisor {
     /// Hand a correction to the running task; false when none takes it.
     pub fn steer(&self, text: &str) -> bool {
         let mut typed = self.typed();
-        typed.mail.as_mut().map(|m| m.push(text.into())).is_some()
+        // Past this many unread ones it waits its turn: a client cannot fill the memory.
+        let mail = typed.mail.as_mut().filter(|m| m.len() < 32);
+        mail.map(|m| m.push(text.into())).is_some()
     }
 
     pub fn has_steer(&self) -> bool {
@@ -192,6 +231,13 @@ impl Supervisor {
     async fn reached(&self, wanted: impl Fn(State) -> bool) {
         // An error means every sender is gone, and this holds one.
         let _ = self.0.subscribe().wait_for(|state| wanted(*state)).await;
+    }
+
+    /// Ready once the running task has something from the user to read.
+    pub async fn messaged(&self) {
+        while !self.has_steer() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Ready when a request is likely to follow (see [`Supervisor::expect`]).

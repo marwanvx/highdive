@@ -1,0 +1,4 @@
+{
+    "event_type": "interaction.cancelled",
+    "usage": {"total_input_tokens": 7}
+}

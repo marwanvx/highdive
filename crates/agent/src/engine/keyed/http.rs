@@ -206,6 +206,8 @@ pub(super) fn answer(status: u16, body: &str) -> io::Error {
     let kind = match status {
         401 | 403 => io::ErrorKind::PermissionDenied,
         502 | 503 | 529 => UNREACHABLE,
+        // Busy, broken for the moment or out of credit: nothing wrong with what was sent.
+        402 | 408 | 429 | 500..=599 => super::TRANSIENT,
         _ => io::ErrorKind::Other,
     };
     io::Error::new(
@@ -228,6 +230,14 @@ pub(super) fn hint(status: u16, code: &str, message: &str) -> &'static str {
             .any(|c| code.contains(c))
     {
         " (no credit left with this provider: add some or raise its limit)"
+    } else if matches!(status, 400 | 404)
+        && says(&[
+            "interactions api",
+            "not supported for generatecontent",
+            "not a chat model",
+        ])
+    {
+        " (this model does not work with Highdive: choose another model under Model in Settings)"
     } else if unsupported && says(&["image", "vision", "multimodal"]) {
         " (choose a model that can see pictures)"
     } else if unsupported && says(&["tool", "function call"]) {

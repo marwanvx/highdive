@@ -1,23 +1,23 @@
 // The daemon runs this code, and must survive an error output that nothing reads any more.
 #![cfg_attr(not(test), deny(clippy::print_stderr))]
+mod archive;
 mod confidence;
 mod flux;
+pub mod found;
 mod keyterms;
-pub mod library;
+pub mod live;
 mod mic;
 pub mod models;
-mod moonshine;
 mod record;
 mod resample;
 #[cfg(any(target_os = "linux", windows))]
 pub mod speech;
+pub mod transcribe;
 pub mod whisper;
 #[cfg(windows)]
 mod windows;
 use earshot::{Detector, FRAME_SIZE};
 use highdive_core::recording::Recording;
-use moonshine::Moonshine;
-use std::io::Write as _;
 #[cfg(test)]
 mod injection;
 #[cfg(test)]
@@ -56,6 +56,13 @@ const PRE_ROLL: usize = 31;
 /// anywhere at the second: whisper.rs refuses more than a minute.
 const SEGMENT: usize = 2812; // 45 s
 const SEGMENT_MAX: usize = 3437; // 55 s
+/// A local model gives no text while someone speaks, so a short utterance such as "stop" is also
+/// decoded this many quiet frames into its first pause, and that text is used if no voice follows.
+const EARLY: usize = 12; // 192 ms
+/// Utterances with less voice than this are short: decoding one twice costs little.
+const SHORT: Duration = Duration::from_millis(1500);
+/// What an old setting for the engine Highdive dropped says.
+pub const RETIRED: &str = "Highdive no longer uses Moonshine. Choose a speech model again in Settings → Voice and microphone";
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -138,7 +145,21 @@ pub enum Control {
 pub enum TalkFeedback {
     Push(bool),
     Level(u8),
-    TimedOut { through: Instant },
+    TimedOut {
+        through: Instant,
+    },
+    /// An utterance is over: a fixed word for why, and how long it was.
+    Ended {
+        why: &'static str,
+        ms: u64,
+    },
+}
+
+impl TalkFeedback {
+    fn ended(why: &'static str, frames: usize) -> Self {
+        let ms = frames as u64 * FRAME_TIME.as_millis() as u64;
+        Self::Ended { why, ms }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,8 +188,8 @@ impl std::fmt::Display for SpeechError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Consent => "Speech settings changed. Restart the microphone.",
-            Self::Key => "Deepgram rejected the key. Check Settings → Voice.",
-            Self::MissingKey => "Save a Deepgram key in Settings → Voice.",
+            Self::Key => "Deepgram rejected the key. Check Settings → Voice and microphone.",
+            Self::MissingKey => "Save a Deepgram key in Settings → Voice and microphone.",
             Self::Keyring => {
                 "Highdive could not read your Deepgram key: the system keyring is locked or not running. Unlock it, then try again."
             }
@@ -185,12 +206,12 @@ impl std::fmt::Display for SpeechError {
             }
             Self::NoWords => "I didn't hear any words.",
             Self::Runtime => {
-                "A speech library file is missing. Install the Microsoft Visual C++ Redistributable, or download the speech engine again in Settings → Voice."
+                "A speech library file is missing. Install the Microsoft Visual C++ Redistributable, or download the speech engine again in Settings → Voice and microphone."
             }
             Self::ModelPath => {
-                "The speech engine cannot open a file with these characters in its name or folder. Rename it, or choose another engine in Settings → Voice."
+                "The speech engine cannot open a file with these characters in its name or folder. Rename it, or choose another engine in Settings → Voice and microphone."
             }
-            Self::Decoder => "Speech recognition failed. Check Settings → Voice.",
+            Self::Decoder => "Speech recognition failed. Check Settings → Voice and microphone.",
         })
     }
 }
@@ -229,6 +250,8 @@ enum Kind {
     Audio,
     /// The utterance is over. Carries no audio.
     End,
+    /// The microphone has long been closed: a loaded model can be freed.
+    Idle,
 }
 
 struct Packet {
@@ -271,6 +294,8 @@ pub(crate) enum Input {
     /// Open microphone on or off.
     Open(bool),
     Cancel,
+    /// The microphone has been closed for a long while.
+    Idle,
 }
 
 /// How the producer ends utterances. `open` is the microphone's state at the start.
@@ -289,6 +314,8 @@ struct Turn {
     voiced: usize,
     quiet: usize,
     longest_pause: usize,
+    /// Frames for which the engine has said that this turn is over.
+    ended: usize,
 }
 
 fn produce(
@@ -328,6 +355,10 @@ fn produce(
                 }
                 continue;
             }
+            Input::Idle => {
+                send(Packet::marker(Kind::Idle, speech_end, number))?;
+                continue;
+            }
             Input::Cancel => {
                 if held {
                     held = false;
@@ -337,6 +368,9 @@ fn produce(
                             through: Instant::now(),
                         },
                     );
+                    if let Some(said) = &talking {
+                        tell(&mut feedback, TalkFeedback::ended("key_lost", said.frames));
+                    }
                     send(Packet {
                         gap: true,
                         talk_timed_out: true,
@@ -357,7 +391,8 @@ fn produce(
                     continue;
                 }
                 // Turning the microphone off sends what was being said.
-                if talking.take().is_some() {
+                if let Some(said) = talking.take() {
+                    tell(&mut feedback, TalkFeedback::ended("mic_off", said.frames));
                     tell(&mut feedback, TalkFeedback::Push(false));
                     send(Packet {
                         gap: std::mem::take(&mut gap),
@@ -391,7 +426,9 @@ fn produce(
                     send(Packet::marker(Kind::Press, speech_end, number))?;
                 } else {
                     if !discard_hold {
-                        talking = None;
+                        if let Some(said) = talking.take() {
+                            tell(&mut feedback, TalkFeedback::ended("released", said.frames));
+                        }
                         // Release ends the utterance now instead of after a pause.
                         send(Packet {
                             gap: std::mem::take(&mut gap),
@@ -434,7 +471,7 @@ fn produce(
                 // What the decoder thought of the words before this pause no longer holds.
                 if said.quiet > 4 {
                     said.longest_pause = said.longest_pause.max(said.quiet);
-                    turns.hints.set(number, turn::Tail::Unknown);
+                    turns.hints.set(number, turn::Tail::Unknown, false);
                 }
                 said.quiet = 0;
                 said.voiced += 1;
@@ -451,14 +488,26 @@ fn produce(
             })?;
             let capped = said.frames >= MAX_UTTERANCE_FRAMES;
             let paused = !held && {
-                let tail = turns.hints.get(number);
+                let (tail, ended) = turns.hints.get(number);
+                let waited =
+                    said.quiet >= turn::pause_frames(said.voiced, said.longest_pause, tail);
                 if turns.engine_ends {
-                    tail == turn::Tail::Ended || said.quiet >= turn::ENGINE_SILENT
+                    // An engine that hears no more words is right over a gate that hears noise.
+                    said.ended = if ended { said.ended + 1 } else { 0 };
+                    (ended && waited)
+                        || said.ended >= turn::UNFINISHED
+                        || said.quiet >= turn::ENGINE_SILENT
                 } else {
-                    said.quiet >= turn::pause_frames(said.voiced, said.longest_pause, tail)
+                    waited
                 }
             };
             if capped || paused {
+                let why = match (capped, turns.engine_ends) {
+                    (true, _) => "time_limit",
+                    (false, true) => "engine",
+                    (false, false) => "pause",
+                };
+                tell(&mut feedback, TalkFeedback::ended(why, said.frames));
                 tell(&mut feedback, TalkFeedback::Push(false));
                 send(Packet {
                     gap: std::mem::take(&mut gap),
@@ -564,12 +613,15 @@ trait Engine: Send {
     }
     /// Whether the utterances that begin from now are held on the talk key.
     fn hold(&mut self, _held: bool) {}
+    /// Free what can be loaded again at the next utterance.
+    fn release(&mut self) {}
     fn begin(&mut self) -> Result<Box<dyn Utterance + '_>>;
 }
 
 trait Utterance {
     fn feed(&mut self, audio: &[f32]) -> Result<()>;
-    /// What the decoder has so far: only lines it has already closed, often nothing.
+    /// The text of what was fed so far, or nothing when there is none yet. A local engine decodes
+    /// it all for this, so it is asked once, in the first pause of a short utterance.
     fn update(&mut self) -> Result<String>;
     fn finish(self: Box<Self>) -> Result<String>;
     /// The talk key went down during this utterance.
@@ -578,9 +630,42 @@ trait Utterance {
     fn recording(&mut self) -> Option<Recording> {
         None
     }
-    /// The engine heard the turn end (`Engine::ends_turns`).
-    fn ended(&self) -> bool {
-        false
+    /// The engine heard the turn end (`Engine::ends_turns`): how its words end. None again if
+    /// the speaker went on.
+    fn ended(&self) -> Option<turn::Tail> {
+        None
+    }
+}
+
+/// An engine that decodes a whole utterance at once.
+trait Decode {
+    fn decode(&mut self, samples: &[f32]) -> Result<String>;
+}
+
+struct Buffered<'a, D> {
+    engine: &'a mut D,
+    samples: Vec<f32>,
+}
+
+impl<'a, D> Buffered<'a, D> {
+    fn new(engine: &'a mut D) -> Self {
+        Self {
+            engine,
+            samples: Vec::new(),
+        }
+    }
+}
+
+impl<D: Decode> Utterance for Buffered<'_, D> {
+    fn feed(&mut self, audio: &[f32]) -> Result<()> {
+        self.samples.extend_from_slice(audio);
+        Ok(())
+    }
+    fn update(&mut self) -> Result<String> {
+        self.engine.decode(&self.samples)
+    }
+    fn finish(self: Box<Self>) -> Result<String> {
+        self.engine.decode(&self.samples)
     }
 }
 
@@ -590,6 +675,15 @@ fn join(mut text: String, more: &str) -> String {
     }
     text.push_str(more);
     text
+}
+
+/// Words spoken after an unfinished turn join it, except a control such as stop: that is its own.
+fn follow(earlier: String, more: &str) -> String {
+    if highdive_core::commands::reflex(more).is_some() {
+        more.to_owned()
+    } else {
+        join(earlier, more)
+    }
 }
 
 /// Keep what an engine returned; a failure is said once and marks the utterance lost.
@@ -619,58 +713,32 @@ fn feed(
 
 const FRAME_TIME: Duration = Duration::from_millis(16);
 
-fn update_due(count: usize, quiet: usize, lag: Duration, cost: Duration) -> bool {
-    let candidate = (quiet == 0 && count.is_multiple_of(64)) || matches!(quiet, 4 | 12 | 20);
-    candidate && lag < FRAME_TIME && cost * 2 + lag < FRAME_TIME * (PAUSE - quiet) as u32
-}
-
 type Partial = Box<dyn FnMut(&str, Instant) + Send>;
-
-const BENCHMARK_MODEL: &str = "medium";
-
-/// `HIGHDIVE_MOONSHINE_EN` overrides the model size for English only.
-fn moonshine_model(default: &str, language: &str) -> Result<String> {
-    if language != "en" {
-        return Ok(default.to_owned());
-    }
-    match std::env::var("HIGHDIVE_MOONSHINE_EN") {
-        Ok(name) => Ok(name),
-        Err(std::env::VarError::NotPresent) => Ok(default.to_owned()),
-        Err(std::env::VarError::NotUnicode(_)) => Err("invalid English model name".into()),
-    }
-}
 
 pub struct Recognizer {
     engine: Box<dyn Engine>,
-    decode_cost: Option<Duration>,
     partial: Option<Partial>,
     hints: turn::Hints,
 }
 
 impl Recognizer {
-    /// Reference English model for local benchmarks and fixtures only.
-    pub fn load() -> Result<Self> {
-        Self::configured(BENCHMARK_MODEL, "en")
+    /// The local model the settings name: `model` is `voice_model`.
+    pub fn local(model: &str, whisper: &str, gguf: &str, language: &str) -> Result<Self> {
+        match model {
+            "whisper" => Self::whisper(whisper, language),
+            "gguf" => Self::gguf(Path::new(gguf), language),
+            "" => Err(
+                "choose a speech model in Settings → Voice and microphone before starting the microphone".into(),
+            ),
+            _ => Err(RETIRED.into()),
+        }
     }
 
-    /// The saved model choice for `language`. A Moonshine size that is not published for the
-    /// language gives way to the nearest one that is (said once on stderr); a language with no
-    /// model at all is an error that names the languages that have one.
-    pub fn configured(model: &str, language: &str) -> Result<Self> {
-        let selected = moonshine_model(model, language)?;
-        if selected.is_empty() {
-            return Err(
-                "choose a speech model in Settings → Voice before starting the microphone".into(),
-            );
-        }
-        let (size, changed) = models::pick_size(language, &selected)?;
-        if changed {
-            let _ = writeln!(
-                std::io::stderr(),
-                "highdive: Moonshine has no {selected} model for '{language}'; using {size}"
-            );
-        }
-        Self::with_model(size, language)
+    /// A `.gguf` model through transcribe.cpp, loaded now.
+    pub fn gguf(model: &Path, language: &str) -> Result<Self> {
+        Ok(Self::around(Box::new(transcribe::Gguf::load(
+            model, language,
+        )?)))
     }
 
     /// Whisper with the user's `whisper_model`: a size setup downloads or the path of their own file.
@@ -683,16 +751,9 @@ impl Recognizer {
     fn around(engine: Box<dyn Engine>) -> Self {
         Self {
             engine,
-            decode_cost: None,
             partial: None,
             hints: Default::default(),
         }
-    }
-
-    /// Load exactly the Moonshine size `name` for `language`, ignoring the
-    /// `HIGHDIVE_MOONSHINE_EN` override. Benchmarks must not measure a different model.
-    pub fn with_model(name: &str, language: &str) -> Result<Self> {
-        Ok(Self::around(Box::new(Moonshine::load(name, language)?)))
     }
 
     /// Keeps each utterance as a recording for a model that hears: no words, so no partials.
@@ -717,25 +778,54 @@ impl Recognizer {
         if self.engine.cloud() && !matches!(mode, Mode::Microphone(_)) {
             return Err("cloud speech requires a live microphone".into());
         }
-        let paced = !matches!(mode, Mode::Offline);
         let turns = Turns {
             open,
             engine_ends: self.engine.ends_turns(),
             hints: self.hints.clone(),
         };
-        pipeline(inputs, mode, turns, |rx| self.decode(rx, paced, emit))
+        pipeline(inputs, mode, turns, |rx| self.decode(rx, emit))
     }
 
     fn decode(
         &mut self,
         rx: mpsc::Receiver<Option<Packet>>,
-        paced: bool,
         mut emit: impl FnMut(Final) -> Result<()>,
     ) -> Result<()> {
         let (cloud, ends_turns) = (self.engine.cloud(), self.engine.ends_turns());
-        let mut packets = rx.into_iter();
-
-        while let Some(Some(mut first)) = packets.next() {
+        // A turn whose words ask for more, with its voiced time and when to send it anyway. A
+        // decoder that gives no text before the turn is over cannot make the producer wait.
+        let mut waiting: Option<(Final, Duration, Instant)> = None;
+        loop {
+            let next = match &waiting {
+                Some((_, _, until)) => {
+                    match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if let Some((last, ..)) = waiting.take() {
+                                emit(last)?;
+                            }
+                            continue;
+                        }
+                        next => next.ok(),
+                    }
+                }
+                None => rx.recv().ok(),
+            };
+            let mut first = match next {
+                Some(Some(first)) => first,
+                // The end of the input, and nothing more is coming.
+                Some(None) => {
+                    if let Some((last, ..)) = waiting.take() {
+                        emit(last)?;
+                    }
+                    break;
+                }
+                // A producer that failed publishes nothing.
+                None => break,
+            };
+            if first.kind == Kind::Idle {
+                self.engine.release();
+                continue;
+            }
             // Local engines have nothing to open early, and a hold without speech has no text.
             if first.kind == Kind::End || (first.kind == Kind::Press && !cloud) {
                 continue;
@@ -748,9 +838,9 @@ impl Recognizer {
             if held {
                 // Connected while the user draws breath; no audio leaves before local speech detection.
                 let opened = Instant::now();
-                first = match packets.next() {
-                    Some(Some(p)) if p.kind == Kind::Audio => p,
-                    Some(Some(_)) => continue,
+                first = match rx.recv() {
+                    Ok(Some(p)) if p.kind == Kind::Audio => p,
+                    Ok(Some(_)) => continue,
                     _ => return Ok(()),
                 };
                 // The server may hang up on a silent connection.
@@ -760,27 +850,33 @@ impl Recognizer {
                     stream = lost(self.engine.begin(), &mut error);
                 }
             }
-            // A cold model has no safe estimate for a non-interruptible partial.
-            let mut cost = if paced && !cloud {
-                self.decode_cost.unwrap_or(FRAME_TIME * PAUSE as u32)
-            } else {
-                Duration::ZERO
-            };
-            let mut peak = Duration::ZERO;
             let mut speech_end = first.speech_end;
             let mut incomplete = first.gap;
             let mut timed_out = false;
             let mut voiced = FRAME_TIME * u32::from(first.voiced);
             feed(&mut stream, &first.frame, &mut error);
             let mut count = 1usize;
-            // The text of the parts of a long utterance already decoded.
+            // The text already decoded: the parts of a long utterance, and an unfinished turn.
             let mut earlier = String::new();
+            let mut until = None;
+            if let Some((last, spoken, deadline)) = waiting.take() {
+                earlier = last.text;
+                voiced += spoken;
+                until = Some(deadline);
+            }
+            let carried = earlier.len();
+            let mut eof = false;
+            // A short utterance's text from its first pause, while no voice has followed.
+            let mut early = None;
             loop {
-                let packet = match packets.next() {
-                    None => return Ok(()),
-                    Some(None) if cloud => return Ok(()),
-                    Some(None) => break,
-                    Some(Some(packet)) => packet,
+                let packet = match rx.recv() {
+                    Err(_) => return Ok(()),
+                    Ok(None) if cloud => return Ok(()),
+                    Ok(None) => {
+                        eof = true;
+                        break;
+                    }
+                    Ok(Some(packet)) => packet,
                 };
                 speech_end = packet.speech_end;
                 voiced += FRAME_TIME * u32::from(packet.voiced);
@@ -788,7 +884,7 @@ impl Recognizer {
                 let quiet = packet.quiet;
                 // A failed engine never says that the turn is over, and the user is still talking to it.
                 if ends_turns && error.is_some() {
-                    self.hints.set(packet.turn, turn::Tail::Ended);
+                    self.hints.set(packet.turn, turn::Tail::Unknown, true);
                 }
                 match packet.kind {
                     Kind::End => {
@@ -802,8 +898,12 @@ impl Recognizer {
                         }
                         continue;
                     }
+                    Kind::Idle => continue,
                     Kind::Audio if incomplete || error.is_some() => continue,
                     Kind::Audio => {}
+                }
+                if packet.voiced && early.take().is_some() {
+                    self.hints.set(packet.turn, turn::Tail::Unknown, false);
                 }
                 if !cloud && (count >= SEGMENT_MAX || (count >= SEGMENT && quiet >= 12)) {
                     if let Some(text) = stream.and_then(|s| lost(s.finish(), &mut error)) {
@@ -814,37 +914,34 @@ impl Recognizer {
                 }
                 feed(&mut stream, &packet.frame, &mut error);
                 count += 1;
-                if stream.as_ref().is_some_and(|s| s.ended()) {
-                    self.hints.set(packet.turn, turn::Tail::Ended);
+                if ends_turns && let Some(stream) = stream.as_ref().filter(|_| error.is_none()) {
+                    let ended = stream.ended();
+                    self.hints
+                        .set(packet.turn, ended.unwrap_or_default(), ended.is_some());
                 }
-                // Compare against this frame's deadline, not the last voiced frame.
-                let lag = if paced {
-                    (speech_end + FRAME_TIME * quiet as u32).elapsed()
-                } else {
-                    Duration::ZERO
-                };
-                // Flux updates only drain already-received text. Connection and
-                // finalization latency are unrelated to the cost of a partial.
+                // Flux updates only drain already-received text; a local model decodes for it.
                 let due = if cloud {
                     count.is_multiple_of(16)
                 } else {
-                    update_due(count, quiet, lag, cost)
+                    quiet == EARLY && !held && voiced < SHORT && early.is_none()
                 };
                 if error.is_none() && due {
-                    let started = Instant::now();
                     let heard = stream.as_mut().and_then(|s| lost(s.update(), &mut error));
                     if let Some(heard) = heard.filter(|t| !t.is_empty()) {
-                        let text = join(earlier.clone(), &heard);
+                        let text = if carried > 0 {
+                            follow(earlier.clone(), &heard)
+                        } else {
+                            join(earlier.clone(), &heard)
+                        };
                         if !ends_turns {
-                            self.hints.set(packet.turn, turn::tail(&text));
+                            self.hints.set(packet.turn, turn::tail(&text), false);
                         }
                         if let Some(partial) = &mut self.partial {
                             partial(&text, speech_end);
                         }
-                    }
-                    if paced {
-                        peak = peak.max(started.elapsed());
-                        cost = cost.max(peak);
+                        if !cloud {
+                            early = Some(heard);
+                        }
                     }
                 }
             }
@@ -855,6 +952,8 @@ impl Recognizer {
                 .and_then(|s| s.recording());
             let mut text = if incomplete || error.is_some() {
                 None
+            } else if let Some(early) = early {
+                Some(early)
             } else {
                 stream.and_then(|s| lost(s.finish(), &mut error))
             };
@@ -880,25 +979,46 @@ impl Recognizer {
                 })?;
                 continue;
             }
-            if paced && !cloud {
-                self.decode_cost = Some(peak.max(start.elapsed()));
-            }
-            let text = text.map(|t| join(earlier, &t)).filter(|t| !t.is_empty());
+            let added = text.as_deref().is_some_and(|t| !t.is_empty());
+            let text = text
+                .map(|t| {
+                    if carried > 0 {
+                        follow(earlier, &t)
+                    } else {
+                        join(earlier, &t)
+                    }
+                })
+                .filter(|t| !t.is_empty());
             if text.is_some() || recording.is_some() {
                 // There are no words to doubt in a recording.
                 let confident = text
                     .as_deref()
                     .is_none_or(|t| confidence::plausible(t, voiced));
-                emit(Final {
+                let text = text.unwrap_or_default();
+                let unfinished = !ends_turns
+                    && !held
+                    && !eof
+                    && confident
+                    && turn::tail(&text) == turn::Tail::Unfinished;
+                // Noise that added no words does not move the deadline.
+                let until = until
+                    .filter(|_| !added)
+                    .unwrap_or_else(|| speech_end + FRAME_TIME * turn::UNFINISHED as u32);
+                let last = Final {
                     error: None,
                     speech_end,
                     confident,
-                    text: text.unwrap_or_default(),
+                    text,
                     recording,
                     incomplete: false,
                     talk_timed_out: false,
                     latency: start.elapsed(),
-                })?;
+                };
+                if unfinished {
+                    waiting = Some((last, voiced, until));
+                } else {
+                    emit(last)?;
+                }
             }
         }
         Ok(())
@@ -944,16 +1064,26 @@ impl Recognizer {
         )
     }
 
-    pub fn installed() -> Result<bool> {
-        Self::has_model(&moonshine_model(BENCHMARK_MODEL, "en")?, "en")
-    }
-
-    pub fn has_model(name: &str, language: &str) -> Result<bool> {
-        if !models::moonshine_sizes(language).contains(&name) {
-            return Ok(false);
+    /// A short English sentence that comes with Highdive, through the loaded model: how long the
+    /// answer takes. It runs twice, as the first run also reads the model from disk.
+    pub fn try_clip(&mut self) -> Result<Duration> {
+        let mut audio = Vec::new();
+        for input in wav_frames(&include_bytes!("../tests/fixtures/en0.wav")[..])? {
+            if let Input::Frame(frame) = input? {
+                audio.extend(frame);
+            }
         }
-        let (library, model, _) = moonshine::paths(name, language)?;
-        Ok(models::file_size(&library)? > 0 && models::moonshine_ready(&model, name, language)?)
+        let mut took = Duration::ZERO;
+        for _ in 0..2 {
+            let start = Instant::now();
+            let mut stream = self.engine.begin()?;
+            stream.feed(&audio)?;
+            if stream.finish()?.is_empty() {
+                return Err("this model heard nothing in a test sentence".into());
+            }
+            took = start.elapsed();
+        }
+        Ok(took)
     }
 }
 
@@ -1035,6 +1165,10 @@ fn validate_format(spec: hound::WavSpec) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     struct Flaky {
         stage: &'static str,
@@ -1080,13 +1214,75 @@ mod tests {
         }
     }
 
+    /// Counts its decodes, and says "stop" each time.
+    struct Once(Arc<AtomicUsize>);
+
+    impl Engine for Once {
+        fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
+            Ok(Box::new(Buffered::new(self)))
+        }
+    }
+
+    impl Decode for Once {
+        fn decode(&mut self, _: &[f32]) -> Result<String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok("stop".into())
+        }
+    }
+
+    #[test]
+    fn a_short_stop_is_decoded_once_and_ends_at_the_command_wait() {
+        let decodes = Arc::new(AtomicUsize::new(0));
+        let mut engine = Recognizer::around(Box::new(Once(decodes.clone())));
+        let partials = Arc::new(AtomicUsize::new(0));
+        let heard = partials.clone();
+        engine.on_partial(move |text, _| {
+            assert_eq!(text, "stop");
+            heard.fetch_add(1, Ordering::SeqCst);
+        });
+        let silence = |_| Input::Frame([0.; FRAME_SIZE]);
+        // Past the 400 ms of a command after the clip, but short of the 1.1 s of unknown words.
+        let clip = &include_bytes!("../tests/fixtures/en0.wav")[..];
+        let frames: Vec<_> = wav_frames(clip)
+            .unwrap()
+            .map(Result::unwrap)
+            .chain((0..10).map(silence))
+            .collect();
+        let total = frames.len();
+        let consumed = Arc::new(AtomicUsize::new(0));
+        let count = consumed.clone();
+        let mut ended_at = None;
+        // Paced, so that the decoder's hint reaches the producer as it would from a microphone.
+        engine
+            .run(
+                frames.into_iter().map(move |frame| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    Ok(frame)
+                }),
+                Mode::Paced(Instant::now()),
+                true,
+                |result| {
+                    assert_eq!(result.text, "stop");
+                    ended_at = Some(consumed.load(Ordering::SeqCst));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            decodes.load(Ordering::SeqCst),
+            1,
+            "the early text was not reused"
+        );
+        assert_eq!(partials.load(Ordering::SeqCst), 1);
+        assert!(ended_at.unwrap() < total, "waited for the end of the input");
+    }
+
     #[test]
     fn an_engine_error_loses_that_utterance_and_listening_goes_on() {
         let clip = &include_bytes!("../tests/fixtures/en0.wav")[..];
         for stage in ["begin", "feed", "update", "finish"] {
             let mut engine = Recognizer {
                 engine: Box::new(Flaky { stage, began: 0 }),
-                decode_cost: None,
                 partial: None,
                 hints: Default::default(),
             };

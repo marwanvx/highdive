@@ -93,7 +93,7 @@ impl Refused {
 fn refused() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
-        "you did not allow it; choose another shortcut in Settings to be asked again",
+        "you did not allow it; choose another under Keyboard shortcuts in Settings to be asked again",
     )
 }
 

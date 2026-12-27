@@ -1,0 +1,5 @@
+{
+    "event_type": "output.audio.append",
+    "stream_id": "out_0",
+    "data": "AAA="
+}

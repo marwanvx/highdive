@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "The value 'invalid_tool_type_xyz' is not supported for 'type' at 'tools[0]'."
+  }
+}

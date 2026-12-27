@@ -92,7 +92,7 @@ A control that cannot be identified does not otherwise ask by itself.
 
 A memory outlives its task and returns to the model in later ones, so a page or file that talks the model into saving something could steer it for weeks. For this reason:
 
-- Every save, replacement and forget asks you, showing the text, in both approval modes and in Teach me. There is no background extraction, and a `script` cannot call the tool. A no does not end the task.
+- Every save, replacement and forget asks you, showing the text, in both approval modes. There is no background extraction, and a `script` cannot call the tool. A no does not end the task.
 - Memories go to the model quoted and marked as data that authorizes nothing. Approvals are decided by the code above, after the model: neither memories nor custom instructions can change them.
 - A text with nine or more digits (spaced or dashed too), or a run of 16 or more letters mixed with digits, is refused: cards, account, ID and phone numbers, and most keys. **This check cannot know a password made of words, a PIN or other short code, or that a fact is sensitive.** The model is told not to save those; read what you approve.
 
@@ -111,9 +111,12 @@ Known gap: `script` can read, but not change, Highdive's files, including `memor
 
 Content that its owner marks as sensitive (as password managers do) is refused. Unmarked secrets cannot be recognised. An approved read sends up to 16 KiB of the text to your provider.
 
-## Stop and Teach me
+## Live conversation
+
+A live model has four tools and nothing else: up to five on-screen steps (no points, no clipboard), handing a task to the chosen AI, stop, and a look at the screen. Its steps pass the same policy as any task. **A spoken or live "yes" never answers a question**: only a click or typing does. Whatever the microphone hears, from anyone in the room or a video, can ask the model for something; risky actions still ask, unless approvals are set to never. What the model sees and is told is data.
+
+## Stop
 
 The ways to stop are in [Using Highdive](USING.md#stopping-and-pausing). A partial transcript equal to stop, cancel or pause halts early, before you finish the sentence. **Stop cannot undo anything already sent.**
 
-**Teach me** refuses the agent's clicks, typing, launches, controls, clipboard writes and file changes, even with full access. Looking, drawing and reading local files still work, and clipboard reads follow the policy above.
 The code is in [action.rs](../crates/core/src/action.rs) and [risk.rs](../crates/core/src/risk.rs). What leaves your computer is in [Privacy](PRIVACY.md).

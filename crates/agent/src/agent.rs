@@ -8,7 +8,10 @@ use crate::{
     stream::run_batch,
     supervisor::State,
 };
-use highdive_core::task::{Phase, Reply};
+use highdive_core::{
+    engine::{ANSWER_SHOWN, EMPTY_REPLY},
+    task::{Phase, Reply},
+};
 use std::{io, time::SystemTime};
 
 /// A safety ceiling on actions and on model turns, far above ordinary work: what normally ends a
@@ -122,7 +125,15 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
         if let Some(note) = self.tools.begin_request(self.rounds) {
             request = format!("{request}\n{note}");
         }
+        let ran = self.run_rounds(request).await;
+        // However the rounds ended, the pointer of the task goes with them.
+        self.tools.release_marks().await;
+        ran
+    }
+
+    async fn run_rounds(&mut self, request: String) -> io::Result<Outcome> {
         let mut input = Input::Request(request);
+        let mut asked_again = false;
         // Reserve a metered final response after the last action.
         for round in 0..=self.rounds {
             if let Some(end) = interruption(self.tools.supervisor().state()) {
@@ -168,6 +179,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 return Ok(end.unwrap_or_else(|| Outcome::Paused(NO_ANSWER.into())));
             }
             let (mut results, batch) = turn?;
+            let answered = self.tools.reply_over();
             self.tools.phase(Phase::Reply(Reply {
                 actions: batch.actions,
                 looks: batch.looks,
@@ -183,8 +195,25 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
             }
             batch.keep_final_observation(&mut results);
             let Some(last) = results.last_mut() else {
-                self.tools.release_marks().await;
-                return Ok(self.tools.reply(self.engine.take_text()));
+                let text = self.engine.take_text();
+                // Go on after a reply that only answered what the user sent, and ask once more for
+                // one that says nothing at all.
+                let note = if answered {
+                    Some(ANSWER_SHOWN)
+                } else if text.is_empty()
+                    && self.engine.steerable()
+                    && !std::mem::replace(&mut asked_again, true)
+                {
+                    Some(EMPTY_REPLY)
+                } else {
+                    None
+                };
+                if let Some(note) = note.filter(|_| round < self.rounds) {
+                    self.engine.steer(note.into());
+                    input = Input::Results(Vec::new());
+                    continue;
+                }
+                return Ok(self.tools.reply(text));
             };
             if self.tools.limited || round == self.rounds {
                 self.engine.finish_turn(results);
@@ -199,6 +228,7 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                 self.tools.phase(Phase::Correction);
                 self.engine.hear(recordings);
                 self.engine.steer(text);
+                self.tools.answering = true;
             }
             input = Input::Results(results);
         }

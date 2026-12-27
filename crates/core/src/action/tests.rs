@@ -443,7 +443,7 @@ fn observing_is_reversible_but_still_scoped_and_stoppable() {
 }
 
 #[test]
-fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
+fn drawing_is_a_reversible_non_input_effect() {
     use crate::overlay::Shape;
     let draw = Effect::Display(Display::Annotate {
         shapes: vec![Shape::Circle {
@@ -475,55 +475,6 @@ fn drawing_is_a_reversible_non_input_effect_and_teach_me_refuses_every_act() {
         ),
         Blocked::Deny
     ));
-
-    // Teach me: looking and drawing run, everything else is refused even inside its own scope
-    // and even where approval or hand-back would otherwise apply.
-    let acts = [
-        Effect::Input(InputEvent::Click(Button::Left)),
-        Effect::Input(InputEvent::Text(Text {
-            text: "hi".into(),
-            sensitive: false,
-        })),
-        Effect::Open(Open::Url("https://example.com".into())),
-        Effect::Open(Open::Url("steam://run/440".into())),
-        Effect::Control(Control::VolumeUp),
-    ];
-    for effect in acts {
-        let target = if matches!(effect, Effect::Input(InputEvent::Click(_))) {
-            Target::Pointer
-        } else {
-            Target::Focused
-        };
-        let mut executor = Executor::new(target.clone(), effect.clone()).teach_me(true);
-        let denied = executor.execute(
-            Action {
-                target,
-                effect: effect.clone(),
-            },
-            |_| panic!("dispatched"),
-        );
-        assert!(matches!(denied, Err(Blocked::Deny)));
-    }
-    let teach = |effect: Effect| {
-        Executor::new(Target::Focused, effect.clone())
-            .teach_me(true)
-            .execute(action(effect), |_| ())
-    };
-    assert!(teach(Effect::Observe).is_ok());
-    assert!(teach(draw).is_ok());
-    let click = Effect::Input(InputEvent::Click(Button::Left));
-    assert!(
-        Executor::new(Target::Pointer, click.clone())
-            .execute_in(
-                Action {
-                    target: Target::Pointer,
-                    effect: click
-                },
-                Context::focused(1),
-                |_| ()
-            )
-            .is_ok()
-    );
 }
 
 #[test]

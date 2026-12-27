@@ -2,15 +2,14 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
-// Two pages: who answers ("providers"), and that one's connection, model and limits ("ai"). Nothing here claims a
-// connection that was not observed: models appear only after the provider really answered.
+// Three pages: the companies ("providers"), the chosen one's connection ("ai") and its models ("model"). Nothing here
+// claims a connection that was not observed: models appear only after the provider really answered.
 Column {
     id: root
     property var controller
     property string lastEngine: ""
 
     visible: ["ai", "providers", "model"].includes(controller.view)
-    readonly property Item modelItem: modelRow
     spacing: 22
 
     readonly property var cfg: controller.config
@@ -25,8 +24,8 @@ Column {
         && (!keySaved || controller.modelState === "error")
     readonly property bool connected: controller.chosen
         && (!usesKey || keySaved || controller.environmentKeyInBar || (custom && cfg.base_url !== ""))
-    // Codex says it works only by listing its models.
-    readonly property bool usable: connected && (usesKey ? !loading : controller.modelState === "ready")
+    // Codex says it works only by listing its models, and takes no other.
+    readonly property bool listShown: connected && (free || controller.modelState === "ready")
     readonly property bool codexMissing: (controller.modelsProblem || "").indexOf("codex not found") >= 0
     readonly property bool codexSignedOut: (controller.modelsProblem || "").indexOf("sign in to Codex") >= 0
     // `highdive setup codex`: Codex's own sign-in, which the user finishes in the browser.
@@ -63,7 +62,7 @@ Column {
     readonly property bool free: cfg.engine !== "codex"
     readonly property bool loading: connected && controller.modelsLoading
     // "" is the provider's own choice.
-    readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Default"), detail: controller.provider.model || qsTr("the provider chooses") }])
+    readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Recommended"), detail: controller.provider.model || qsTr("the provider chooses") }])
         .concat((cfg.model !== "" && !controller.models.includes(cfg.model) ? [cfg.model] : []).concat(controller.models)
             .map(id => ({ id: id, label: id, audio: controller.hears(cfg.engine, id) })))
 
@@ -76,7 +75,6 @@ Column {
         }
         codexField.text = controller.config.codex_path
         baseField.text = controller.config.base_url
-        capField.text = (Math.max(0, controller.config.daily_spend_cap_cents) / 100).toFixed(2)
     }
 
     function commitCodexPath() {
@@ -100,24 +98,6 @@ Column {
         }
         // A model belongs to one destination: changing the address clears it.
         controller.apply({ base_url: url, model: "" })
-    }
-
-    function commitCap() {
-        const raw = capField.text.trim()
-        if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
-            controller.showProblem(qsTr("The daily spend cap must be dollars and cents, such as 25 or 12.50."))
-            return
-        }
-        const cents = Math.round(Number(raw) * 100)
-        if (!isFinite(cents) || cents < 0 || cents > 9007199254740991) {
-            controller.showProblem(qsTr("The daily spend cap is too large."))
-            return
-        }
-        if (cents === controller.config.daily_spend_cap_cents) {
-            capField.text = (cents / 100).toFixed(2)
-            return
-        }
-        controller.apply({ daily_spend_cap_cents: String(cents) })
     }
 
     Connections {
@@ -165,7 +145,7 @@ Column {
             title: root.providerTitle
             hint: root.loading || root.controller.keyStateKind === "checking" ? qsTr("Connecting…")
                 : root.connected && root.controller.modelState === "ready" ? qsTr("Connected") : qsTr("Not connected")
-            value: qsTr("Change")
+            value: qsTr("Change provider")
             onOpened: root.controller.go("providers")
         }
 
@@ -214,7 +194,7 @@ Column {
 
     // What is still missing, or why the provider did not answer: one of them at a time.
     Notice {
-        visible: root.controller.view === "ai" && root.connected && root.controller.modelState === "error"
+        visible: ["ai", "model"].includes(root.controller.view) && root.connected && root.controller.modelState === "error"
         width: parent.width
         tone: "danger"
         title: root.modelsErrorTitle
@@ -245,36 +225,51 @@ Column {
         }
     }
 
-    Text {
-        visible: root.controller.view === "ai" && !root.loading && root.controller.chosen && !root.controller.setupComplete
+    Note {
+        visible: ["ai", "model"].includes(root.controller.view) && !root.loading && root.controller.chosen && !root.controller.setupComplete
             && root.controller.modelState !== "error"
-        x: 16
-        width: parent.width - 32
         text: root.controller.nextStep
         color: "#ffbe6b"
         font.pixelSize: 13
-        wrapMode: Text.Wrap
-        textFormat: Text.PlainText
     }
 
-    Text {
+    Note {
+        visible: root.controller.view === "model" && root.loading
+        text: qsTr("Checking which models %1 offers…").arg(root.providerTitle)
+    }
+
+    Note {
         visible: root.controller.view === "model" && root.controller.modelsNote !== ""
-        x: 16
-        width: parent.width - 32
         text: root.controller.modelsNote
-        color: "#8f96a4"
-        font.pixelSize: 12
-        wrapMode: Text.Wrap
-        textFormat: Text.PlainText
     }
 
     SettingsSection {
-        visible: root.controller.view === "model"
+        id: thinking
+        visible: root.controller.view === "model" && root.controller.tiers.length > 0
+        width: parent.width
+
+        SettingRow {
+            title: qsTr("Thinking")
+            hint: root.cfg.speed === "smarter" ? qsTr("Takes longer over each step.") : qsTr("Answers as soon as it can.")
+
+            Choice {
+                label: qsTr("Thinking")
+                value: root.cfg.speed
+                options: root.controller.tiers.map(id => ({ id: id, label: ({ faster: qsTr("Faster"), smarter: qsTr("Smarter") })[id] || id }))
+                onPicked: id => root.controller.apply({ speed: id })
+            }
+        }
+    }
+
+    SettingsSection {
+        visible: root.controller.view === "model" && root.listShown
         width: parent.width
 
         PickList {
             id: modelList
-            room: root.controller.room
+            // The way to another company stays in sight under a long list.
+            room: Math.max(160, root.controller.room - (thinking.visible ? thinking.height + root.spacing : 0)
+                - other.height - root.spacing)
             label: qsTr("Available models")
             searchLabel: root.free ? qsTr("Search, or type a model ID") : qsTr("Search")
             // Codex takes only what it listed.
@@ -286,57 +281,41 @@ Column {
         }
     }
 
+    // A model page that cannot list anything still leads somewhere.
     SettingsSection {
-        visible: root.controller.view === "ai" && root.usable
+        visible: root.controller.view === "model" && !root.loading && root.controller.keyStateKind !== "checking"
+            && (!root.listShown || root.controller.modelState === "error")
         width: parent.width
 
         NavRow {
-            id: modelRow
+            title: qsTr("AI provider and key")
+            value: root.providerTitle
+            onOpened: root.controller.go("ai")
+        }
+    }
+
+    SettingsSection {
+        id: other
+        visible: root.controller.view === "model"
+        width: parent.width
+
+        NavRow {
+            title: qsTr("Looking for another company's model?")
+            value: qsTr("Change provider")
+            onOpened: root.controller.go("providers")
+        }
+    }
+
+    SettingsSection {
+        visible: root.controller.view === "ai" && root.controller.chosen
+        width: parent.width
+
+        NavRow {
             title: qsTr("Model")
-            value: root.cfg.model === "" ? root.controller.needsModel ? qsTr("Choose one") : qsTr("Default")
+            value: root.cfg.model === "" ? root.controller.needsModel ? qsTr("Choose one") : qsTr("Recommended")
                 : root.cfg.model + (root.controller.hears(root.cfg.engine, root.cfg.model) ? qsTr(" · Audio") : "")
             wanting: root.controller.needsModel && root.cfg.model === ""
             onOpened: root.controller.go("model")
-        }
-
-        SettingRow {
-            visible: root.controller.tiers.length > 0
-            title: qsTr("Thinking")
-            hint: root.cfg.speed === "smarter" ? qsTr("Takes longer over each step.") : qsTr("Answers as soon as it can.")
-
-            Choice {
-                label: qsTr("Thinking")
-                value: root.cfg.speed
-                options: root.controller.tiers.map(id => ({ id: id, label: ({ faster: qsTr("Faster"), smarter: qsTr("Smarter") })[id] || id }))
-                onPicked: id => root.controller.apply({ speed: id })
-            }
-        }
-
-        SwitchRow {
-            visible: root.controller.capped
-            title: qsTr("Limit daily spending")
-            hint: checked ? "" : qsTr("Off: Highdive never stops you. Your provider bills what you use.")
-            checked: root.cfg.daily_spend_cap_cents >= 0
-            onToggled: root.controller.apply({ daily_spend_cap_cents: checked ? "-1" : "500" })
-        }
-
-        SettingRow {
-            visible: root.controller.capped && root.cfg.daily_spend_cap_cents >= 0
-            title: qsTr("Daily limit")
-            hint: root.cfg.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.")
-                : root.controller.provider.counted ? qsTr("Highdive stops for the day at this amount.")
-                : qsTr("Counts only requests whose cost %1 reports.").arg(root.providerTitle)
-            hintColor: root.cfg.daily_spend_cap_cents === 0 ? "#ffbe6b" : "#8f96a4"
-
-            Field {
-                id: capField
-                implicitWidth: 104
-                prefix: "$"
-                label: qsTr("Daily limit in US dollars")
-                placeholder: "5.00"
-                invalid: root.cfg.daily_spend_cap_cents === 0
-                onAccepted: root.commitCap()
-            }
         }
     }
 
@@ -349,6 +328,15 @@ Column {
         color: "#7d8593"
         font.pixelSize: 12
         lineHeight: 1.2
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+    }
+
+    component Note: Text {
+        x: 16
+        width: parent ? parent.width - 32 : 300
+        color: "#8f96a4"
+        font.pixelSize: 12
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
     }

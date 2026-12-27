@@ -147,7 +147,7 @@ impl<D: Desktop> Tools<D> {
             .skip(1)
             .any(|(_, c)| aims(c))
         {
-            footing.seen = self.baseline().await;
+            footing.seen = self.clean_sample().await;
         }
         let mut lines = Vec::with_capacity(total);
         let mut stopped = None;
@@ -237,13 +237,18 @@ impl<D: Desktop> Tools<D> {
     /// The view once an earlier input has had time to open something late.
     async fn settled(&mut self) -> Option<Image> {
         if let Some(at) = self.input_at {
+            // The clean sample waits this long itself for the pointer to leave.
+            let lead = match self.own_pointer {
+                Some(_) => crate::desktop::HIDE,
+                None => Duration::ZERO,
+            };
             tokio::select! {
                 biased;
                 _ = self.supervisor.stopped() => {}
-                _ = sleep_until(at + LATE) => {}
+                _ = sleep_until(at + LATE - lead) => {}
             }
         }
-        self.baseline().await
+        self.clean_sample().await
     }
 
     /// Before a replace that was not waited for falls back to the keyboard or pointer.

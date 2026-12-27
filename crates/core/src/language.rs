@@ -1,5 +1,5 @@
 //! The voice language: one setting that drives speech recognition, OCR, reflex phrases and the
-//! reply voice. Empty means automatic: the system locale, or English when nothing local serves it.
+//! reply voice. Empty means automatic: the system locale, or English when it is not in the catalog.
 use std::sync::LazyLock;
 
 const CATALOG: &str = include_str!("languages.tsv");
@@ -11,8 +11,8 @@ pub struct Language {
     pub name: &'static str,
     pub native: &'static str,
     pub tesseract: &'static str,
-    /// Moonshine publishes a streaming speech model for it.
-    pub moonshine: bool,
+    /// One of the 25 languages Parakeet TDT 0.6B v3 knows, the model Highdive suggests for them.
+    pub parakeet: bool,
 }
 
 pub fn languages() -> &'static [Language] {
@@ -27,7 +27,7 @@ pub fn languages() -> &'static [Language] {
                     name: f[1],
                     native: f[2],
                     tesseract: f[3],
-                    moonshine: f[4] == "y",
+                    parakeet: f[4] == "y",
                 }
             })
             .collect()
@@ -45,7 +45,7 @@ fn primary(locale: &str) -> Option<String> {
     let tag = tag.split(['.', '@', '_', '-']).next()?.to_lowercase();
     match tag.as_str() {
         "" | "c" | "posix" => None,
-        // Filipino locales are fil_PH; the catalog and Moonshine call the language Tagalog.
+        // Filipino locales are fil_PH; the catalog calls the language Tagalog.
         "fil" => Some("tl".into()),
         _ => Some(tag),
     }
@@ -121,11 +121,11 @@ pub struct Resolved {
     pub unserved: Option<String>,
 }
 
-pub fn resolve(setting: &str, model: &str) -> Resolved {
-    resolve_from(setting, model, system_language().as_deref())
+pub fn resolve(setting: &str) -> Resolved {
+    resolve_from(setting, system_language().as_deref())
 }
 
-pub fn resolve_from(setting: &str, model: &str, system: Option<&str>) -> Resolved {
+pub fn resolve_from(setting: &str, system: Option<&str>) -> Resolved {
     if find(setting).is_some() {
         return Resolved {
             code: setting.into(),
@@ -133,23 +133,16 @@ pub fn resolve_from(setting: &str, model: &str, system: Option<&str>) -> Resolve
             unserved: None,
         };
     }
-    let served = |l: &Language| match model {
-        // Only a model that is installed by choice can serve a language Moonshine lacks.
-        // A model that hears takes the voice itself, in whatever language it is.
-        // Flux serves the whole catalog.
-        "whisper" | "astra" | "deepgram-flux" | "" => true,
-        _ => l.moonshine,
-    };
     match system.and_then(find) {
-        Some(l) if served(l) => Resolved {
+        Some(l) => Resolved {
             code: l.code.into(),
             auto: true,
             unserved: None,
         },
-        _ => Resolved {
+        None => Resolved {
             code: "en".into(),
             auto: true,
-            unserved: system.filter(|s| *s != "en").map(str::to_owned),
+            unserved: system.map(str::to_owned),
         },
     }
 }
@@ -225,35 +218,16 @@ mod tests {
     }
 
     #[test]
-    fn automatic_follows_the_locale_only_where_something_local_serves_it() {
-        let code = |setting, model, system| resolve_from(setting, model, system).code;
-        assert_eq!(code("", "tiny", Some("es")), "es");
-        assert_eq!(
-            code("", "tiny", Some("ko")),
-            "en",
-            "no Moonshine model for Korean"
-        );
-        assert_eq!(
-            code("", "whisper", Some("ko")),
-            "ko",
-            "Whisper is multilingual"
-        );
-        assert_eq!(
-            code("", "", Some("ko")),
-            "ko",
-            "recognition is off: reflexes and OCR still follow"
-        );
-        assert_eq!(
-            code("", "deepgram-flux", Some("es")),
-            "es",
-            "Flux is multilingual"
-        );
-        assert_eq!(code("", "tiny", Some("xx")), "en", "unknown language");
-        assert_eq!(code("", "tiny", None), "en");
+    fn automatic_follows_the_locale_when_the_catalog_has_it() {
+        let code = |setting, system| resolve_from(setting, system).code;
+        assert_eq!(code("", Some("es")), "es");
+        assert_eq!(code("", Some("ko")), "ko");
+        assert_eq!(code("", Some("xx")), "en", "unknown language");
+        assert_eq!(code("", None), "en");
         // A choice is never overridden.
-        assert_eq!(code("ko", "tiny", Some("es")), "ko");
-        let r = resolve_from("", "tiny", Some("ko"));
-        assert!(r.auto && r.unserved.as_deref() == Some("ko"));
-        assert!(!resolve_from("de", "tiny", None).auto);
+        assert_eq!(code("ko", Some("es")), "ko");
+        let r = resolve_from("", Some("xx"));
+        assert!(r.auto && r.unserved.as_deref() == Some("xx"));
+        assert!(!resolve_from("de", None).auto);
     }
 }

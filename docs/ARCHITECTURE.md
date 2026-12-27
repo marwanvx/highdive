@@ -68,6 +68,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 
 | Choice | Reason | Rejected |
 |---|---|---|
+| `sonora` for echo removal | A Rust port of WebRTC's canceller: no C++ to build, AVX2 only if the CPU has it, BSD-3 | WebRTC's C++ processing module (needs a C++ toolchain); `aec3`; asking users to wear headphones |
 | `toml_edit` for saving settings | Keeps the user's comments, order and spacing | `toml`, which rewrites the file |
 | `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
 | `base64` | Encodes a picture for every request, far faster in a dev build than a loop of our own. `ureq` already brings it in | A loop of our own |
@@ -81,7 +82,8 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | `zbus` | One client for accessibility, the Shell extension, media and the keyring | A client crate per service |
 | `rhai` for `script` | Pure Rust with operation and size limits and no file, process or network access unless registered. `no_module` stops scripts loading files as code. `no_closure` because captured-variable chains have no size limit and overflow the stack | Lua (C, library set to strip), `rquickjs` and `boa` (larger), a shell or Python (whole system), WASM (needs a compiler) |
 | `windows` (Microsoft's own bindings, already needed by `cpal`), with `cc` in the Windows build scripts | Typed Win32 calls for known folders, Credential Manager, pipe security, job objects, the shell, the clipboard, Core Audio, the media session and speech voices; `cc` finds the SDK's resource compiler for the icon and version | `windows-sys` (no owned types); a crate per service, such as `keyring`; hand-written FFI declarations; a resource-compiler crate |
-| `flate2` for the Moonshine wheel | A minimal system may lack `unzip` and Python | Shelling out |
+| `flate2` for the speech engine archives | A minimal system may lack `unzip` and `tar` | Shelling out |
+| transcribe.cpp 0.6.0, official build downloaded on request, through its C API with `libloading` | Runs `.gguf` speech models (Parakeet and others), picks CPU code at run time, and Highdive starts without it | The `transcribe-cpp` crate: it builds the library with CMake and a C++ toolchain, or links a prebuilt one at build time, so the program could not start before the download. A Whisper library in process: loading is about 4 % of `whisper-cli`'s time |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
 | `Qt.labs.platform` for the tray icon | Qt's own StatusNotifierItem and Windows tray with their menus, without Qt Widgets; a runtime QML module, no new crate | `QSystemTrayIcon` (needs `QApplication`); our own StatusNotifierItem and menu over `zbus` (Linux only) |
 | Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |

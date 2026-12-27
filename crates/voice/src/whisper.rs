@@ -1,12 +1,12 @@
 //! Whisper through whisper.cpp's `whisper-cli`: where the program and the model come from, and
 //! the recognizer that runs it. Setup installs the official build beside a pinned model.
-use crate::{Engine, Result, Utterance, models};
+use crate::{Buffered, Decode, Engine, Result, Utterance, archive, found, models};
 use std::{
     env,
     ffi::{OsStr, OsString},
-    fs::{self, File},
-    io::{self, Cursor, Read, Write},
-    path::{Component, Path, PathBuf},
+    fs,
+    io::{Cursor, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -79,7 +79,7 @@ fn find(
         .map(|dir| dir.join(PROGRAM))
         .find(|p| p.is_file())
         .ok_or_else(|| {
-            "whisper-cli is not installed. Press Download in Settings → Voice, or install whisper.cpp so that whisper-cli is on PATH".into()
+            "whisper-cli is not installed. Press Download in Settings → Voice and microphone, or install whisper.cpp so that whisper-cli is on PATH".into()
         })
 }
 
@@ -113,10 +113,9 @@ pub fn check_model(setting: &str, language: &str) -> Result<()> {
     if !meta.is_file() {
         return Err(format!("{shown} is not a regular file").into());
     }
-    let mut magic = [0; 4];
-    // "ggml" as a little-endian word.
-    if File::open(&path)?.read_exact(&mut magic).is_err() || &magic != b"lmgg" {
-        return Err(format!("{shown} is not a whisper.cpp ggml model").into());
+    // A Parakeet file has the same first bytes, and whisper.cpp cannot run it.
+    if !matches!(found::identify(&path), Some(model) if !model.gguf) {
+        return Err(format!("{shown} is not a whisper.cpp Whisper model").into());
     }
     // Said here, where Settings shows it, not when the first words are lost.
     #[cfg(windows)]
@@ -148,9 +147,10 @@ pub fn download(size: &str, progress: &mut models::Progress) -> Result<usize> {
         archive = Some(dest);
     }
     let fetched = models::fetch_all(items, progress)?;
-    if let Some(archive) = archive {
-        install(&archive, &dir)?;
-        let _ = fs::remove_file(archive);
+    if let Some(file) = archive {
+        let programs = ["whisper-cli", "whisper-cli.exe"];
+        archive::install(&file, &dir, &programs, windows_member, |_| false)?;
+        let _ = fs::remove_file(file);
     } else if missing {
         return Err(format!(
             "whisper.cpp publishes no build for {}: install it so that whisper-cli is on PATH",
@@ -161,92 +161,11 @@ pub fn download(size: &str, progress: &mut models::Progress) -> Result<usize> {
     Ok(fetched)
 }
 
-/// Unpack beside `dir` and move into place whole, so a broken unpack is never picked up.
-fn install(archive: &Path, dir: &Path) -> Result<()> {
-    let part = dir.with_extension("part");
-    let _ = fs::remove_dir_all(&part);
-    fs::create_dir_all(&part)?;
-    if archive.extension().is_some_and(|x| x == "zip") {
-        crate::library::unpack(archive, &part, windows_member)?;
-    } else {
-        unpack(flate2::read::GzDecoder::new(File::open(archive)?), &part)?;
-    }
-    if !part.join("whisper-cli").is_file() && !part.join("whisper-cli.exe").is_file() {
-        return Err("the archive has no whisper-cli".into());
-    }
-    let _ = fs::remove_dir_all(dir);
-    fs::rename(part, dir)?;
-    Ok(())
-}
-
 /// `whisper-cli.exe` and the libraries beside it in the Windows zip's one folder, without it.
 fn windows_member(name: &str) -> Option<&str> {
     let (_, file) = name.split_once(['/', '\\'])?;
     let wanted = file == "whisper-cli.exe" || file.ends_with(".dll");
     (wanted && !file.contains(['/', '\\', ':'])).then_some(file)
-}
-
-/// A tar of one folder of files and links between them, unpacked into `dest` without the folder.
-/// Anything that could land or point elsewhere is an error.
-fn unpack(mut tar: impl Read, dest: &Path) -> Result<()> {
-    let text = |field: &[u8]| -> Result<String> {
-        let end = field.iter().position(|b| *b == 0).unwrap_or(field.len());
-        Ok(std::str::from_utf8(&field[..end])?.to_owned())
-    };
-    let plain = |path: &str| {
-        Path::new(path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-    };
-    loop {
-        let mut head = [0; 512];
-        tar.read_exact(&mut head)?;
-        if head.iter().all(|b| *b == 0) {
-            return Ok(());
-        }
-        let size = u64::from_str_radix(text(&head[124..136])?.trim(), 8)?;
-        let mut data = (&mut tar).take(size.next_multiple_of(512));
-        let name = text(&head[..100])?;
-        // ustar puts the front of a long path here; GNU tar leaves it empty.
-        let prefix = text(&head[345..500])?;
-        let kind = head[156];
-        let unsafe_member = || format!("unsafe member in the archive: {name}");
-        if !prefix.is_empty() || !plain(&name) {
-            return Err(unsafe_member().into());
-        }
-        let mut parts = Path::new(&name).components().skip(1);
-        let (file, deeper) = (parts.next(), parts.next());
-        match (kind, file) {
-            (b'5', None) | (b'g', _) => {}
-            (b'0' | 0, Some(file)) if deeper.is_none() => {
-                let mode = u32::from_str_radix(text(&head[100..108])?.trim(), 8)?;
-                let mut options = File::options();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                std::os::unix::fs::OpenOptionsExt::mode(
-                    &mut options,
-                    if mode & 0o111 == 0 { 0o644 } else { 0o755 },
-                );
-                // Windows has no such permission.
-                #[cfg(not(unix))]
-                let _ = mode;
-                let mut out = options.open(dest.join(file))?;
-                if io::copy(&mut (&mut data).take(size), &mut out)? != size {
-                    return Err("the archive is cut short".into());
-                }
-            }
-            #[cfg(unix)]
-            (b'2', Some(file)) if deeper.is_none() => {
-                let target = text(&head[157..257])?;
-                if target.contains('/') || !plain(&target) || target.is_empty() {
-                    return Err(unsafe_member().into());
-                }
-                std::os::unix::fs::symlink(target, dest.join(file))?;
-            }
-            _ => return Err(unsafe_member().into()),
-        }
-        io::copy(&mut data, &mut io::sink())?;
-    }
 }
 
 pub(super) struct Whisper {
@@ -284,33 +203,17 @@ fn multilingual(model: &Path, language: &str) -> Result<()> {
     Ok(())
 }
 
-struct Recording<'a> {
-    engine: &'a Whisper,
-    samples: Vec<i16>,
-}
-
 impl Engine for Whisper {
     fn begin(&mut self) -> Result<Box<dyn Utterance + '_>> {
-        Ok(Box::new(Recording {
-            engine: self,
-            samples: Vec::new(),
-        }))
+        Ok(Box::new(Buffered::new(self)))
     }
 }
 
-impl Utterance for Recording<'_> {
-    fn feed(&mut self, audio: &[f32]) -> Result<()> {
-        if self.samples.len() + audio.len() > 16000 * 60 {
+impl Decode for Whisper {
+    fn decode(&mut self, samples: &[f32]) -> Result<String> {
+        if samples.len() > 16000 * 60 {
             return Err("Whisper command exceeds one minute".into());
         }
-        self.samples
-            .extend(audio.iter().map(|x| (x * 32768.) as i16));
-        Ok(())
-    }
-    fn update(&mut self) -> Result<String> {
-        Ok(String::new())
-    }
-    fn finish(self: Box<Self>) -> Result<String> {
         let mut wav = Cursor::new(Vec::new());
         let mut writer = hound::WavWriter::new(
             &mut wav,
@@ -321,17 +224,17 @@ impl Utterance for Recording<'_> {
                 sample_format: hound::SampleFormat::Int,
             },
         )?;
-        for x in self.samples {
-            writer.write_sample(x)?;
+        for x in samples {
+            writer.write_sample((x * 32768.) as i16)?;
         }
         writer.finalize()?;
         // whisper.cpp reads WAV from stdin and writes plain text to stdout.
-        let mut command = Command::new(&self.engine.cli);
+        let mut command = Command::new(&self.cli);
         #[cfg(not(windows))]
-        command.arg("-m").arg(&self.engine.model);
+        command.arg("-m").arg(&self.model);
         #[cfg(windows)]
         {
-            let (folder, name) = crate::windows::ascii_file(&self.engine.model)?;
+            let (folder, name) = crate::windows::ascii_file(&self.model)?;
             command.current_dir(folder).args(["-m", &name]);
             crate::windows::with_our_libraries(crate::windows::hidden(&mut command))?;
         }
@@ -339,7 +242,7 @@ impl Utterance for Recording<'_> {
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get().min(4))
             .to_string();
-        command.args(["-l", &self.engine.language]).args([
+        command.args(["-l", &self.language]).args([
             "-t",
             threads.as_str(),
             "-bs",
@@ -457,6 +360,11 @@ fn the_program_is_the_override_then_the_installed_build_then_path() {
     }
 }
 
+#[cfg(test)]
+fn whisper_header(vocabulary: u32) -> Vec<u8> {
+    found::tests::ggml(vocabulary, 1500, 512, 6, 6)
+}
+
 #[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "uses Unix paths")]
 fn an_own_model_must_be_a_ggml_file_that_speaks_the_language() {
@@ -466,14 +374,21 @@ fn an_own_model_must_be_a_ggml_file_that_speaks_the_language() {
         fs::write(&file, bytes).unwrap();
         file.display().to_string()
     };
-    let good = write("ggml-mine.bin", b"lmgg....");
+    let good = write("ggml-mine.bin", &whisper_header(51865));
     check_model(&good, "es").unwrap();
     let error = |path: &str, language| check_model(path, language).unwrap_err().to_string();
     assert!(error("/nowhere/x.bin", "en").contains("no file"));
     assert!(error(&dir.path().display().to_string(), "en").contains("not a regular file"));
     assert!(error(&write("notes.txt", b"hello"), "en").contains("not a whisper.cpp"));
     assert!(error(&write("empty.bin", b""), "en").contains("not a whisper.cpp"));
-    let english = write("ggml-base.en-q5_1.bin", b"lmgg");
+    assert!(error(&write("cut.bin", b"lmgg"), "en").contains("not a whisper.cpp"));
+    // Parakeet's file starts like Whisper's.
+    let parakeet = write(
+        "ggml-parakeet.bin",
+        &found::tests::ggml(8192, 5000, 1024, 24, 1),
+    );
+    assert!(error(&parakeet, "en").contains("not a whisper.cpp"));
+    let english = write("ggml-base.en-q5_1.bin", &whisper_header(51864));
     check_model(&english, "en").unwrap();
     assert!(error(&english, "es").contains("English-only"));
     for size in ["tiny", "base", "small", "medium", "large-v3-turbo"] {
@@ -494,87 +409,5 @@ fn only_the_program_and_its_libraries_leave_the_windows_zip() {
         ("Release/C:evil.dll", None),
     ] {
         assert_eq!(windows_member(name), to, "{name}");
-    }
-}
-
-#[cfg(test)]
-mod archive {
-    use super::*;
-
-    fn member(name: &str, kind: u8, link: &str, data: &[u8]) -> Vec<u8> {
-        let mut head = vec![0; 512];
-        let put =
-            |head: &mut Vec<u8>, at: usize, v: &[u8]| head[at..at + v.len()].copy_from_slice(v);
-        put(&mut head, 0, name.as_bytes());
-        put(&mut head, 100, b"0000755\0");
-        put(&mut head, 124, format!("{:011o}\0", data.len()).as_bytes());
-        head[156] = kind;
-        put(&mut head, 157, link.as_bytes());
-        head.extend(data);
-        head.resize(512 + data.len().next_multiple_of(512), 0);
-        head
-    }
-
-    fn archive(dir: &Path, members: &[Vec<u8>]) -> PathBuf {
-        let file = dir.join("a.tar.gz");
-        let mut out = flate2::write::GzEncoder::new(
-            File::create(&file).unwrap(),
-            flate2::Compression::fast(),
-        );
-        for m in members {
-            out.write_all(m).unwrap();
-        }
-        out.write_all(&[0; 1024]).unwrap();
-        out.finish().unwrap();
-        file
-    }
-
-    #[test]
-    #[cfg_attr(
-        not(target_os = "linux"),
-        ignore = "the Linux release has symbolic links"
-    )]
-    fn a_release_installs_flat_with_its_links() {
-        let dir = tempfile::tempdir().unwrap();
-        let program = vec![7; 1000];
-        let file = archive(
-            dir.path(),
-            &[
-                member("w/", b'5', "", b""),
-                member("w/lib.so.1", b'0', "", b"library"),
-                member("w/lib.so", b'2', "lib.so.1", b""),
-                member("w/whisper-cli", b'0', "", &program),
-            ],
-        );
-        let to = dir.path().join("installed");
-        install(&file, &to).unwrap();
-        assert_eq!(fs::read(to.join("whisper-cli")).unwrap(), program);
-        assert_eq!(fs::read(to.join("lib.so")).unwrap(), b"library");
-    }
-
-    #[test]
-    fn nothing_leaves_the_folder() {
-        for bad in [
-            vec![member("w/../escape", b'0', "", b"no")],
-            vec![member("../escape", b'0', "", b"no")],
-            vec![member("/tmp/escape", b'0', "", b"no")],
-            vec![member("w/deep/file", b'0', "", b"no")],
-            vec![member("w/link", b'2', "../escape", b"")],
-            vec![member("w/link", b'2', "/etc/passwd", b"")],
-            vec![member("w/link", b'2', "..", b"")],
-            vec![member("w/hard", b'1', "lib", b"")],
-            // Writing through a link that is already there.
-            vec![
-                member("w/a", b'2', "b", b""),
-                member("w/a", b'0', "", b"no"),
-            ],
-            vec![member("w/no-program", b'0', "", b"x")],
-        ] {
-            let dir = tempfile::tempdir().unwrap();
-            let file = archive(dir.path(), &bad);
-            let to = dir.path().join("sub/installed");
-            assert!(install(&file, &to).is_err());
-            assert!(!to.exists() && !dir.path().join("sub/escape").exists());
-        }
     }
 }

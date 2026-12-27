@@ -171,6 +171,13 @@ pub struct Files {
 /// What the agent shows on the overlay: no input is sent and taking it down undoes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Display {
+    /// Highdive's own pointer, at (x, y): see [`crate::overlay::Cue::Point`].
+    Pointer {
+        x: i32,
+        y: i32,
+        ms: u32,
+        click: bool,
+    },
     /// Shapes in global logical pixels for this many seconds; replaces an earlier drawing.
     Annotate {
         shapes: Vec<crate::overlay::Shape>,
@@ -308,21 +315,6 @@ pub struct Executor {
     target: Target,
     intent: Effect,
     state: State,
-    teach_me: bool,
-}
-
-impl Effect {
-    /// Whether teach-me mode allows this: it looks, draws or notes, and leaves the doing to the user.
-    pub fn teaches(&self) -> bool {
-        matches!(
-            self,
-            Self::Observe
-                | Self::ClipboardRead
-                | Self::Display(_)
-                | Self::Memory(_)
-                | Self::Files(Files { writes: false, .. })
-        )
-    }
 }
 
 impl Executor {
@@ -332,15 +324,7 @@ impl Executor {
             target,
             intent,
             state: State::Ready,
-            teach_me: false,
         }
-    }
-
-    /// Teach-me mode: the agent shows, the user does. Only looking and drawing on the overlay run;
-    /// every other effect is refused here, whatever tool or model asked for it.
-    pub fn teach_me(mut self, on: bool) -> Self {
-        self.teach_me = on;
-        self
     }
 
     pub fn pause(&mut self) {
@@ -404,9 +388,6 @@ impl Executor {
         }
         // Every attempt consumes any previous approval, even on dispatch failure.
         let prior = std::mem::replace(&mut self.state, State::Ready);
-        if self.teach_me && !action.effect.teaches() {
-            return Err(Blocked::Deny);
-        }
         if matches!(action.effect, Effect::Input(_)) && context.window.is_none() {
             return Err(Blocked::UnknownFocus);
         }

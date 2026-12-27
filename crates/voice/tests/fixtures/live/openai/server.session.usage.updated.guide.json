@@ -1,0 +1,6 @@
+{
+  "type": "session.usage.updated",
+  "event_id": "event_usage_1",
+  "usage": { "seconds": 12 },
+  "context_window": { "usage_ratio": 0.42 }
+}

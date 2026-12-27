@@ -33,12 +33,12 @@ impl Status {
             Self::Unregistered => (
                 "FAIL",
                 "GNOME loads the new Highdive extension only when you log in.",
-                "Press Log out in Settings, or run highdive setup extension.",
+                "Press Log out under Permissions in Settings, or run highdive setup extension.",
             ),
             Self::Disabled => (
                 "FAIL",
                 "Highdive's GNOME Shell extension is disabled.",
-                "Press Turn on in Settings, or run highdive setup extension.",
+                "Press Turn on under Permissions in Settings, or run highdive setup extension.",
             ),
             Self::Unsupported => (
                 "FAIL",
@@ -75,7 +75,7 @@ impl Status {
                 return (
                     false,
                     format!(
-                        "FAIL  GNOME still runs an older Highdive extension (version {version}), so some features are off.\n      Press Log out in Settings, or log out and in yourself, to load the new one."
+                        "FAIL  GNOME still runs an older Highdive extension (version {version}), so some features are off.\n      Press Log out under Permissions in Settings, or log out and in yourself, to load the new one."
                     ),
                 );
             }

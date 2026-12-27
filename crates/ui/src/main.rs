@@ -43,6 +43,9 @@ fn main() -> std::io::Result<()> {
         windows::keep_errors();
         // Qt would otherwise keep its warnings for a debugger.
         windows::set_env("QT_FORCE_STDERR_LOGGING", "1");
+        // Another program briefly holding the clipboard makes Qt retry and warn on every copy; harmless,
+        // but it fills the log.
+        windows::set_env("QT_LOGGING_RULES", "qt.qpa.mime.warning=false");
     }
     // No graphics card: shaders would run on the processor and take it from the task. Qt then draws the plain bar.
     #[cfg(target_os = "linux")]
