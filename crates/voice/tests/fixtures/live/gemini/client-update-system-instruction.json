@@ -1,0 +1,4 @@
+{
+    "event_type": "interaction.update",
+    "system_instruction": "Answer in one brief sentence."
+}

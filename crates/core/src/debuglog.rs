@@ -76,6 +76,12 @@ pub enum Entry {
     Approval {
         yes: bool,
     },
+    /// A step of a live conversation by a fixed name, with the socket's close code where one came.
+    Live {
+        what: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        code: Option<u16>,
+    },
     TaskEnd {
         task: u64,
         ms: u64,

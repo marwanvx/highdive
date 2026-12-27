@@ -633,6 +633,14 @@ pub enum VoiceEvent {
     Open {
         page: Page,
     },
+    /// Live conversation: `state` is connecting, listening, speaking, working, waiting or ended;
+    /// `text` says why it ended, and `screen` whether the model sees the screen.
+    Live {
+        state: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        screen: bool,
+    },
 }
 
 struct Speech {
@@ -1210,6 +1218,7 @@ impl VoiceBus {
                     | VoiceEvent::Retry { .. }
                     | VoiceEvent::TalkTimedOut
                     | VoiceEvent::Push { .. }
+                    | VoiceEvent::Live { .. }
                     | VoiceEvent::Partial { .. }
                     | VoiceEvent::Level { percent: 0..=100 }
             ) {
