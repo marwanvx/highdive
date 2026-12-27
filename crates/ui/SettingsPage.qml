@@ -323,13 +323,21 @@ Window {
         keyProblem = ""
         keyCheckedFor = ""
         listedFor = ""
-        visible = true
+        // A minimized window is still "visible": bring it back as it was.
+        if (visibility === Window.Minimized) visibility = shownAs
+        else visible = true
         reload()
         // Closed before it ended, the guide is where it was.
         if (afresh && !section && problem === "" && (guide !== "" || config.show_guide)) goStep(guide || "ai")
         raise()
         requestActivate()
+        brought()
     }
+    // Normal or maximized, as the user last had it.
+    property int shownAs: Window.Windowed
+    onVisibilityChanged: if (visibility === Window.Windowed || visibility === Window.Maximized) shownAs = visibility
+    // Windows keeps another program's window in front unless asked the way the text box asks.
+    signal brought
 
     function reload() {
         const snapshot = JSON.parse(prefs.snapshot())

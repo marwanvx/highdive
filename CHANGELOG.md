@@ -7,6 +7,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - The bar is lower: 44 pixels instead of 52.
 - The bar no longer stretches to fit what you wrote, and gives back room it no longer uses.
 - The text box takes up to 8000 characters, grows to six lines, keeps line breaks (Shift+Enter) and says when it cuts.
+- Asking for Settings again brings a minimized window back.
 - A moment of load, such as a game, no longer leaves the bar plain until restart.
 
 ## [0.2.2] - 2026-12-26

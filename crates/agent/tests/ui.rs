@@ -2743,3 +2743,28 @@ fn the_text_box_grows_to_six_lines_keeps_line_breaks_and_says_when_it_cuts() {
     );
     assert_eq!(text.chars().count(), 8000);
 }
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn asking_for_settings_again_brings_back_a_minimized_window() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // There is no window manager: do what one does to minimize a window.
+    let state = c
+        .intern_atom(false, b"WM_STATE")
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom;
+    c.change_property32(PropMode::REPLACE, page, state, state, &[3, 0])
+        .unwrap();
+    c.unmap_window(page).unwrap();
+    c.flush().unwrap();
+    pause(600);
+    assert!(window(&c, root, "Highdive settings").is_none());
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    until("the page back", || window(&c, root, "Highdive settings"));
+}

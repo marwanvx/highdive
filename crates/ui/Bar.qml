@@ -25,6 +25,8 @@ Window {
         // Settings shows it too, so a busy bar need not.
         onUpdateReady: version => { if (bar.phase === "Idle" && !bar.inFlight) said.say(bar.words.updateReady.arg(version)) }
         onFirstStart: welcome.play()
+        // Later: Qt says shown before Windows has shown the window.
+        onBrought: if (bar.windows) Qt.callLater(daemon.takeKeyboard, title)
     }
     // Not inside Settings: Qt 6.4 shows no window whose surrounding window is hidden.
     Welcome {
