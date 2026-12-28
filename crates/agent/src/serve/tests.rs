@@ -50,10 +50,7 @@ fn daemon_mode(
     broken: bool,
     mode: highdive_core::Approvals,
 ) -> (tempfile::TempDir, PathBuf, Shared) {
-    let press = rounds
-        .iter()
-        .flatten()
-        .any(|call| call.name == "press_keys");
+    let press = rounds.iter().flatten().any(|call| call.id == "press_keys");
     let daemon = daemon_of(Script(rounds.into()), broken, mode);
     if press {
         daemon.2.context.lock().unwrap().element = Some(highdive_core::action::Element {

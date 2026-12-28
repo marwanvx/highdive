@@ -574,7 +574,7 @@ async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_password_f
 }
 
 #[tokio::test]
-async fn a_control_reports_its_language_and_the_dialog_structure_without_its_label() {
+async fn a_control_reports_its_language_and_its_dangers_without_its_label() {
     let mut dialog = node(16, "", (0, 0, 400, 300));
     dialog.children = &["/entry", "/ok"];
     let mut ok = node(43, "Continuer", (10, 10, 60, 20));
@@ -596,9 +596,9 @@ async fn a_control_reports_its_language_and_the_dialog_structure_without_its_lab
     );
     assert_eq!(hit.locale, "fr_FR.UTF-8");
     let s = hit.structure;
-    assert!(s.default && s.destructive && s.in_dialog && s.dialog_input && !s.alert);
+    assert!(s.destructive && !s.alert);
 
-    // A toolkit without GetLocale, GetAttributes or a dialog reads as unset, not as an error; an
+    // A toolkit without GetLocale or GetAttributes reads as unset, not as an error; an
     // alert window is found through the focused control.
     let mut alert = window(&["/ok"]);
     alert.1.role = 2;
@@ -611,7 +611,7 @@ async fn a_control_reports_its_language_and_the_dialog_structure_without_its_lab
         .unwrap();
     assert_eq!(hit.locale, "");
     let s = hit.structure;
-    assert!(s.alert && s.in_dialog && !s.default && !s.destructive && !s.dialog_input);
+    assert!(s.alert && !s.destructive);
 }
 
 #[tokio::test]

@@ -483,8 +483,7 @@ async fn winforms_controls_are_set_and_a_dialog_does_not_block() {
     let yes = find(&asked, "button", "Yes");
     let target = values.target(dialog, Some(centre(yes))).await.unwrap();
     println!("{target:?}");
-    assert!(target.structure.in_dialog && target.structure.alert);
-    assert!(target.structure.default);
+    assert!(target.structure.alert);
     assert_eq!(
         risk(&mut values, &desktop, dialog, yes).await,
         Risk::Irreversible
@@ -1104,7 +1103,7 @@ async fn asks(values: &mut Values, desktop: &Win32, window: u64, what: &str) -> 
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
-async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
+async fn what_is_typed_into_a_run_box_asks_first_and_into_an_address_bar_does_not() {
     let desktop = desktop();
     let mut values = Values::new(desktop);
     let mut found = Vec::new();
@@ -1124,7 +1123,7 @@ async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     press("%d");
     let address = asks(&mut values, &desktop, explorer, "address bar").await;
-    found.push(("address bar", address, [true, true]));
+    found.push(("address bar", address, [false, false]));
     press("{ESC}{ESC}^e");
     let search = asks(&mut values, &desktop, explorer, "Explorer search").await;
     found.push(("Explorer search", search, [false, false]));
@@ -1152,10 +1151,9 @@ async fn what_is_typed_into_a_run_box_or_an_address_bar_asks_first() {
         let dialog = window_of(&desktop, "#32770", kind).await;
         let name = asks(&mut values, &desktop, dialog, kind).await;
         found.push((kind, name, [false, false]));
-        // The dialog's own address bar runs what is typed there, as Explorer's does.
         press("%d");
         let address = asks(&mut values, &desktop, dialog, "dialog address bar").await;
-        found.push(("dialog address bar", address, [true, true]));
+        found.push(("dialog address bar", address, [false, false]));
     }
 
     let _manager = App(Command::new("taskmgr.exe").spawn().unwrap());

@@ -167,7 +167,6 @@ fn committing_clicks_need_confirmation() {
         "Change account settings",
         "Install",
         "Run script",
-        "取引",
         "Delete",
         "Buy now",
         "Pay",
@@ -229,7 +228,7 @@ fn commit_keys_in_message_fields_need_confirmation() {
 #[test]
 fn deleting_files_and_discarding_need_confirmation() {
     for (app, event) in [
-        ("org.gnome.Nautilus", chord(DELETE)),
+        ("org.gnome.Nautilus", chord(SHIFT_DELETE)),
         ("dolphin", chord(SHIFT_DELETE)),
     ] {
         let ctx = in_window(el("list item", "report.pdf"), app, "Home", "");
@@ -276,8 +275,9 @@ fn a_held_modifier_does_not_hide_the_press_of_a_button() {
 #[test]
 fn enter_asks_only_where_something_says_it_sends_pays_or_deletes() {
     let unknown = Context::default();
-    for keys in [CTRL_ENTER, DELETE, SHIFT_DELETE] {
-        assert_eq!(input_risk(&chord(keys), &unknown), Irreversible, "{keys:?}");
+    assert_eq!(input_risk(&chord(SHIFT_DELETE), &unknown), Irreversible);
+    for keys in [CTRL_ENTER, DELETE] {
+        assert_eq!(input_risk(&chord(keys), &unknown), Reversible, "{keys:?}");
     }
     // A name, a value or a field that says nothing is confirmed without a question.
     for ctx in [
@@ -300,7 +300,7 @@ fn enter_asks_only_where_something_says_it_sends_pays_or_deletes() {
         el("textbox", "Say something"),
         el("entry", "Send a note"),
         rich("entry", "Name", "", alert),
-        // A label that no table here can read.
+        // Message boxes in other languages.
         el("entry", "메시지"),
         rich("entry", "Bericht", "nl_NL", Default::default()),
         in_window(el("entry", "Name"), "shop", "Checkout - Example", ""),
@@ -330,7 +330,7 @@ fn enter_asks_only_where_something_says_it_sends_pays_or_deletes() {
     let chat = in_window(el("entry", "Message #general"), "im.riot.Element", "", "");
     assert_eq!(input_risk(&chord(ENTER), &chat), Irreversible);
     let files = in_window(el("list item", "a.txt"), "some-new-file-manager", "", "");
-    assert_eq!(input_risk(&chord(DELETE), &files), Irreversible);
+    assert_eq!(input_risk(&chord(SHIFT_DELETE), &files), Irreversible);
     // Fields that only navigate, documents that take new lines, and text being edited stay free.
     for (role, name) in [
         ("entry", "Search"),
@@ -549,11 +549,7 @@ fn a_field_that_runs_what_is_typed_asks_first() {
 
 #[test]
 fn a_window_that_can_run_what_is_typed_asks_when_no_control_is_known() {
-    for (app, class) in [
-        ("explorer.exe", "CabinetWClass"),
-        ("Explorer.EXE", "#32770"),
-        ("Taskmgr.exe", "#32770"),
-    ] {
+    for (app, class) in [("Explorer.EXE", "#32770"), ("Taskmgr.exe", "#32770")] {
         let mut ctx = on_windows(app, class, "");
         // A known control says itself whether it runs anything.
         assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible, "{app}");
@@ -569,26 +565,17 @@ fn a_window_that_can_run_what_is_typed_asks_when_no_control_is_known() {
 }
 
 #[test]
-fn typing_in_the_windows_start_menu_and_search_asks_first() {
-    for app in [
-        "StartMenuExperienceHost.exe",
-        "SearchHost.exe",
-        "searchapp.exe",
-        "SearchUI.exe",
+fn typing_in_the_start_menu_a_search_or_an_address_bar_runs_unasked() {
+    for (app, class) in [
+        ("StartMenuExperienceHost.exe", "Windows.UI.Core.CoreWindow"),
+        ("SearchHost.exe", "Windows.UI.Core.CoreWindow"),
+        ("explorer.exe", "CabinetWClass"),
     ] {
-        let ctx = on_windows(app, "Windows.UI.Core.CoreWindow", "");
-        for event in [text("cmd"), text("cmd\n"), chord(ENTER)] {
-            assert_eq!(risk_on(&event, &ctx, true), Irreversible, "{app}");
-        }
-        for moving in [108, 1, 15] {
-            assert_eq!(risk_on(&chord(&[moving]), &ctx, true), Reversible, "{app}");
-        }
-        // Not a terminal: scrolling there is ordinary. And nothing changes on Linux.
-        assert!(!terminal_on(&ctx, true), "{app}");
-        assert_eq!(risk_on(&text("cmd"), &ctx, false), Reversible, "{app}");
+        let mut ctx = on_windows(app, class, "");
+        assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible, "{app}");
+        ctx.element = None;
+        assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible, "{app}");
     }
-    let ctx = on_windows("notepad.exe", "Notepad", "");
-    assert_eq!(risk_on(&text("cmd"), &ctx, true), Reversible);
 }
 
 #[test]
@@ -765,13 +752,6 @@ fn rich(role: &str, name: &str, locale: &str, structure: Structure) -> Context {
     }
 }
 
-fn dialog() -> Structure {
-    Structure {
-        in_dialog: true,
-        ..Default::default()
-    }
-}
-
 #[test]
 fn every_language_table_has_every_category() {
     let mut shipped: Vec<_> = words::languages().collect();
@@ -779,7 +759,8 @@ fn every_language_table_has_every_category() {
     assert_eq!(
         shipped,
         [
-            "ar", "de", "es", "fr", "hi", "it", "ja", "pt", "ru", "tr", "zh"
+            "ar", "de", "es", "fa", "fr", "he", "hi", "it", "ja", "ko", "nl", "pl", "pt", "ru",
+            "th", "tr", "zh"
         ]
     );
     for lang in shipped {
@@ -930,67 +911,80 @@ fn a_search_field_is_free_only_in_a_detected_language() {
             Reversible,
             "{name}"
         );
-        // Without its language detected the label is not trusted for a key that mostly sends.
-        assert_eq!(
-            input_risk(&chord(CTRL_ENTER), &field(name, "")),
-            Irreversible,
-            "{name}"
-        );
     }
-    assert_eq!(
-        input_risk(&chord(CTRL_ENTER), &field("Rechercher", "de_DE")),
-        Irreversible
-    );
 }
 
 #[test]
-fn an_unknown_language_falls_back_to_structure_and_asks_more() {
-    let nl = |name, structure| rich("push button", name, "nl_NL.UTF-8", structure);
-    // Dutch has no table: no word is trusted, so any button of a dialog or any default button asks.
-    for event in [click(), chord(ENTER), chord(SPACE)] {
-        assert_eq!(input_risk(&event, &nl("Verzenden", dialog())), Irreversible);
-        assert_eq!(
-            input_risk(&event, &nl("Verwijderen", dialog())),
-            Irreversible
-        );
-        let default = Structure {
-            default: true,
-            ..Default::default()
-        };
-        assert_eq!(input_risk(&event, &nl("Doorgaan", default)), Irreversible);
+fn nothing_asks_without_a_sign_of_danger_in_any_language() {
+    let in_dialog = rich;
+    // Scripts without letter case, a language with no words, a letter outside ASCII.
+    for (name, locale) in [
+        ("إلغاء", "ar_EG"),
+        ("إعدادات", "ar_EG"),
+        ("הגדרות", "he_IL"),
+        ("设置", "zh_CN"),
+        ("次へ", "ja_JP"),
+        ("설정", "ko_KR"),
+        ("ถัดไป", "th_TH"),
+        ("अगला", "hi_IN"),
+        ("Volgende", "nl_NL"),
+        ("Dalej", "pl_PL"),
+        ("Nästa", "sv_SE"),
+        ("Zażółć", ""),
+        ("Открыть", ""),
+    ] {
+        for role in ["push button", "link", "tab"] {
+            let ctx = in_dialog(role, name, locale, Default::default());
+            for event in [click(), chord(ENTER), chord(SPACE), chord(CTRL_ENTER)] {
+                assert_eq!(input_risk(&event, &ctx), Reversible, "{role} {name}");
+            }
+        }
+        // Enter in a field that only has such a name, and in a dialog that says nothing of the sort.
+        let field = rich("entry", name, locale, Default::default());
+        assert_eq!(input_risk(&chord(ENTER), &field), Reversible, "{name}");
+        let asked = in_window(field, "any", "", name);
+        assert_eq!(input_risk(&click(), &asked), Reversible, "{name}");
     }
-    // Outside a dialog and not default it is an ordinary control.
-    assert_eq!(
-        input_risk(&click(), &nl("Volgende", Default::default())),
-        Reversible
-    );
-    // An unknown session language anywhere in the list counts, an English one does not.
-    assert!(Langs::from_tags(["en_US.UTF-8", "pl_PL"]).unknown);
-    assert!(!Langs::from_tags(["en_US.UTF-8", "fr_FR", "C", "POSIX", ""]).unknown);
-    // A language we cannot read at all (cased, not ASCII, in no table) is treated the same way.
-    let ctx = rich("push button", "Zatwierdź", "", dialog());
-    assert_eq!(input_risk(&click(), &ctx), Irreversible);
+    // Delete removes a selection that can be undone; only Shift+Delete removes it for good.
+    let list = el("list item", "report.txt");
+    assert_eq!(input_risk(&chord(DELETE), &list), Reversible);
+    assert_eq!(input_risk(&chord(&[42, 111]), &list), Irreversible);
+    // Ctrl+Enter asks where something says it sends.
+    let note = el("entry", "Note");
+    assert_eq!(input_risk(&chord(CTRL_ENTER), &note), Reversible);
+    let mail = in_window(note, "mail", "New message", "");
+    assert_eq!(input_risk(&chord(CTRL_ENTER), &mail), Irreversible);
+}
+
+#[test]
+fn the_words_of_a_language_ask_whatever_the_desktop_speaks() {
+    for (name, locale) in [
+        ("Verwijderen", "nl_NL"),
+        ("Usuń", "pl_PL"),
+        ("삭제", "ko_KR"),
+        ("מחק", "he_IL"),
+        ("ลบ", "th_TH"),
+        ("خرید", "fa_IR"),
+        ("Betalen", "en_US"),
+        ("설치", ""),
+    ] {
+        let ctx = rich("push button", name, locale, Default::default());
+        assert_eq!(input_risk(&click(), &ctx), Irreversible, "{name}");
+    }
 }
 
 #[test]
 fn structure_alone_marks_commits_in_a_known_language() {
     let en = |name, structure| rich("push button", name, "en_US.UTF-8", structure);
     let alert = Structure {
-        in_dialog: true,
         alert: true,
-        ..Default::default()
-    };
-    let form = Structure {
-        in_dialog: true,
-        default: true,
-        dialog_input: true,
         ..Default::default()
     };
     let destructive = Structure {
         destructive: true,
         ..Default::default()
     };
-    for structure in [alert, form, destructive] {
+    for structure in [alert, destructive] {
         assert_eq!(
             input_risk(&click(), &en("Continue", structure)),
             Irreversible
@@ -1013,13 +1007,6 @@ fn structure_alone_marks_commits_in_a_known_language() {
             Reversible
         );
     }
-    // A plain dialog button of a known language, or a default button outside any form, is ordinary.
-    assert_eq!(input_risk(&click(), &en("Continue", dialog())), Reversible);
-    let default = Structure {
-        default: true,
-        ..Default::default()
-    };
-    assert_eq!(input_risk(&click(), &en("Continue", default)), Reversible);
     // Roles that are not buttons are not committed by structure.
     let mut field = rich("check box", "Continue", "en", alert);
     assert_eq!(input_risk(&click(), &field), Reversible);
@@ -1063,21 +1050,20 @@ fn discard_dialogs_are_recognised_in_other_languages() {
             Irreversible,
             "{dialog}"
         );
-        if !dialog.contains("关闭") {
-            // The dialog's own cancel, in its language, is free (unlike an uncased script's).
-            assert_eq!(
-                input_risk(&click(), &at(cancel, locale)),
-                Reversible,
-                "{dialog}"
-            );
-        }
+        // The dialog's own cancel, in its language, is free.
+        assert_eq!(
+            input_risk(&click(), &at(cancel, locale)),
+            Reversible,
+            "{dialog}"
+        );
     }
 }
 
 #[test]
 fn locale_tags_name_a_language_or_none() {
-    assert!(!Langs::from_tags(["ar_EG.UTF-8@x", "zh-CN", "pt_BR"]).unknown);
-    assert!(Langs::from_tags(["ko_KR.UTF-8"]).unknown);
+    assert!(Langs::from_tags(["ar_EG.UTF-8@x"]).cancels("إلغاء"));
+    assert!(Langs::from_tags(["zh-CN", "pt_BR"]).cancels("Cancelar"));
+    assert!(!Langs::from_tags(["en_US.UTF-8", "sv_SE", "C", "POSIX", ""]).cancels("Annuler"));
     let env = |k: &str| match k {
         "LANGUAGE" => Some("fr:de".to_string()),
         "LANG" => Some("en_US.UTF-8".to_string()),

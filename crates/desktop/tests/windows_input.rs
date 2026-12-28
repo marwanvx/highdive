@@ -963,10 +963,10 @@ fn describe(desktop: &Win32, window: u64) -> String {
     )
 }
 
-/// What is typed into the Start menu or its search is asked about first, however it was opened.
+/// The Start menu and its search, however opened, can be identified and let focus go.
 #[tokio::test]
 #[ignore = "takes over the screen"]
-async fn typing_in_the_start_menu_and_search_asks_first() {
+async fn an_open_start_menu_or_search_lets_focus_go() {
     let (mut injector, _watch, _noticed, desktop) = rig();
     let window = TestWindow::open(&[]);
     let mut seen = Vec::new();
@@ -993,28 +993,6 @@ async fn typing_in_the_start_menu_and_search_asks_first() {
                 seen.push((name, front, desktop.identity(front)));
             }
             None => println!("{name} opened nothing"),
-        }
-        // Typing a command and Enter must not be authorized without the user.
-        if let Some((_, _, Some(identity))) = seen.last().filter(|(n, ..)| *n == name) {
-            let context = Context {
-                window: Some(identity.clone()),
-                element: None,
-            };
-            for event in [text("cmd /c echo\n"), chord(&[28])] {
-                let action = Action {
-                    target: Target::Focused,
-                    effect: Effect::Input(event),
-                };
-                let mut executor = Executor::new(action.target.clone(), action.effect.clone());
-                let outcome = executor.execute_in(action, context.clone(), |a| a);
-                assert!(
-                    matches!(outcome, Err(Blocked::Confirm(_))),
-                    "{name}: typing would run unasked in {} {} {}",
-                    identity.app,
-                    identity.class,
-                    identity.package
-                );
-            }
         }
         // Switching away from an open menu must work, or say why not.
         let back = desktop.focus(window.id()).await;

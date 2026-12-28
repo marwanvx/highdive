@@ -56,14 +56,6 @@ const TERMINAL_PROGRAMS: &[&str] = &[
     "nu",
     "fluentterminal.app",
 ];
-/// The Start menu and Windows search: a command typed there runs on Enter, so typing there is like typing into
-/// a terminal. Program file names of their windows, across Windows versions.
-const LAUNCHER_PROGRAMS: &[&str] = &[
-    "startmenuexperiencehost.exe",
-    "searchhost.exe",
-    "searchapp.exe",
-    "searchui.exe",
-];
 /// Extensions of files that run or install something when opened. PATHEXT and the registered
 /// handler add to these and never take away.
 pub(super) const PROGRAM_EXTENSIONS: &[&str] = &[
@@ -235,18 +227,11 @@ pub(super) fn terminal(window: &Window) -> bool {
             .any(|name| TERMINAL_PROGRAMS.contains(&name.strip_suffix(".exe").unwrap_or(&name)))
 }
 
-pub(super) fn launcher_window(window: &Window) -> bool {
-    LAUNCHER_PROGRAMS
-        .iter()
-        .any(|program| window.app.eq_ignore_ascii_case(program))
-}
-
-/// A window with a box that runs what is typed, for when nothing says which control has the keyboard:
-/// File Explorer's address bar, the Run dialog and Task Manager's "Run new task".
-pub(super) fn may_run_typed(window: &Window) -> bool {
+/// A window that may be the Run box, for when nothing says which control has the keyboard: the Run
+/// dialog and Task Manager's "Run new task".
+pub(super) fn may_be_run_box(window: &Window) -> bool {
     let app = |name| window.app.eq_ignore_ascii_case(name);
-    window.class.eq_ignore_ascii_case("CabinetWClass")
-        || window.class == "#32770" && (app("explorer.exe") || app("taskmgr.exe"))
+    window.class == "#32770" && (app("explorer.exe") || app("taskmgr.exe"))
 }
 
 /// Win+R (run a command) and Win+X (system menu). Evdev: Win 125/126, R 19 and X 45 where a US

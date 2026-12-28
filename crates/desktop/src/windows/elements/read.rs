@@ -17,8 +17,6 @@ use std::ops::Range;
 
 /// Longer texts are read this far.
 const WHOLE: usize = 16384;
-/// STATE_SYSTEM_DEFAULT of the older accessibility interface, which UI Automation passes on.
-const DEFAULT: i32 = 0x100;
 const CUT: usize = 40;
 /// Selected ranges that are read; only an editor with several carets has more than one.
 const RANGES: i32 = 8;
@@ -112,17 +110,11 @@ fn terminal(s: &Session, window: u64) -> bool {
     })
 }
 
-/// Whether Windows runs what is typed into the element `up` starts with: the box of the Run dialog, which Task
-/// Manager's "Run new task" shares, and the address bar of File Explorer and of the file dialogs. Told by class
-/// and automation id, which no language changes. The name field of a file dialog has neither.
+/// Whether the element `up` starts with is the box of the Run dialog, which Task Manager's "Run new task"
+/// shares. Told by class and automation id, which no language changes.
 fn runs_typed(up: &[IUIAutomationElement]) -> bool {
-    let explorer = up.iter().any(|a| class(a) == "CabinetWClass");
     up.iter()
-        .any(|a| match (class(a).as_str(), automation_id(a).as_str()) {
-            ("ComboBox", "12298") | ("Edit", "41477") => true,
-            (_, "PART_AutoSuggestBox") => explorer,
-            _ => false,
-        })
+        .any(|a| class(a) == "ComboBox" && automation_id(a) == "12298")
 }
 
 pub(super) fn target(
@@ -152,24 +144,12 @@ pub(super) fn target(
         "textbox" if console || class(element) == XTERM => "terminal",
         other => other,
     };
-    let state = |p| {
-        // SAFETY: a cached property.
-        unsafe { element.GetCachedPropertyValue(p) }
-            .ok()
-            .and_then(|v| i32::try_from(&v).ok())
-            .unwrap_or(0)
-    };
     let mut structure = action::Structure {
-        default: state(UIA_LegacyIAccessibleStatePropertyId) & DEFAULT != 0,
         runs_typed: runs_typed(&up[i..]),
         ..Default::default()
     };
     if let Some(dialog) = up[i + 1..].iter().find(|a| is_dialog(a)) {
         let asks = holds(s, dialog, &ASKS_FOR_INPUT);
-        structure.in_dialog = true;
-        structure.dialog_input = asks
-            .iter()
-            .any(|a| matches!(control_type(a), kind::EDIT | kind::COMBO_BOX) || editable(a));
         // SAFETY: a cached property.
         let says = unsafe { dialog.CachedAriaRole() };
         // A question the program wants answered: it offers nothing but its answers.

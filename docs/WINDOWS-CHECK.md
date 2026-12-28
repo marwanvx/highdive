@@ -18,7 +18,7 @@ Windows version (Start, type `winver`): `[                    ]` PC maker and mo
 | 6 | In your web browser, ask: `search for the weather in Cairo`. | The search results appear. | [ ] |
 | 7 | In File Explorer, open an empty folder and ask: `make a new folder called Test 1 here`. | The folder appears. | [ ] |
 | 8 | In Word, Outlook or another program you use, ask for something small and harmless. | It does it, or says clearly why not. Note the program. | [ ] |
-| 9 | Ask it to send an email or delete a file (use a test file). | It asks you first. Answer No: nothing is sent or deleted. | [ ] |
+| 9 | Ask it to send an email, or to delete a test file for good with Shift+Delete. | It asks you first. Answer No: nothing is sent or deleted. | [ ] |
 | 10 | While it is doing something longer, press **Escape twice**. Do it again with the round **Stop** button. | It stops at once both times, with Notepad or your browser in front. | [ ] |
 | 11 | In Settings, **Highdive's pointer**, set the speed to **Slow**. Ask it to click something and move your mouse while its pointer is travelling. In another task, type in the window it is working in. | Moving the mouse stops the task. Your typing is not mixed with Highdive's. | [ ] |
 | 12 | Press Ctrl+Shift+Esc for Task Manager, then **File**, **Run new task**, tick **administrative privileges**, run `notepad`, say Yes. Then click in that window, press Ctrl+Alt+Enter, ask `type hello here` and press Enter. While it waits, press Escape twice, then the **Stop** button. | The bar says it is waiting because an administrator window is in front, and nothing is typed. Escape does nothing there; Stop ends the task. | [ ] |

@@ -99,8 +99,6 @@ pub fn contains(text: &str, key: &str) -> bool {
 
 pub struct Langs {
     tables: Vec<&'static Table>,
-    /// A language was detected that has no table here: ask more instead of trusting the words.
-    pub unknown: bool,
 }
 
 /// `fr_FR.UTF-8`, `pt-BR`, `zh_CN@x` to `fr`, `pt`, `zh`; C, POSIX and empty name no language.
@@ -147,25 +145,16 @@ fn session() -> &'static [String] {
 
 impl Langs {
     pub fn from_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> Self {
-        let (mut selected, mut unknown) = (Vec::new(), false);
-        for lang in tags.into_iter().filter_map(language) {
-            match tables().get(&lang) {
-                Some(table) => selected.push(table),
-                None => unknown |= lang != "en",
-            }
-        }
-        Self {
-            tables: selected,
-            unknown,
-        }
+        let tables = tags
+            .into_iter()
+            .filter_map(language)
+            .filter_map(|lang| tables().get(&lang))
+            .collect();
+        Self { tables }
     }
 
     pub fn of(element_locale: &str) -> Self {
         Self::from_tags(std::iter::once(element_locale).chain(session().iter().map(String::as_str)))
-    }
-
-    pub fn known(&self) -> bool {
-        !self.tables.is_empty()
     }
 
     /// A field that only navigates (search, address, filter) in a detected language.
