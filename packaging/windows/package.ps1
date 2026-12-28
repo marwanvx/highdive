@@ -107,6 +107,8 @@ $qt = qmake -query QT_VERSION
 $licenses = New-Item "$stage\licenses" -ItemType Directory
 Copy-Item LICENSE "$licenses\Highdive-Apache-2.0.txt"
 Copy-Item packaging\windows\licenses\LGPL-3.0.txt, packaging\windows\licenses\GPL-3.0.txt $licenses
+# The library itself is not shipped: the user's computer downloads it, and its licence asks for this.
+& $crlf packaging\licenses\OpenH264-BINARY_LICENSE.txt "$licenses\OpenH264-BINARY_LICENSE.txt" @{}
 & $crlf packaging\windows\licenses\Qt-and-runtime.txt "$licenses\Qt-and-runtime.txt" @{
     '@QTSERIES@' = ($qt -replace '\.\d+$'); '@QT@' = $qt }
 $qtRoot = qmake -query QT_INSTALL_PREFIX

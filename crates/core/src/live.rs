@@ -19,7 +19,7 @@ pub struct Model {
     pub screen: bool,
 }
 
-/// From the makers' pricing pages, read on 2026-12-27 (USD).
+/// From the makers' pricing pages, read on 2026-12-28 (USD).
 pub const MODELS: [Model; 4] = [
     Model {
         id: "gemini-live-1",
@@ -50,10 +50,10 @@ pub const MODELS: [Model; 4] = [
         maker: "OpenAI",
         provider: "openai",
         env_key: "OPENAI_API_KEY",
-        price: "$0.05 a minute while the session is open. Billed by OpenAI per second.",
+        price: "$0.05 a minute while the session is open ($0.07 with the screen). Billed by OpenAI per second.",
         minute: 50_000_000,
-        minute_screen: 50_000_000,
-        screen: false,
+        minute_screen: 70_000_000,
+        screen: true,
     },
     Model {
         id: "gemini-live-duplex-1",

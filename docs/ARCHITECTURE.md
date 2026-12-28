@@ -73,6 +73,10 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
 | `base64` | Encodes a picture for every request, far faster in a dev build than a loop of our own. `ureq` already brings it in | A loop of our own |
 | `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, far slower |
+| `str0m` for WebRTC, only for GPT-Live's view of the screen | Sans-I/O, so it runs on our runtime. Its cryptography is `aws-lc-rs` on Linux, which builds C, and Windows' own on Windows | `webrtc` (webrtc-rs: far larger, with tasks of its own); OpenSSL (a system library) |
+| `opus`, with libopus built in by CMake | WebRTC carries Opus; libopus picks SIMD at run time | `unsafe-libopus` (an old libopus translated to Rust, unmaintained); `opus-rs` (young) |
+| Cisco's own OpenH264 build, downloaded when first needed, through `openh264` | Cisco's H.264 patent licence covers only the binary Cisco publishes, downloaded by the user | OpenH264 built from source (not covered); system codecs (not everywhere, and new packages for the `.deb`) |
+| `bzip2`, its pure-Rust backend | Cisco publishes the library as `.bz2` | Shelling out |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
 | `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
 | `libc` | `localtime_r` for the date sent with a request, and the screen buffers' `mmap` | `chrono` or `time`, a crate for one call |

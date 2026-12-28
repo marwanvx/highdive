@@ -29,6 +29,15 @@ Column {
             : sees ? qsTr("It hears you and sees your screen.")
             : qsTr("It hears you. It can see your screen, which is off.")
     }
+    // What a model gets while the screen switch is off.
+    function unseen(model) {
+        return model.provider === "openai" ? qsTr("your voice goes to %1, and no picture.").arg(model.maker)
+            : qsTr("your voice goes to %1, and a picture only when it needs to look.").arg(model.maker)
+    }
+    // Cisco's licence asks for these words where the use of its library is switched.
+    function codec(model) {
+        return model.provider === "openai" ? "\nOpenH264 Video Codec provided by Cisco Systems, Inc." : ""
+    }
     // The model being checked, and what to put back if that fails.
     property string checking: ""
     property string previous: ""
@@ -197,6 +206,7 @@ Column {
             visible: !!root.choice && root.choice.screen
             title: qsTr("Let it see your screen")
             hint: qsTr("A picture of the window in front, about once a second, while Live is on.")
+                + (root.choice ? root.codec(root.choice) : "")
             checked: root.screenWanted
             onToggled: root.screenWanted = !root.screenWanted
         }
@@ -226,7 +236,7 @@ Column {
             hint: !root.choice ? "" : (root.choice.screen && root.screenWanted
                     ? qsTr("While Live is on, your voice and pictures of your screen go to %1.").arg(root.choice.maker)
                     : root.choice.screen
-                    ? qsTr("While Live is on, your voice goes to %1, and a picture only when it needs to look.").arg(root.choice.maker)
+                    ? qsTr("While Live is on, %1").arg(root.unseen(root.choice))
                     : qsTr("While Live is on, your voice goes to %1.").arg(root.choice.maker))
                 + " " + qsTr("Longer work goes to your AI model, with pictures of the window.")
                 + (root.choice.provider === "gemini" ? " " + qsTr("On its free plan, Google may use what you send to improve its products.") : "")
@@ -263,8 +273,9 @@ Column {
             visible: !!root.current && root.current.screen
             title: qsTr("Let it see your screen")
             hint: !root.current ? ""
-                : root.cfg.live_screen ? qsTr("While you talk, a picture of the window in front is sent to %1 about once a second.").arg(root.current.maker)
-                : qsTr("Off: %1 gets a picture only when it needs to look.").arg(root.current.maker)
+                : (root.cfg.live_screen
+                    ? qsTr("While you talk, a picture of the window in front is sent to %1 about once a second.").arg(root.current.maker)
+                    : qsTr("Off: %1").arg(root.unseen(root.current))) + root.codec(root.current)
             checked: root.cfg.live_screen
             onToggled: root.controller.apply({ live_screen: root.cfg.live_screen ? "false" : "true" })
         }

@@ -3,7 +3,9 @@
 # the ones below ship no file but are not Apache-2.0, so their text is kept beside this script.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
-$keptTexts = @{ 'sonora-aec3' = '..\licenses\sonora-aec3-BSD-3-Clause.txt' }
+$keptTexts = @{ 'sonora-aec3' = '..\licenses\sonora-aec3-BSD-3-Clause.txt'
+    'openh264' = '..\licenses\openh264-rs-BSD-2-Clause.txt'
+    'openh264-sys2' = '..\licenses\openh264-rs-BSD-2-Clause.txt' }
 $meta = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -Depth 64
 $packages = @{}
 $meta.packages | ForEach-Object { $packages[$_.id] = $_ }

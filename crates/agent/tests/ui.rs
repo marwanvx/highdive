@@ -3461,6 +3461,13 @@ fn show_live_states(ui: &mut Ui, prefix: &str) {
     }
     live(ui, "listening", "", true);
     shot("sees-screen");
+    live(
+        ui,
+        "speaking",
+        "The video library could not be downloaded. It cannot see your screen.",
+        false,
+    );
+    shot("blind");
     ui.send(&VoiceEvent::Approval {
         id: 7,
         text: "Delete the file report.txt".into(),

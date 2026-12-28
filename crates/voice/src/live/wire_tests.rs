@@ -26,10 +26,10 @@ macro_rules! fixture {
     };
 }
 
-const KEY: &str = "made-up-key";
+pub(super) const KEY: &str = "made-up-key";
 
 /// What the server does next.
-enum Say {
+pub(super) enum Say {
     Text(String),
     Close(u16, &'static str),
     Drop,
@@ -37,7 +37,7 @@ enum Say {
 
 /// What it saw.
 #[derive(Debug)]
-enum Saw {
+pub(super) enum Saw {
     Post {
         path: String,
         head: String,
@@ -122,7 +122,7 @@ fn is_audio(m: &Value) -> bool {
         || m["realtimeInput"]["audio"].is_object()
 }
 
-async fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
+pub(super) async fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
     let mut all = Vec::new();
     let mut part = [0; 4096];
     loop {
@@ -146,7 +146,7 @@ async fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
     }
 }
 
-async fn reply(stream: &mut TcpStream, status: u16, body: &str) {
+pub(super) async fn reply(stream: &mut TcpStream, status: u16, body: &str) {
     let text = format!(
         "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
          connection: close\r\n\r\n{body}",
@@ -157,7 +157,7 @@ async fn reply(stream: &mut TcpStream, status: u16, body: &str) {
 }
 
 #[allow(clippy::result_large_err)]
-async fn talk(
+pub(super) async fn talk(
     stream: TcpStream,
     saw: &mpsc::UnboundedSender<Saw>,
     told: &mut mpsc::UnboundedReceiver<Say>,
@@ -379,7 +379,7 @@ async fn latency_of_our_part_of_each_way() {
         mic: heard,
         speaker: Box::new(speaker.clone()),
         charge: Box::new(|_| Ok(())),
-        status: Box::new(|_, _| {}),
+        status: Box::new(|_, _, _| {}),
         phrases: highdive_core::commands::Phrases::english(),
     };
     let session = tokio::spawn(session.run(link));

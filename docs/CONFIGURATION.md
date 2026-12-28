@@ -79,7 +79,7 @@ Live conversation:
 | Key | Default | Meaning |
 |---|---|---|
 | `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2` or `gemini-live-duplex-1`. It uses the Gemini or OpenAI key saved for that provider, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
-| `live_screen` | `false` | `true` shows a model that can see the focused window while talking. **Turn on** in Settings sets it to `true` unless you switch it off there. |
+| `live_screen` | `false` | `true` shows a model that can see the focused window while talking. **Turn on** in Settings sets it to `true` unless you switch it off there. For GPT-Live, Highdive downloads Cisco's [video library](USING.md#live-conversation) by itself. |
 
 `highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.
 
@@ -151,7 +151,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `~/.local/state/highdive/debug-*.jsonl` | The [debug log](PRIVACY.md#debug-log), while it is on. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
 | `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
-| `~/.cache/highdive/` | Speech models, reply voices and screen-text data. |
+| `~/.cache/highdive/` | Speech models, reply voices, screen-text data and GPT-Live's video library. |
 | `~/.local/share/highdive/` | transcribe.cpp and the Whisper program. |
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
 | System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If your login does not unlock that keyring, your desktop asks for its password when Highdive first needs a key. |

@@ -73,6 +73,8 @@ Processors without AVX2 are tested only by emulating one in CI, not on a real ol
 
 Tested on Linux with local servers that imitate Google's and OpenAI's and with made-up audio devices: never against the real services, a real microphone or a real speaker, and not on Windows. Echo removal needs no AVX2.
 
+GPT-Live sees the screen over WebRTC, which needs outgoing UDP: no proxy or relay carries it. It was tested only against a peer on the same computer. Of Cisco's OpenH264 builds, only the x86-64 Linux one has been run.
+
 ## Voice languages
 
 One `voice_language` setting (**Settings → Voice and microphone → Spoken language**) drives speech recognition, reading text on screen, spoken controls and the reply voice. Empty means automatic: your system language, or English if Highdive does not know it. The interface is English only. `highdive setup voice languages` shows what is installed.

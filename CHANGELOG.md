@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- GPT-Live can now see the screen while it is shared, as video, at $0.07 a minute instead of $0.05. Highdive downloads the video library it needs by itself the first time (OpenH264 Video Codec provided by Cisco Systems, Inc.). It is not yet tested against OpenAI's service.
 - A new live model, Gemini 4 Live, which you choose like the others. It is not yet tested against Google's service.
 - Live conversation is turned on in one place: pick the model, paste its key if none is saved and press **Turn on**. It has its own row on the first page of Settings and is in the setup guide.
 - Settings says which live models can see your screen. Turning such a model on also shows it your screen; the switch for that is in the same place.

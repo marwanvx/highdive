@@ -46,3 +46,12 @@ Each file is one JSON block copied word for word. Documents are in `/home/marwan
 | session.closed with reason other than close_requested | same shape as server.session.closed.json; reason = expired, content, remote_hangup, connection_lost | openai-ref-live-primary-websocket.md:13936-13952 |
 | session.usage.updated with video_seconds / active_seconds / paused_seconds | usage.{seconds, active_seconds?, paused_seconds?, video_seconds?} | openai-ref-live-primary-websocket.md:13861-13905 |
 | error with error.code null or no client_event_id | error.{type, code, message, param?, client_event_id?} | openai-live-conversations.md:1066 |
+
+## GPT-Live over WebRTC (`rtc.rs`)
+
+No fixtures of its own: the events are the ones above, on a data channel. Pages fetched 2026-12-28 from https://developers.openai.com: `/api/docs/guides/voice-webrtc.md?api=live`, `/api/docs/models/gpt-live-1.2.md`, `/api/docs/guides/live.md`, `/api/docs/guides/live-conversations.md`, `/api/docs/guides/live-delegation.md`, `/api/docs/guides/voice-latency-cost.md?api=live`, `/api/docs/pricing.md` and `/api/reference/resources/live.md`.
+
+- `POST /v1/live/sessions` with `session` (no `audio.format`) and `transport: {type: "webrtc", sdp}`; 201 with `session.id` and the answer in `transport.sdp`. It bills 15 seconds, counted against the running time.
+- The data channel is `oai-events`. No `session.start` and no audio events go over it. The offer must hold audio, and video with H.264 for the screen.
+- `usage.video_seconds` is billed on top of `seconds`, $0.02 a minute.
+- Video is sampled and resized by OpenAI. No page advises a frame rate or size.

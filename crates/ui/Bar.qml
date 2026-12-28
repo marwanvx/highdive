@@ -449,6 +449,8 @@ Window {
             }
             // Words still on their way after the click that ended it.
             if (bar.liveDismissed) return
+            // Such as why it cannot see the screen after all; the talk goes on.
+            if (text !== "") said.say(text)
             bar.live = state
             bar.liveScreen = screen
             // The talk key starts it too, and the button has to end it then.
