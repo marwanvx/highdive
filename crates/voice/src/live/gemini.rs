@@ -169,6 +169,10 @@ impl Protocol for Gemini {
         !self.duplex()
     }
 
+    fn stills(&self) -> bool {
+        !self.duplex()
+    }
+
     fn create(&self) -> Option<(String, Value)> {
         if !self.interaction.is_empty() {
             return None;
@@ -229,7 +233,23 @@ impl Protocol for Gemini {
                 "mime_type": "image/jpeg",
                 "data": base64(jpeg),
             }),
-            Command::Result { call, ok, text } => json!({
+            Command::Show { jpeg, text, silent } if !self.duplex() => {
+                let mut content = Vec::new();
+                if !text.is_empty() {
+                    content.push(json!({"type": "text", "text": text}));
+                }
+                if let Some(jpeg) = jpeg {
+                    let image = base64(jpeg);
+                    content
+                        .push(json!({"type": "image", "mime_type": "image/jpeg", "data": image}));
+                }
+                let mut input = json!({"event_type": "input", "content": content});
+                if *silent {
+                    input["mode"] = "silent".into();
+                }
+                input
+            }
+            Command::Result { call, ok, text, .. } => json!({
                 "event_type": "function_result",
                 "call_id": call.id,
                 "name": call.name,
@@ -243,7 +263,7 @@ impl Protocol for Gemini {
                 "event_type": "input",
                 "content": [{"type": "text", "text": text}],
             }),
-            Command::News { .. } | Command::End => return Vec::new(),
+            Command::News { .. } | Command::Show { .. } | Command::End => return Vec::new(),
         };
         vec![message.to_string()]
     }

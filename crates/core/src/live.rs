@@ -58,6 +58,17 @@ pub const MODELS: [Model; 3] = [
 ];
 
 impl Model {
+    /// Google's Live Duplex: it sends sound without a break, takes only video and was seen to
+    /// call a thing done which was not.
+    pub fn duplex(&self) -> bool {
+        self.id.contains("duplex")
+    }
+
+    /// Steps it may give one `act`.
+    pub fn steps(&self) -> usize {
+        if self.duplex() { 1 } else { 5 }
+    }
+
     /// Whether it hands work over instead of calling the tools.
     pub fn delegates(&self) -> bool {
         self.provider == "openai"

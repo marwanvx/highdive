@@ -111,24 +111,22 @@ The open mic has no echo cancellation: use headphones, and turn the mic off in n
 
 These spoken commands run locally when they are the whole sentence: stop, cancel, pause, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
 
-### Live conversation
-
-Set `live_model` ([configuration](CONFIGURATION.md#voice)) and the mic button starts a spoken conversation instead of dictation; press it again to end. You can talk over the model. It does small things itself, hands longer work to your AI model, and says when Highdive waits for your click: saying "yes" does not approve. It is billed by its maker for the time or words used. It has only been tested against imitations of the services, so expect rough edges.
-
 ### Spoken replies
 
 Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. **Read replies aloud**, under Settings → Voice and microphone, says what is missing and can download the voice.
 
-### Live conversation (new)
+### Live conversation
 
-Talk and be answered aloud, as on a phone call. It is off until you turn it on. It is new: tell us what breaks.
+Talk and be answered aloud, as on a phone call. It does small things itself, hands longer work to your AI model, and you can talk over it. It is off until you turn it on. It is new and has only been tested against imitations of the services, so expect rough edges, and tell us what breaks.
 
 1. In **Settings → Voice and microphone**, open **Live conversation → Talk with** and pick a model. Each shows its maker and price per minute. It uses your Google Gemini or OpenAI key, the same one as under **Model**; if none is saved, you can paste it there.
 2. Read what leaves your computer: your voice, for the whole conversation. On its free plan Google may use it to improve its products. It costs money for every minute and counts toward your daily spending limit.
 3. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not. If the check fails, nothing changes.
-4. Optional, for the Google models: **Let it see your screen** sends a picture of the window in front about once a second while you talk. It is off until you turn it on.
+4. Optional, for the Google models: **Let it see your screen** sends a picture of the window in front about once a second while you talk. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. It is off until you turn it on.
 
 To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+
+It can click by the name of a control, or at a place on the picture it sees. Gemini Live Duplex takes one step at a time.
 
 To go back to the normal way of talking, choose **Off** in the same list.
 

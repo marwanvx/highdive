@@ -30,6 +30,7 @@ use highdive_desktop::{
     open_windows::Window,
 };
 use std::{
+    any::Any,
     collections::{HashMap, HashSet},
     io,
     path::PathBuf,
@@ -344,8 +345,25 @@ struct Reach {
 /// Where the agent's words to the user go while its task runs.
 type Say = Box<dyn Fn(&str) + Send>;
 
+/// A picture a live session was given, and what maps a position on it.
+struct Given {
+    number: u64,
+    at: VerificationTime,
+    /// The desktop's own `FrameTarget`.
+    target: Box<dyn Any + Send>,
+    size: (u32, u32),
+}
+
+/// The newest pictures kept: the one the model last got is seldom more than a few behind.
+const SHARED: usize = 8;
+/// How long a picture still places a position on it.
+const PLACED: Duration = Duration::from_secs(20);
+
 pub struct Tools<D> {
     desktop: D,
+    /// The target of the frame last shown, and of the pictures a live session got.
+    framed: Option<Box<dyn Any + Send>>,
+    shared: Vec<Given>,
     #[cfg(test)]
     pub(crate) test_catalogue: Option<&'static [crate::tools::ToolSpec]>,
     supervisor: Supervisor,
@@ -448,6 +466,8 @@ impl<D: Desktop> Tools<D> {
         mut approve: impl FnMut(&Preview) -> A + Send + 'static,
     ) -> Self {
         Self {
+            framed: None,
+            shared: Vec::new(),
             desktop,
             #[cfg(test)]
             test_catalogue: None,
@@ -1801,13 +1821,58 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// Give a live session the view a provider would get, while it wants one.
-    fn publish(&self) {
+    fn publish(&mut self) {
         if let Some(view) = &self.last
             && self.supervisor.view_wanted()
             && let Ok(jpeg) = view.image.to_jpeg()
         {
-            self.supervisor.viewed(jpeg);
+            let size = (view.image.width, view.image.height);
+            let number = self.supervisor.viewed(jpeg);
+            if let Some(target) = self.framed.take() {
+                if self.shared.len() == SHARED {
+                    self.shared.remove(0);
+                }
+                self.shared.push(Given {
+                    number,
+                    at: VerificationTime::now(),
+                    target,
+                    size,
+                });
+            }
         }
+    }
+
+    /// Turn a live model's positions, 0 to 1000 across picture `number`, into positions of that
+    /// frame and aim through it. The window must still be the one it showed; every later check of a
+    /// position is the usual one.
+    pub(crate) async fn place(
+        &mut self,
+        number: Option<u64>,
+        steps: &mut serde_json::Value,
+    ) -> Result<(), String> {
+        const OLD: &str =
+            "that picture is too old, so nothing was clicked: look at the screen again";
+        let seen = (self.shared.iter())
+            .find(|s| Some(s.number) == number && s.at.elapsed() < PLACED)
+            .ok_or(OLD)?;
+        let target = seen.target.downcast_ref::<D::FrameTarget>();
+        let (target, (width, height)) = (target.cloned().ok_or(OLD)?, seen.size);
+        if self.focused_window_id().await? != D::frame_window(&target) {
+            return Err(
+                "the window changed since that picture, so nothing was clicked: look again".into(),
+            );
+        }
+        for step in steps.as_array_mut().into_iter().flatten() {
+            for (key, length) in [("x", width), ("y", height)] {
+                if let Some(at) = step.get(key).and_then(serde_json::Value::as_f64) {
+                    let at = at / 1000. * f64::from(length);
+                    step[key] = at.min(f64::from(length.saturating_sub(1))).into();
+                }
+            }
+        }
+        self.desktop.clear_frame();
+        self.show(target);
+        Ok(())
     }
 
     fn check_frame(&mut self, view: &View) -> Result<(), String> {
@@ -1820,6 +1885,7 @@ impl<D: Desktop> Tools<D> {
 
     /// Whatever window this frame shows is now the target.
     fn show(&mut self, target: D::FrameTarget) {
+        self.framed = Some(Box::new(target.clone()));
         self.shown_window = D::frame_window(&target);
         self.desktop.set_focus_handoff(false);
         self.desktop.show_frame(target);

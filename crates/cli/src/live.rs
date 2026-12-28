@@ -73,7 +73,7 @@ pub fn check() -> Result<()> {
     };
     let mut charge = charge(Spend::from_config()?, model);
     charge(0)?;
-    let adapter = protocol(model, key(model)?, prompt::setup(model.delegates()), None);
+    let adapter = protocol(model, key(model)?, prompt::setup(model), None);
     let cost = runtime()?
         .block_on(socket::check(adapter))
         .map_err(|why| why.sentence(model.maker))?;
@@ -151,7 +151,7 @@ fn start(bus: &Bus) -> Result<Talking> {
                 status: Box::new(say),
                 phrases: highdive_core::phrases(),
             };
-            let adapter = protocol(model, key, prompt::setup(model.delegates()), None);
+            let adapter = protocol(model, key, prompt::setup(model), None);
             session.run(socket::open(adapter)).await;
         });
     });

@@ -54,6 +54,7 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
         calls_tools: protocol.calls_tools(),
         takes_news: protocol.takes_news(),
         pictures: protocol.pictures(),
+        stills: protocol.stills(),
         audio,
         commands,
         events: said,

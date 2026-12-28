@@ -13,7 +13,7 @@ use std::{path::PathBuf, time::Duration};
 use tokio::{
     sync::mpsc,
     task::{JoinHandle, JoinSet},
-    time::{Instant, MissedTickBehavior, interval, timeout},
+    time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
 
 /// 20 ms at 16 kHz.
@@ -33,6 +33,15 @@ const UNANSWERED: Duration = Duration::from_secs(30);
 const PATIENCE: Duration = Duration::from_secs(10);
 /// GPT-Live delegates before the last words of the request are transcribed.
 const SETTLE: Duration = Duration::from_millis(600);
+/// A silent picture for a request's start, at most this often.
+const SILENT_EVERY: Duration = Duration::from_secs(3);
+/// What an action changed is painted by then.
+const PAINTED: Duration = Duration::from_millis(500);
+/// A model that takes only video drops a second frame within this, without a word.
+const FRAME: Duration = Duration::from_secs(1);
+const NO_PICTURE: &str = "There is no picture of the screen right now.";
+/// The daemon's answer to a request it handed to the task that runs.
+const ADDED: &str = "Added to the running task.";
 const REPLY_MOST: usize = 2000;
 const TICK: Duration = Duration::from_millis(50);
 
@@ -57,6 +66,8 @@ pub struct Link {
     pub calls_tools: bool,
     pub takes_news: bool,
     pub pictures: bool,
+    /// A full-size picture can be sent as its own message ([`Command::Show`]).
+    pub stills: bool,
     pub audio: mpsc::Sender<Vec<i16>>,
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::Receiver<Event>,
@@ -87,9 +98,24 @@ enum Note {
     /// It waits for the user's click.
     Waiting(u64),
     Progress(String),
-    Done(u64, bool, String),
-    Picture(Option<Vec<u8>>, Option<Call>),
+    /// The run, whether it succeeded, what it said and how to put that.
+    Done(u64, bool, String, &'static str),
+    /// A picture with its number, what it was asked for and which request it was.
+    Picture(Option<(u64, Vec<u8>)>, Want, u64),
     Stops(Option<u64>),
+}
+
+enum Want {
+    /// The next video frame.
+    Video,
+    Look(Call),
+    /// For a request that just began: the model is not to answer it.
+    Silent,
+    /// The screen after an action, and what is still to be told about it.
+    After {
+        report: String,
+        ok: bool,
+    },
 }
 
 /// Who is told how a run ended.
@@ -105,6 +131,9 @@ struct Run {
     asker: Asker,
     /// When to answer "still running" if it has not ended.
     patience: Instant,
+    act: bool,
+    /// Send the screen once it ends.
+    show: bool,
 }
 
 struct State {
@@ -136,7 +165,26 @@ struct State {
     active: Instant,
     spoke: Option<Instant>,
     stops: Option<u64>,
+    /// A video frame is being taken.
     looking: bool,
+    looked: Option<Instant>,
+    /// Pictures asked for so far; after Stop, those up to `dropped` are not sent after all.
+    pictures: u64,
+    dropped: u64,
+    /// The number of the last picture sent, which positions are on, and when it went.
+    seen: Option<u64>,
+    sent: Option<Instant>,
+    silent: Option<Instant>,
+    /// When the last act ended: what was captured before it shows the screen it changed.
+    acted_at: Option<Instant>,
+    /// The positions last clicked, and the picture request after which one shows their effect.
+    clicked: Option<(Vec<[Value; 2]>, u64)>,
+    /// Samples of silence received in a row.
+    hushed: usize,
+    /// The model never stops sending sound.
+    unbroken: bool,
+    /// Steps the model may give one act.
+    most_steps: usize,
 }
 
 /// Sample counts, so that a test's audio decides, not its clock.
@@ -194,6 +242,17 @@ impl Session {
             spoke: None,
             stops: None,
             looking: false,
+            looked: None,
+            pictures: 0,
+            dropped: 0,
+            seen: None,
+            sent: None,
+            silent: None,
+            clicked: None,
+            acted_at: None,
+            hushed: 0,
+            unbroken: self.model.duplex(),
+            most_steps: self.model.steps(),
         };
         // Both calls are admission: nothing is connected to when the limit is spent.
         let minute = if s.screen {
@@ -324,6 +383,17 @@ impl State {
         }
         if onset {
             self.utterance.clear();
+            // So that a position in the request has a picture to be on. Not the user speaking,
+            // and no reason to stay: it touches neither clock.
+            if self.screen
+                && self.link.stills
+                && self.ready
+                && self.runs.is_empty()
+                && self.silent.is_none_or(|at| at.elapsed() >= SILENT_EVERY)
+            {
+                self.silent = Some(Instant::now());
+                self.picture(Want::Silent, Duration::ZERO);
+            }
             if self.speaker.playing() && self.held.is_none() {
                 self.speaker.hold(true);
                 self.held = Some(Held {
@@ -370,16 +440,25 @@ impl State {
                 let now = Instant::now();
                 if pcm.iter().any(|s| s.unsigned_abs() > 200) {
                     self.active = now;
+                    self.hushed = 0;
+                } else {
+                    self.hushed += pcm.len();
                 }
+                let second = self.link.output_rate as usize;
+                // One that sends sound without a break pauses only in silence.
                 if let Some((since, last)) = self.stale
                     && now - last < STALE_GAP
                     && now - since < STALE_MOST
+                    && !(self.unbroken && self.hushed >= second / 2)
                 {
                     self.stale = Some((since, now));
                     return;
                 }
                 self.stale = None;
-                self.speaker.play(&pcm, self.link.output_rate);
+                // Queued, endless silence would be "speaking" for ever.
+                if self.hushed <= second {
+                    self.speaker.play(&pcm, self.link.output_rate);
+                }
             }
             // The maker's own word that the old reply is over: what follows is new.
             Event::Interrupted => {
@@ -415,10 +494,26 @@ impl State {
         match call.name.as_str() {
             "act" => {
                 record("tool_act");
-                match call.args["steps"].as_array().cloned() {
-                    Some(steps) => self.start(Asker::Call(call), Work::Act(steps), PATIENCE),
-                    None => self.answer(call, false, "act needs steps"),
+                let Some(steps) = call.args["steps"].as_array().cloned() else {
+                    return self.answer(call, false, "act needs steps");
+                };
+                if steps.len() > self.most_steps {
+                    let why = "One step per act: call act again for the next, or task for more.";
+                    return self.answer(call, false, why);
                 }
+                let at: Vec<[Value; 2]> = (steps.iter())
+                    .filter(|s| s["op"] == "click" && s.get("x").is_some())
+                    .map(|s| [s["x"].clone(), s["y"].clone()])
+                    .collect();
+                if !at.is_empty() {
+                    let again = |(before, _): &(Vec<_>, u64)| at.iter().any(|p| before.contains(p));
+                    if self.clicked.as_ref().is_some_and(again) {
+                        let why = "That click was already made. Look at the new picture first.";
+                        return self.answer(call, false, why);
+                    }
+                    self.clicked = Some((at, u64::MAX));
+                }
+                self.start(Asker::Call(call), Work::Act(steps), PATIENCE);
             }
             "task" => {
                 record("tool_task");
@@ -428,7 +523,8 @@ impl State {
                 }
                 let work = Work::Task(request.into());
                 if self.link.takes_news {
-                    self.answer(call, true, "Started. You will be told how it ends.");
+                    let started = "Started. You will be told how it ends.";
+                    self.answer(call, true, started);
                     self.start(Asker::News(None), work, PATIENCE);
                 } else {
                     // Only a result reaches this model, so wait for one a little longer.
@@ -442,13 +538,22 @@ impl State {
             }
             "look" => {
                 record("tool_look");
-                self.picture(Some(call));
+                if self.link.pictures {
+                    self.picture(Want::Look(call), Duration::ZERO);
+                } else {
+                    self.answer(call, false, NO_PICTURE);
+                }
             }
             _ => self.answer(call, false, "There is no such tool."),
         }
     }
 
     fn answer(&mut self, call: Call, ok: bool, text: &str) {
+        self.reply(call, ok, text, false);
+    }
+
+    /// `shows`: a picture follows, which is what the model should answer.
+    fn reply(&mut self, call: Call, ok: bool, text: &str, shows: bool) {
         let mut text = text.to_owned();
         if !self.unsaid.is_empty() {
             text = format!("{text}\nAlso: {}", std::mem::take(&mut self.unsaid));
@@ -457,6 +562,7 @@ impl State {
             call,
             ok,
             text: clip(&text),
+            shows,
         });
     }
 
@@ -479,8 +585,10 @@ impl State {
             id,
             asker,
             patience: Instant::now() + patience,
+            act: matches!(work, Work::Act(_)),
+            show: matches!(work, Work::Act(_)) && self.screen && self.link.stills,
         });
-        let (daemon, notes) = (self.daemon.clone(), self.notes.clone());
+        let (daemon, notes, seen) = (self.daemon.clone(), self.notes.clone(), self.seen);
         self.jobs.spawn(async move {
             let mut lines = Vec::new();
             let on = |event: &TaskEvent| match event {
@@ -495,16 +603,19 @@ impl State {
             };
             let act = matches!(work, Work::Act(_));
             let ended = match work {
-                Work::Act(steps) => highdive_core::act_at(&daemon, steps, on).await,
+                Work::Act(steps) => highdive_core::act_at(&daemon, steps, seen, on).await,
                 Work::Task(request) => highdive_core::task_at(&daemon, &request, on).await,
             };
-            let (ok, text) = match ended {
+            let how = |ok| if ok { "Finished" } else { "Not done" };
+            let (ok, text, how) = match ended {
                 // An act's own step results say what happened; a task's end does.
-                Ok(end) if act && !lines.is_empty() => (end.success, lines.join("\n")),
-                Ok(end) => (end.success, end.text),
-                Err(_) => (false, "Highdive did not answer.".into()),
+                Ok(end) if act && !lines.is_empty() => {
+                    (end.success, lines.join("\n"), how(end.success))
+                }
+                Ok(end) => (end.success, end.text, how(end.success)),
+                Err(_) => (false, "Highdive did not answer.".into(), how(false)),
             };
-            let _ = notes.send(Note::Done(id, ok, text));
+            let _ = notes.send(Note::Done(id, ok, text, how));
         });
     }
 
@@ -523,37 +634,8 @@ impl State {
                     self.news(format!("Running: {text}"), false, None);
                 }
             }
-            Note::Done(id, ok, text) => {
-                self.waiting = false;
-                self.active = Instant::now();
-                if let Some(at) = self.runs.iter().position(|r| r.id == id) {
-                    match self.runs.swap_remove(at).asker {
-                        Asker::Call(call) => self.answer(call, ok, &text),
-                        Asker::News(delegation) if ok && text == "Added to the running task." => {
-                            self.news(text, true, delegation);
-                        }
-                        Asker::News(delegation) => {
-                            let how = if ok { "Finished" } else { "Not done" };
-                            self.news(format!("{how}: {text}"), true, delegation);
-                        }
-                    }
-                }
-            }
-            Note::Picture(jpeg, call) => {
-                self.looking = false;
-                let sent = self.link.pictures
-                    && jpeg.is_some_and(|jpeg| {
-                        self.link.commands.send(Command::Picture(jpeg)).is_ok()
-                    });
-                if let Some(call) = call {
-                    let text = if sent {
-                        "The current picture of the screen was sent."
-                    } else {
-                        "There is no picture of the screen right now."
-                    };
-                    self.answer(call, sent, text);
-                }
-            }
+            Note::Done(id, ok, text, how) => self.done(id, ok, text, how),
+            Note::Picture(picture, want, ticket) => self.pictured(picture, want, ticket),
             Note::Stops(stops) => {
                 if let Some(stops) = stops
                     && self
@@ -566,6 +648,129 @@ impl State {
             }
         }
         None
+    }
+
+    fn done(&mut self, id: u64, ok: bool, text: String, how: &str) {
+        self.waiting = false;
+        self.active = Instant::now();
+        let Some(at) = self.runs.iter().position(|r| r.id == id) else {
+            return;
+        };
+        let run = self.runs.swap_remove(at);
+        if run.act {
+            self.acted_at = Some(Instant::now());
+            if let Some((_, after)) = &mut self.clicked
+                && *after == u64::MAX
+            {
+                *after = self.pictures;
+            }
+        }
+        let report = match run.asker {
+            Asker::Call(call) => {
+                self.reply(call, ok, &text, run.show);
+                String::new()
+            }
+            Asker::News(delegation) if ok && text == ADDED => {
+                return self.news(text, true, delegation);
+            }
+            Asker::News(delegation) => {
+                let report = format!("{how}: {text}");
+                if !run.show {
+                    return self.news(report, true, delegation);
+                }
+                // With the picture, so that the model answers once.
+                format!("{report}\n")
+            }
+        };
+        if run.show {
+            self.picture(Want::After { report, ok }, PAINTED);
+        }
+    }
+
+    fn pictured(&mut self, picture: Option<(u64, Vec<u8>)>, want: Want, ticket: u64) {
+        let early = !self.link.stills && self.sent.is_some_and(|at| at.elapsed() < FRAME);
+        match want {
+            Want::Video => {
+                self.looking = false;
+                if !early {
+                    self.video(picture, ticket);
+                }
+            }
+            Want::Look(call) if self.link.stills => {
+                if picture.is_none() {
+                    return self.answer(call, false, NO_PICTURE);
+                }
+                self.reply(call, true, "The picture of the screen follows.", true);
+                self.show(picture, ticket, "This is the screen now.".into(), false);
+            }
+            Want::Look(call) if early => {
+                let text = "You have a picture of the screen from less than a second ago.";
+                self.answer(call, true, text);
+            }
+            Want::Look(call) => {
+                if self.video(picture, ticket) {
+                    self.answer(call, true, "The current picture of the screen was sent.");
+                } else {
+                    self.answer(call, false, NO_PICTURE);
+                }
+            }
+            Want::Silent => {
+                if picture.is_some() {
+                    self.show(picture, ticket, String::new(), true);
+                }
+            }
+            Want::After { report, ok } => {
+                if ticket <= self.dropped {
+                    return;
+                }
+                let words = match (&picture, ok) {
+                    (None, _) => "No picture of the screen could be taken.",
+                    (_, true) => {
+                        "The screen after that step. If the request has another step, do it now."
+                    }
+                    (_, false) => "The screen now, after that step failed.",
+                };
+                self.show(picture, ticket, format!("{report}{words}"), false);
+            }
+        }
+    }
+
+    /// One frame of video.
+    fn video(&mut self, picture: Option<(u64, Vec<u8>)>, ticket: u64) -> bool {
+        let Some((number, jpeg)) = picture else {
+            return false;
+        };
+        let sent = self.link.commands.send(Command::Picture(jpeg)).is_ok();
+        if sent {
+            self.gave(number);
+            // Where full pictures go, a frame taken before the change was painted is no news.
+            if !self.link.stills {
+                self.seen_since(ticket);
+            }
+        }
+        sent
+    }
+
+    /// A full picture as a message of its own.
+    fn show(&mut self, picture: Option<(u64, Vec<u8>)>, ticket: u64, text: String, silent: bool) {
+        let jpeg = picture.map(|(number, jpeg)| {
+            self.gave(number);
+            self.seen_since(ticket);
+            jpeg
+        });
+        let _ = (self.link.commands).send(Command::Show { jpeg, text, silent });
+    }
+
+    fn gave(&mut self, number: u64) {
+        self.seen = Some(number);
+        self.sent = Some(Instant::now());
+    }
+
+    /// The model has a picture from request `ticket`: one after a click shows what it did.
+    fn seen_since(&mut self, ticket: u64) {
+        if (self.clicked.as_ref()).is_some_and(|(_, after)| ticket > *after) {
+            self.clicked = None;
+        }
     }
 
     /// Answer a call that is still running, and turn its end into news.
@@ -587,24 +792,23 @@ impl State {
     fn stop(&mut self) {
         // Our own stop must not read as the user pressing Stop, which ends the session.
         self.stops = None;
+        self.dropped = self.pictures;
+        self.runs.iter_mut().for_each(|run| run.show = false);
         let daemon = self.daemon.clone();
         self.jobs.spawn(async move {
             let _ = highdive_core::halt_at(&daemon, false).await;
         });
     }
 
-    fn picture(&mut self, call: Option<Call>) {
-        if !self.link.pictures {
-            if let Some(call) = call {
-                self.answer(call, false, "There is no picture of the screen right now.");
-            }
-            return;
-        }
-        self.looking = true;
+    fn picture(&mut self, want: Want, after: Duration) {
+        self.pictures += 1;
+        let ticket = self.pictures;
         let (daemon, notes) = (self.daemon.clone(), self.notes.clone());
+        let fresh = !after.is_zero() || self.acted_at.is_some_and(|at| at.elapsed() < FRAME);
         self.jobs.spawn(async move {
-            let jpeg = highdive_core::picture_at(&daemon).await.ok().flatten();
-            let _ = notes.send(Note::Picture(jpeg, call));
+            sleep(after).await;
+            let picture = highdive_core::picture_at(&daemon, fresh).await;
+            let _ = notes.send(Note::Picture(picture.ok().flatten(), want, ticket));
         });
     }
 
@@ -644,8 +848,15 @@ impl State {
                 false,
             );
         }
-        if self.ready && self.screen && !self.looking && ticks.is_multiple_of(20) {
-            self.picture(None);
+        if self.ready
+            && self.screen
+            && self.link.pictures
+            && !self.looking
+            && self.looked.is_none_or(|at| at.elapsed() >= FRAME)
+        {
+            self.looking = true;
+            self.looked = Some(now);
+            self.picture(Want::Video, Duration::ZERO);
         }
         if self.spoke.is_some_and(|at| now - at >= UNANSWERED) {
             return Some(Failure::Silent.sentence(self.link.maker));

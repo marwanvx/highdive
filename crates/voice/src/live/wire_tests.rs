@@ -1,9 +1,7 @@
 //! Both wires against a local server that speaks from the makers' own examples
 //! (tests/fixtures/live/*/SOURCES.md). What we send is checked strictly: a field that is in no
 //! example and not listed here by name fails, and so does a missing one.
-use super::{
-    Command, Event, Failure, Protocol, Setup, prompt, protocol, session::Link, socket::open,
-};
+use super::{Command, Event, Failure, Protocol, prompt, protocol, session::Link, socket::open};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
@@ -239,14 +237,9 @@ fn strict(sent: &Value, examples: &[&str], also: &[&str], required: &[&str]) {
     }
 }
 
-fn model(id: &str, base: &str, delegates: bool) -> Box<dyn Protocol> {
-    let setup: Setup = prompt::setup(delegates);
-    protocol(
-        highdive_core::live::model(id).unwrap(),
-        KEY.into(),
-        setup,
-        Some(base),
-    )
+fn model(id: &str, base: &str) -> Box<dyn Protocol> {
+    let model = highdive_core::live::model(id).unwrap();
+    protocol(model, KEY.into(), prompt::setup(model), Some(base))
 }
 
 async fn event(link: &mut Link) -> Event {
@@ -269,7 +262,7 @@ async fn failed(link: Link) -> Failure {
 /// Create, connect, and the server's word that it started.
 async fn gemini(id: &str) -> (Server, Link) {
     let mut server = Server::start(None).await;
-    let mut link = open(model(id, &server.base, false));
+    let mut link = open(model(id, &server.base));
     let Saw::Post { path, head, body } = server.next().await else {
         panic!("the interaction is created first");
     };
@@ -320,7 +313,7 @@ async fn gemini(id: &str) -> (Server, Link) {
 
 async fn gpt() -> (Server, Link) {
     let mut server = Server::start(None).await;
-    let mut link = open(model("gpt-live-1.2", &server.base, true));
+    let mut link = open(model("gpt-live-1.2", &server.base));
     let Saw::Socket { path, headers } = server.next().await else {
         panic!("the socket");
     };
@@ -350,6 +343,7 @@ async fn gpt() -> (Server, Link) {
 
 fn result(text: &str, call: super::Call) -> Command {
     Command::Result {
+        shows: false,
         call,
         ok: true,
         text: text.into(),
@@ -373,7 +367,7 @@ async fn latency_of_our_part_of_each_way() {
     };
     let (_dir, path, _) = daemon();
     let mut server = Server::start(None).await;
-    let link = open(model("gemini-live-1", &server.base, false));
+    let link = open(model("gemini-live-1", &server.base));
     let (mic, heard) = mpsc::channel(64);
     let speaker = Fake::default();
     let session = Session {
@@ -514,6 +508,29 @@ async fn gemini_live_from_start_to_close() {
         &[],
         &[".event_type", ".content.type", ".content.text"],
     );
+    let show = |silent, text: &str| Command::Show {
+        jpeg: Some(vec![0xff, 0xd8]),
+        text: text.into(),
+        silent,
+    };
+    link.commands.send(show(false, "The screen.")).unwrap();
+    let still = server.message().await;
+    strict(
+        &still,
+        &[
+            fixture!("gemini/client-input-text.json"),
+            fixture!("gemini/client-input-image.json"),
+        ],
+        &[],
+        &[".event_type", ".content.type", ".content.data"],
+    );
+    assert_eq!(still["content"][0]["text"], "The screen.");
+    assert_eq!(still["content"][1]["type"], "image");
+    link.commands.send(show(true, "")).unwrap();
+    let still = server.message().await;
+    // Google's SDK (InputDeliveryMode); no document example.
+    assert_eq!(still["mode"], "silent");
+    assert_eq!(still["content"].as_array().unwrap().len(), 1);
     link.commands
         .send(Command::Picture(vec![0xff, 0xd8]))
         .unwrap();
@@ -566,7 +583,7 @@ fn gemini_live_usage_is_counted_once_also_across_a_reconnect() {
         let usage = json!({"total_input_tokens": tokens});
         json!({"event_type": "usage_update", "usage": usage}).to_string()
     };
-    let mut live = model("gemini-live-1", "ws://x", false);
+    let mut live = model("gemini-live-1", "ws://x");
     let cost = |live: &mut Box<dyn Protocol>, tokens| match live.decode(&usage(tokens)).pop() {
         Some(super::Decoded::Event(Event::Cost(cost))) => cost,
         other => panic!("{other:?}"),
@@ -595,10 +612,7 @@ async fn gemini_duplex_takes_low_thinking_and_no_text_mid_session() {
     assert_eq!(server.message().await["event_type"], "interaction.complete");
     server.say(fixture!("gemini/server-completed.json"));
     assert_eq!(link.done.await.unwrap(), Ok(()));
-    let body = model("gemini-live-duplex-1", "ws://x", false)
-        .create()
-        .unwrap()
-        .1;
+    let body = model("gemini-live-duplex-1", "ws://x").create().unwrap().1;
     assert_eq!(body["generation_config"]["thinking_level"], "low");
 }
 
@@ -703,15 +717,15 @@ async fn a_refusal_at_the_door_is_one_of_our_sentences() {
         (429, "rate_limit_exceeded", Failure::Limit),
         (429, "insufficient_quota", Failure::Credit),
     ] {
-        for (id, delegates) in [("gemini-live-1", false), ("gpt-live-1.2", true)] {
+        for id in ["gemini-live-1", "gpt-live-1.2"] {
             let server = Server::start(Some(Refuse(status, code))).await;
-            let link = open(model(id, &server.base, delegates));
+            let link = open(model(id, &server.base));
             assert_eq!(failed(link).await, why, "{id} {status} {code}");
         }
     }
     // No network: nobody listens there.
-    for (id, delegates) in [("gemini-live-1", false), ("gpt-live-1.2", true)] {
-        let link = open(model(id, "ws://127.0.0.1:1", delegates));
+    for id in ["gemini-live-1", "gpt-live-1.2"] {
+        let link = open(model(id, "ws://127.0.0.1:1"));
         assert_eq!(failed(link).await, Failure::Network);
     }
 }
@@ -749,7 +763,7 @@ async fn errors_and_closes_from_the_server_end_it_with_their_reason() {
 #[tokio::test]
 async fn a_socket_that_opens_and_says_nothing_is_given_up() {
     let mut server = Server::start(None).await;
-    let link = open(model("gpt-live-1.2", &server.base, true));
+    let link = open(model("gpt-live-1.2", &server.base));
     server.next().await;
     server.message().await;
     tokio::time::pause();
@@ -759,11 +773,7 @@ async fn a_socket_that_opens_and_says_nothing_is_given_up() {
 #[tokio::test]
 async fn the_check_is_ready_or_says_why_and_leaves_no_session() {
     let mut server = Server::start(None).await;
-    let check = tokio::spawn(super::socket::check(model(
-        "gpt-live-1.2",
-        &server.base,
-        true,
-    )));
+    let check = tokio::spawn(super::socket::check(model("gpt-live-1.2", &server.base)));
     server.next().await;
     server.message().await;
     server.say(fixture!("openai/server.session.started.json"));
@@ -773,7 +783,7 @@ async fn the_check_is_ready_or_says_why_and_leaves_no_session() {
     assert!(matches!(server.next().await, Saw::Gone));
 
     let server = Server::start(Some(Refuse(401, "invalid_api_key"))).await;
-    let check = super::socket::check(model("gemini-live-1", &server.base, false));
+    let check = super::socket::check(model("gemini-live-1", &server.base));
     assert_eq!(check.await, Err(Failure::Key));
 }
 

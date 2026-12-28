@@ -26,11 +26,21 @@ pub struct Call {
 /// What the session tells the model, apart from its audio.
 #[derive(Debug, PartialEq)]
 pub enum Command {
+    /// The next frame of video.
     Picture(Vec<u8>),
+    /// A full picture and words about it as a message of its own, for a model that takes one
+    /// ([`Protocol::stills`]). With `silent` the model does not answer it.
+    Show {
+        jpeg: Option<Vec<u8>>,
+        text: String,
+        silent: bool,
+    },
     Result {
         call: Call,
         ok: bool,
         text: String,
+        /// A [`Command::Show`] follows, which is what the model should answer.
+        shows: bool,
     },
     /// An update about a task: `speak` asks the model to say it, else it only knows.
     News {
@@ -185,6 +195,10 @@ pub trait Protocol: Send {
     /// Whether a picture can be sent mid-session.
     fn pictures(&self) -> bool {
         true
+    }
+    /// Whether it takes [`Command::Show`].
+    fn stills(&self) -> bool {
+        false
     }
     /// Whether an update can reach the model outside a tool result.
     fn takes_news(&self) -> bool {

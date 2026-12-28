@@ -65,6 +65,9 @@ struct Opts {
     daemon: PathBuf,
     takes_news: bool,
     pictures: bool,
+    stills: bool,
+    screen: bool,
+    model: &'static str,
     budget: u64,
 }
 
@@ -74,6 +77,9 @@ impl Default for Opts {
             daemon: "/nonexistent/control.sock".into(),
             takes_news: true,
             pictures: true,
+            stills: false,
+            screen: false,
+            model: "gemini-live-1",
             budget: u64::MAX,
         }
     }
@@ -89,8 +95,8 @@ fn start(opts: Opts) -> Rig {
     let total = spent.clone();
     let budget = opts.budget;
     let session = Session {
-        model: highdive_core::live::model("gemini-live-1").unwrap(),
-        screen: false,
+        model: highdive_core::live::model(opts.model).unwrap(),
+        screen: opts.screen,
         daemon: opts.daemon,
         mic: heard,
         speaker: Box::new(speaker.clone()),
@@ -111,6 +117,7 @@ fn start(opts: Opts) -> Rig {
         calls_tools: true,
         takes_news: opts.takes_news,
         pictures: opts.pictures,
+        stills: opts.stills,
         audio,
         commands,
         events: events_in,
@@ -192,6 +199,15 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
         let supervisor = jobs.supervisor();
         runtime.block_on(async move {
             while let Some(mut job) = jobs.next().await {
+                if job.kind == JobKind::View {
+                    supervisor.viewed(b"jpeg".to_vec());
+                    let _ = job.events.send(TaskEvent::End(Ended {
+                        kind: EndKind::Done,
+                        text: String::new(),
+                        success: true,
+                    }));
+                    continue;
+                }
                 let words = match &job.kind {
                     JobKind::Steps(args) => args.clone(),
                     _ => job.request.clone(),
@@ -224,11 +240,12 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
                     }
                     .into(),
                 });
-                let _ = job.events.send(TaskEvent::End(Ended {
+                let ended = Ended {
                     kind: if ok { EndKind::Done } else { EndKind::Failed },
                     text: if ok { "All done." } else { "Stopped." }.into(),
                     success: ok,
-                }));
+                };
+                let _ = job.events.send(TaskEvent::End(ended));
             }
         });
     }
@@ -474,6 +491,159 @@ async fn act_is_done_and_answered_and_a_risky_step_waits_for_a_click() {
     rig.call("approve", json!({})).await;
     assert_eq!(rig.result().await, (false, "There is no such tool.".into()));
     assert_eq!(seen.lock().unwrap().len(), before);
+    rig.end().await;
+}
+
+impl Rig {
+    /// The next thing told that is not a frame of video.
+    async fn past_video(&mut self) -> Command {
+        loop {
+            match self.told().await {
+                Command::Picture(_) => {}
+                other => return other,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_and_for_a_look() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        screen: true,
+        stills: true,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    // The video.
+    assert_eq!(rig.told().await, Command::Picture(b"jpeg".to_vec()));
+    rig.mic.send(Ok(speech())).await.unwrap();
+    let silent = Command::Show {
+        jpeg: Some(b"jpeg".to_vec()),
+        text: String::new(),
+        silent: true,
+    };
+    assert_eq!(rig.past_video().await, silent);
+    rig.call("act", json!({"steps":[{"op":"click","x":500,"y":250}]}))
+        .await;
+    match rig.past_video().await {
+        Command::Result {
+            ok: true,
+            shows: true,
+            text,
+            ..
+        } => assert_eq!(text, "1 key: pressed"),
+        other => panic!("first the plain result: {other:?}"),
+    }
+    // Before the screen after it has arrived, the same click is not made again.
+    rig.call("act", json!({"steps":[{"op":"click","x":500,"y":250}]}))
+        .await;
+    match rig.past_video().await {
+        Command::Result { ok, text, .. } => assert!(!ok && text.contains("already made"), "{text}"),
+        other => panic!("{other:?}"),
+    }
+    match rig.past_video().await {
+        Command::Show {
+            jpeg: Some(_),
+            text,
+            silent: false,
+        } => assert!(text.starts_with("The screen after that step."), "{text}"),
+        other => panic!("then the screen: {other:?}"),
+    }
+    let steps = seen.lock().unwrap().last().unwrap().clone();
+    assert!(
+        steps.contains(r#""view":"#) && !steps.contains(r#""view":null"#),
+        "{steps}"
+    );
+    rig.call("look", json!({})).await;
+    assert!(matches!(
+        rig.past_video().await,
+        Command::Result {
+            ok: true,
+            shows: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        rig.past_video().await,
+        Command::Show {
+            jpeg: Some(_),
+            silent: false,
+            ..
+        }
+    ));
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_click_is_not_made_twice_on_one_picture() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    let click = json!({"steps":[{"op":"click","x":500,"y":250}]});
+    // Without a picture there is nothing the position could be on.
+    rig.call("act", click.clone()).await;
+    assert!(!rig.result().await.0);
+    rig.call("look", json!({})).await;
+    assert!(matches!(rig.told().await, Command::Picture(_)));
+    assert!(rig.result().await.0);
+    rig.call("act", click.clone()).await;
+    assert!(rig.result().await.0);
+    rig.call("act", click.clone()).await;
+    let (ok, text) = rig.result().await;
+    assert!(!ok && text.contains("already made"), "{text}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    sleep(Duration::from_millis(1100)).await;
+    rig.call("look", json!({})).await;
+    assert!(matches!(rig.told().await, Command::Picture(_)));
+    assert!(rig.result().await.0);
+    rig.call("act", click).await;
+    assert!(rig.result().await.0);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_video_only_model_gets_one_frame_a_second_and_one_step_at_a_time() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        model: "gemini-live-duplex-1",
+        takes_news: false,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.call("look", json!({})).await;
+    assert!(matches!(rig.told().await, Command::Picture(_)));
+    assert!(rig.result().await.0);
+    rig.call("look", json!({})).await;
+    let (ok, text) = rig.result().await;
+    assert!(ok && text.contains("less than a second ago"), "{text}");
+    let key = json!({"op":"key","keys":["Down"]});
+    rig.call("act", json!({"steps":[key, key]})).await;
+    let (ok, text) = rig.result().await;
+    assert!(!ok && text.starts_with("One step per act"), "{text}");
+    assert!(seen.lock().unwrap().is_empty());
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_that_never_stops_does_not_keep_the_session_speaking() {
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    for _ in 0..50 {
+        // 100 ms of silence each.
+        rig.send(Event::Audio(vec![0; 2400])).await;
+    }
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.speaker.0.lock().unwrap().queued, 24000);
+    rig.send(Event::Audio(vec![1000; 2400])).await;
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.speaker.0.lock().unwrap().queued, 26400);
     rig.end().await;
 }
 

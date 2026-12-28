@@ -162,13 +162,19 @@ enum Request {
     /// A live model's `act`: `do` steps the daemon replays with no model (see `door`).
     Do {
         steps: Vec<serde_json::Value>,
+        /// The picture that positions in the steps are on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<u64>,
     },
     /// A live model's `task`: as `ask`, but its words are never read as a stop or an answer.
     Live {
         request: String,
     },
-    /// The filtered view of the focused window as JPEG, at most once a second.
-    View {},
+    /// The filtered view of the focused window as JPEG, at most once a second unless `fresh`.
+    View {
+        #[serde(default)]
+        fresh: bool,
+    },
     Record {
         timeline: Timeline,
     },
@@ -335,7 +341,7 @@ async fn handle(
                     }
                 }
             }
-            Ok(Request::Do { steps }) => match door::check(&steps) {
+            Ok(Request::Do { steps, view }) => match door::check(&steps, view) {
                 // Queued, it would land on whatever is on screen minutes later.
                 Ok(_) if events.running.load(Ordering::SeqCst) > 0 => door::BUSY_ACT,
                 Ok(args) => {
@@ -381,9 +387,9 @@ async fn handle(
                     continue;
                 }
             }
-            Ok(Request::View {}) => {
-                let picture = events.view(&jobs).await;
-                door::write_picture(&mut writer, picture.as_deref().map(Vec::as_slice)).await?;
+            Ok(Request::View { fresh }) => {
+                let picture = events.view(&jobs, fresh).await;
+                door::write_picture(&mut writer, picture).await?;
                 continue;
             }
             Ok(Request::Composing { open }) => {
@@ -2347,6 +2353,7 @@ mod tests {
             r#"[{"op":"check","target":"~/.ssh/id"}]"#.into(),
             r#"[{"op":"script","code":"1"}]"#.into(),
             r#"[{"op":"click","at":{"x":1,"y":2}}]"#.into(),
+            // A position needs the picture it is on, both numbers, and no name beside it.
             r#"[{"op":"click","x":1,"y":2}]"#.into(),
         ] {
             let line = format!("{{\"command\":\"do\",\"steps\":{steps}}}\n");
@@ -2355,6 +2362,17 @@ mod tests {
                 serde_json::from_slice(&read_line(&mut client).await.unwrap()).unwrap();
             assert!(matches!(end, TaskEvent::End(e) if !e.success), "{steps}");
         }
+        for steps in [
+            r#"[{"op":"click","x":1001,"y":2}]"#,
+            r#"[{"op":"click","x":1}]"#,
+            r#"[{"op":"click","x":1,"y":2,"element":"Save"}]"#,
+            r#"[{"op":"set","x":1,"y":2,"number":1}]"#,
+        ] {
+            assert!(door::check(&serde_json::from_str::<Vec<_>>(steps).unwrap(), Some(1)).is_err());
+        }
+        let steps = r#"[{"op":"click","x":500,"y":0},{"op":"scroll","x":1,"y":1000}]"#;
+        let args = door::check(&serde_json::from_str::<Vec<_>>(steps).unwrap(), Some(7)).unwrap();
+        assert!(args.contains(r#""view":7"#), "{args}");
         assert!(worker.try_recv().is_err());
         events.running.fetch_add(1, Ordering::SeqCst);
         let line = format!("{{\"command\":\"do\",\"steps\":[{wait}]}}\n");
@@ -2371,12 +2389,35 @@ mod tests {
         let events = bus();
         let (jobs, mut worker) = mpsc::unbounded_channel();
         events.running.fetch_add(1, Ordering::SeqCst);
-        events.supervisor.viewed(vec![1, 2, 3]);
-        assert_eq!(events.view(&jobs).await.as_deref(), Some(&vec![1, 2, 3]));
+        let number = events.supervisor.viewed(vec![1, 2, 3]);
+        let first = events.view(&jobs, false).await.unwrap();
+        assert_eq!(
+            (first.0, first.1.as_slice()),
+            (number, [1, 2, 3].as_slice())
+        );
         // The video has just taken its picture: a look still gets it.
         events.supervisor.viewed(vec![4]);
-        assert_eq!(events.view(&jobs).await.as_deref(), Some(&vec![4]));
+        let again = events.view(&jobs, false).await.expect("the recent picture");
+        assert_eq!(again.1.as_slice(), [4]);
+        // After an action only a new one will do, and a running task takes none here.
+        assert!(events.view(&jobs, true).await.is_none());
         assert!(worker.try_recv().is_err());
+        // Idle, a new one is asked for at once.
+        events.running.store(0, Ordering::SeqCst);
+        let after = tokio::spawn({
+            let events = events.clone();
+            async move { events.view(&jobs, true).await }
+        });
+        let job = worker.recv().await.unwrap();
+        assert_eq!(job.kind, JobKind::View);
+        events.supervisor.viewed(vec![5]);
+        let done = Ended {
+            kind: crate::task::EndKind::Done,
+            text: String::new(),
+            success: true,
+        };
+        job.events.send(TaskEvent::End(done)).unwrap();
+        assert_eq!(after.await.unwrap().unwrap().1.as_slice(), [5]);
     }
 
     #[tokio::test]

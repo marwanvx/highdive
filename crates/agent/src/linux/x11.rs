@@ -23,6 +23,7 @@ use highdive_desktop::{
 };
 use std::io;
 
+#[derive(Clone)]
 pub struct FrameTarget {
     generation: u64,
     client: Option<u64>,

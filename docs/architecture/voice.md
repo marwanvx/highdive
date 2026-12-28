@@ -78,16 +78,27 @@ The model Highdive suggests is Parakeet TDT 0.6B v3 by NVIDIA, [CC BY 4.0](https
 
 ## Live conversation
 
-`crates/voice/src/live/`. The microphone goes to a model that answers aloud: Gemini Live, GPT-Live or Gemini Live Duplex, chosen by `live_model`.
+`crates/voice/src/live/`. The microphone goes to a model that answers aloud: Gemini Live, Gemini 4 Live, GPT-Live or Gemini Live Duplex, chosen by `live_model`.
 
-- `gemini.rs` and `openai.rs` are each maker's wire format and do no I/O; `socket.rs` carries them (time limits, three reconnects, closing); `session.rs` acts on what they say; `devices.rs` is the microphone, speaker and jitter buffer.
+- `gemini.rs` (Gemini Live and Duplex, Google's Live Interactions API), `bidi.rs` (Gemini 4 Live, `BidiGenerateContent`) and `openai.rs` are the wire formats and do no I/O. `socket.rs` carries them (time limits, three reconnects in a row, closing), and `session.rs` acts on what they say. `devices.rs` is the microphone, speaker and jitter buffer.
 - Echo removal (`echo.rs`) takes what is played out of what is heard, so a model does not answer itself.
 - Audio leaves in 20 ms chunks with no speech gate, and waits (up to 10 s) while the session connects, so first words are kept.
-- When the user starts speaking over the model, playback is held at once, resumed after a short sound and discarded after 0.6 s of speech.
-- The models get four tools: `act` (up to five `do` steps, aimed by name), `task` (hand work to the chosen AI), `stop` and `look`. GPT-Live takes no tools: it delegates, and the request is the transcript of what the user said.
+- When the user starts speaking over the model, playback is held at once, resumed after a short sound and discarded after 0.6 s of speech. More than a second of silence from the model is not queued, as some never stop sending.
+- The models get four tools: `act` (`do` steps), `task` (hand work to the chosen AI), `stop` and `look`. GPT-Live takes no tools: it delegates, and the request is the transcript of what the user said. Duplex gets one step per `act`, the others five.
 - `act` runs the same checks as a model's `do`, takes no screenshot for keys, media, volume, open or focus, and answers as soon as its last input is sent.
+- A task that ended in words only is passed on as an answer that confirms nothing, not as finished.
+
+Pictures, while the screen is shared:
+
+- Every model gets about one video frame a second. A second one within a second is never sent to Duplex, which would drop it unsaid.
+- Gemini Live and Gemini 4 Live also get a full-size picture as a message of its own: after each `act` (first the plain result, then the screen 0.5 s later) and for `look`. Gemini Live gets one, not to be answered, when the user starts speaking. A picture inside a tool result would be shrunk.
+- A `look` within a second of the last picture gets that one; the daemon takes at most one a second, and a new one right after an `act`.
+
+A position (`x`, `y` from 0 to 1000 on a click, hover or scroll) is on the last picture the model was given. The daemon numbers each picture and the worker keeps the last eight frame targets (`Tools::place`), so a position is mapped and checked like the main agent's. It is refused if that picture is older than 20 s or another window has the focus. The session does not repeat a click at the same position before the model has a new picture.
+
+- Gemini 4 Live cuts itself off at every message of ours that is a turn, so what needs no answer goes as video, and a result that a picture follows is scheduled silent. A dropped connection resumes with the server's handle. A turn that ends with nothing in it is asked for again, at most twice for a request and never after an action.
 - A session ends on the mic button, Stop, two quiet minutes, 30 s with no answer, the daily limit or a failure, always with one sentence.
-- The wire formats follow the makers' documents and SDKs and are tested only against local servers that speak their examples. No real session has been run.
+- The wire formats follow the makers' documents and SDKs and are tested only against local servers that speak their examples (`crates/voice/tests/fixtures/live/`). No real session has been run with this code.
 
 ## Spoken replies
 

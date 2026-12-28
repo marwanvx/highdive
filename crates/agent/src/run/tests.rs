@@ -632,6 +632,67 @@ async fn a_live_models_steps_ask_like_a_models_and_keep_the_do_schema() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_live_models_position_is_on_the_picture_it_got_and_passes_the_same_checks() {
+    use crate::agent::Outcome;
+    let (mut t, s) = tools(false);
+    let supervisor = t.supervisor();
+    supervisor.want_view();
+    crate::replay::view(&mut t).await.unwrap();
+    let (number, _) = supervisor.view().unwrap();
+    let click =
+        |view: u64| format!(r#"{{"steps":[{{"op":"click","x":500,"y":1000}}],"view":{view}}}"#);
+    let done = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    assert!(
+        matches!(done, Outcome::Done { success: true, .. }),
+        "{done:?}"
+    );
+    // 0 to 1000 across the 1280 by 720 picture, then the frame's own mapping.
+    let want = {
+        let layout = s.layout.lock().unwrap();
+        let shown = layout.generation();
+        layout
+            .to_logical(&highdive_desktop::coords::ModelPoint::new(
+                shown, 0, 640., 719.,
+            ))
+            .unwrap()
+    };
+    let moved: Vec<_> = (events(&s).into_iter())
+        .filter_map(|e| match e {
+            InputEvent::Move { x, y } => Some((x, y)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moved.last(), Some(&want), "{moved:?}");
+
+    let refused = |outcome: Outcome, why: &str| match outcome {
+        Outcome::Done {
+            success: false,
+            summary,
+        } => assert!(summary.contains(why), "{summary}"),
+        other => panic!("{other:?}"),
+    };
+    // What is under the point is judged as for any click.
+    *s.context.lock().unwrap() = context("button", "Send");
+    let asked = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    refused(asked, "not approved");
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+    events(&s);
+
+    let gone = crate::replay::steps(&mut t, &click(999)).await.unwrap();
+    refused(gone, "too old");
+    tokio::time::advance(std::time::Duration::from_secs(30)).await;
+    let old = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    refused(old, "too old");
+    supervisor.want_view();
+    crate::replay::view(&mut t).await.unwrap();
+    let (number, _) = supervisor.view().unwrap();
+    *s.context.lock().unwrap() = highdive_core::action::Context::focused(77);
+    let other = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    refused(other, "window changed");
+    assert!(events(&s).is_empty(), "nothing was sent");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_live_key_step_takes_no_screenshot_and_waits_for_nothing() {
     use crate::agent::Outcome;
     let (mut t, s) = tools(false);

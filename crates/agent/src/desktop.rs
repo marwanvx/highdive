@@ -215,6 +215,7 @@ pub(crate) fn window(
     })
 }
 
+#[derive(Clone)]
 pub struct FrameTarget {
     pub(crate) stream: coords::Stream,
     /// The whole focused window, which may reach past the monitor the stream covers.
@@ -224,7 +225,8 @@ pub struct FrameTarget {
 }
 
 pub trait Desktop: Send {
-    type FrameTarget: Send;
+    /// What maps the points of one picture; kept while a live model may still aim on it.
+    type FrameTarget: Send + Clone + 'static;
 
     fn pointer_position(&self) -> impl Future<Output = io::Result<Option<(f64, f64)>>> + Send {
         async { Ok(None) }
