@@ -8,6 +8,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - A typed request no longer starts blind because Highdive still had the keyboard when it first looked at the screen.
 - **Stop** now closes a paused task instead of leaving the bar stuck on **Carry on**.
 - **Record problems** now says why a look or an action failed, and when Highdive ended normally.
+- Reading text in pictures now works with Tesseract's own language data, without Highdive's download, and the assistant is told when no language is installed.
 
 ## [0.2.3] - 2026-12-27
 

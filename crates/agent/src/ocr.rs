@@ -58,20 +58,31 @@ pub(crate) fn crop(
     (field.width < image.width || field.height < image.height).then_some(field)
 }
 
+/// The user's language as Tesseract names it.
+fn language() -> &'static str {
+    highdive_core::voice_settings()
+        .ok()
+        .and_then(|s| highdive_core::language::find(&s.language().code))
+        .map_or("eng", |l| l.tesseract)
+}
+
+/// Whether Tesseract has data to read with here: the user's language or English, downloaded by
+/// Highdive or its own.
+pub(crate) async fn has_language() -> bool {
+    use highdive_voice::models::ocr_ready;
+    tokio::task::spawn_blocking(|| ocr_ready(language()) || ocr_ready("eng"))
+        .await
+        .unwrap_or(false)
+}
+
 pub(crate) async fn read(field: Image) -> Option<String> {
     if field.is_blank() {
         return None;
     }
     // The user's language beside English: pinned data first, Tesseract's own as a fallback.
-    let plan = tokio::task::spawn_blocking(|| {
-        let id = highdive_core::voice_settings()
-            .ok()
-            .and_then(|s| highdive_core::language::find(&s.language().code))
-            .map_or("eng", |l| l.tesseract);
-        highdive_voice::models::ocr_plan(id)
-    })
-    .await
-    .ok()??;
+    let plan = tokio::task::spawn_blocking(|| highdive_voice::models::ocr_plan(language()))
+        .await
+        .ok()??;
     timeout(Duration::from_secs(3), recognize(field, plan))
         .await
         .ok()?

@@ -104,6 +104,8 @@ const STEP_SETTLE: Duration = Duration::from_millis(150);
 
 const FOCUS_MOVED: &str = "another window took focus";
 
+const NO_OCR: &str = "the app gives no text here, and no OCR language is installed to read the picture. Use zoom. The user can install Tesseract and run `highdive setup ocr download`.";
+
 /// Why a capture failed, told to the model and kept in the debug log as the same fixed word.
 fn no_picture(error: io::Error) -> String {
     let why = highdive_desktop::capture::filter::reason(&error);
@@ -2982,6 +2984,7 @@ impl<D: Desktop> Tools<D> {
                     .map_err(|e| e.to_string())?;
                 let (source,text)=match text {
                     Some(t) if ocr!=Some(true)&&!t.trim().is_empty()=>("",t),
+                    _ if !self.desktop.can_read().await => return Err(NO_OCR.into()),
                     _=>("OCR ", self.ocr(area).await.filter(|s|!s.trim().is_empty()).ok_or("no text available. Inspect the region with zoom or navigate to another view.")?),
                 };
                 let shown: String = text.chars().take(MAX_TEXT).collect();

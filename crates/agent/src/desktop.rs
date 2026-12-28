@@ -246,6 +246,10 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = io::Result<String>> + Send {
         crate::clipboard::access(authorized)
     }
+    /// Whether OCR has data for a language here: without it [`ocr`](Self::ocr) reads nothing.
+    fn can_read(&mut self) -> impl Future<Output = bool> + Send {
+        async { true }
+    }
     /// Recognize only the requested crop, without changing the model’s coordinate reference.
     fn ocr(&mut self, _area: crate::ocr::Area) -> impl Future<Output = Option<String>> + Send {
         async { None }

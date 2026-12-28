@@ -1993,6 +1993,21 @@ fn ocr_reads_only_missing_values() {
 }
 
 #[test]
+fn a_missing_ocr_language_is_named_to_the_model() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "{}");
+    *s.under.lock().unwrap() = Some(String::new());
+    *s.no_ocr.lock().unwrap() = true;
+    let result = run(
+        &mut t,
+        "read_text",
+        r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#,
+    );
+    assert!(!result.ok && result.text.contains("no OCR language is installed"));
+    assert!(s.ocr_calls.lock().unwrap().is_empty());
+}
+
+#[test]
 fn an_element_missing_text_uses_its_resolved_bounds() {
     let (mut t, s) = tools(true);
     let label = named("label", "Total", 100);

@@ -274,9 +274,13 @@ impl Desktop for WindowsDesktop {
         Ok(Some((x.into(), y.into())))
     }
 
+    async fn can_read(&mut self) -> bool {
+        crate::ocr::has_language().await
+    }
+
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
-        if !highdive_voice::models::ocr_available() {
+        if !self.can_read().await {
             return None;
         }
         let front = self.win32.focused()?;
