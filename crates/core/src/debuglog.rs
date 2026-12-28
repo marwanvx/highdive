@@ -514,6 +514,7 @@ mod tests {
         };
         let waiting = TaskEvent::Waiting {
             text: "Waiting: the screen is locked.".into(),
+            administrator: false,
         };
         let waiting = serde_json::to_string(&of(1, 1, 1, &waiting)).unwrap();
         assert!(waiting.contains("waiting_screen_locked"), "{waiting}");
