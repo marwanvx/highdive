@@ -75,7 +75,7 @@ There is no spending limit at first. If you use an API key, set a daily limit in
 
 - **It asks first.** Before risky steps, such as sending, deleting or buying, it shows what it is about to do and waits for your **Allow**. It cannot recognize every risky step, so [some can be missed](docs/SAFETY.md#known-gaps).
 - **You can always stop it.** Press **Escape twice**, or click the Stop button beside the bar. Stop cannot undo what is already done.
-- **You choose who sees your screen.** Until you choose an AI, no request or picture of your screen leaves your computer. After that, the company you chose gets your requests, pictures of the window you are using and what the task needs, such as text it reads there. [See exactly what is sent](docs/PRIVACY.md).
+- **You choose who sees your screen.** Until you choose an AI, no request or picture of your screen leaves your computer. After that, the company you chose gets your requests, pictures of the window you are using (or of the whole screen, when no app is in front) and what the task needs, such as text it reads there. [See exactly what is sent](docs/PRIVACY.md).
 - **We get nothing.** There is no Highdive account, and we do not track you.
 
 AI makes mistakes and this is an early version. Watch it work, and try it first on things that do not matter.
