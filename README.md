@@ -11,7 +11,9 @@
 
 [Download](#download) · [Start](#start-in-3-steps) · [Choose an AI](#which-ai-should-i-choose) · [Is it safe?](#is-it-safe) · [Questions](#questions) · [Support](#support)
 
-<img src="docs/screenshots/bar.png" width="500" alt="Highdive's small bar: hearing a request, showing the step it is working on, and resting">
+<img src="docs/screenshots/demo.gif" width="800" alt="You ask Highdive to tell Maya you are running late. It opens her chat, writes the message, asks you before it sends it, and says it is done.">
+
+<sub>An animation made with Highdive's real bar. The chat app is only an example.</sub>
 
 </div>
 
