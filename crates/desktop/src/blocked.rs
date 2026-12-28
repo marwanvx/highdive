@@ -9,6 +9,17 @@ pub enum Block {
     LockScreen,
 }
 
+impl Block {
+    /// A fixed word for the debug log.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::HigherRights => "administrator_window",
+            Self::SecureScreen => "protected_screen",
+            Self::LockScreen => "screen_locked",
+        }
+    }
+}
+
 impl fmt::Display for Block {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

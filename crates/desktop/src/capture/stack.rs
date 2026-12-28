@@ -172,6 +172,22 @@ pub enum Unseen {
     Restless,
 }
 
+impl Unseen {
+    /// A fixed word for the debug log, which keeps no program names.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoWindow => "no_window",
+            Self::Minimized => "minimized",
+            Self::OffScreen => "off_screen",
+            Self::Own => "own_window",
+            Self::Hidden => "hidden",
+            Self::SeeThrough => "see_through",
+            Self::Covered(_) => "covered",
+            Self::Restless => "restless",
+        }
+    }
+}
+
 impl fmt::Display for Unseen {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -543,6 +559,17 @@ mod tests {
             &[rect(0, 0, 1, 1)],
         );
         assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 4, 9, 9, 9, 9]);
+    }
+
+    #[test]
+    fn what_cannot_be_shown_has_a_fixed_word_without_the_program() {
+        use crate::capture::filter::reason;
+        let covered = io::Error::from(Unseen::Covered("Secret.exe".into()));
+        assert_eq!(reason(&covered), "covered");
+        assert_eq!(reason(&Unseen::Own.into()), "own_window");
+        let locked = io::Error::from(crate::blocked::Block::LockScreen);
+        assert_eq!(reason(&locked), "screen_locked");
+        assert_eq!(reason(&io::Error::other("Secret")), "unavailable");
     }
 
     #[test]

@@ -18,7 +18,10 @@ use highdive_desktop::{
     Injector, KeyWatch, Notice, Screen, Win32,
     adapters::{HeldButton, Input},
     blocked::Block,
-    capture::filter::{ModelFrame, Rect, Scene},
+    capture::{
+        filter::{ModelFrame, Rect, Scene, denied},
+        stack::Unseen,
+    },
     coords::{Layout, Limit, ModelPoint},
     elements::{Element, FieldQuery, FieldSample, Operability, Outcome, Values},
     open_windows::Window,
@@ -133,7 +136,7 @@ impl WindowsDesktop {
     fn front(&self) -> io::Result<u64> {
         self.win32
             .focused()
-            .ok_or_else(|| io::Error::other("no window has the keyboard"))
+            .ok_or_else(|| Unseen::NoWindow.into())
     }
 
     async fn scene(&self) -> io::Result<Scene> {
@@ -204,8 +207,9 @@ impl WindowsDesktop {
                     }
                     if !local && after {
                         if fields.is_none() {
-                            let gone = |_| io::Error::other("the password search stopped");
-                            fields = Some(searched.recv().map_err(gone)??);
+                            let failed = || denied("password_scan");
+                            let found = searched.recv().map_err(|_| failed())?;
+                            fields = Some(found.map_err(|_| failed())?);
                         }
                         scene.passwords.extend(fields.iter().flatten());
                     }
@@ -223,7 +227,7 @@ impl WindowsDesktop {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {
-                    return Err(io::Error::other("the focused window keeps changing"));
+                    return Err(Unseen::Restless.into());
                 }
                 taken => break taken?,
             }

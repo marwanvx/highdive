@@ -41,6 +41,14 @@ impl Id {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Entry {
     DaemonStart,
+    /// A normal end. A start with none before it follows a crash or a kill.
+    DaemonStop {
+        why: &'static str,
+    },
+    /// Why a picture of the screen could not be taken, by the capture's own code.
+    CaptureError {
+        why: &'static str,
+    },
     TaskStart {
         task: u64,
         input: &'static str,
@@ -66,6 +74,9 @@ pub enum Entry {
         ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'static str>,
+        /// What a step that worked could not confirm.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<&'static str>,
     },
     /// Something was put to the user, or the task waits for them.
     Told {
@@ -150,6 +161,7 @@ fn of(task: u64, round: u32, ms: u64, event: &TaskEvent) -> Entry {
             ms,
             ok: *ok,
             error: (!*ok).then(|| category(text)),
+            note: (*ok && text.contains("It has not taken focus")).then_some("focus_unconfirmed"),
         },
         TaskEvent::Risky { .. } => told("risk_notice"),
         TaskEvent::Answer { .. } => told("answer"),
@@ -223,26 +235,83 @@ pub(crate) fn action(call: &str) -> &'static str {
         .unwrap_or("tool")
 }
 
-/// What sort of failure an error message tells of. The message itself can quote content.
+/// What sort of failure an error message tells of, as a fixed word of ours. The message itself can
+/// quote content, so none of it is kept.
 fn category(message: &str) -> &'static str {
-    let message = message.to_ascii_lowercase();
+    // Later lines list what is open.
+    let message = message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // The first match wins, so what is more exact stands first.
     [
         ("not approve", "not_approved"),
         ("safety policy", "policy"),
+        ("for the user to do", "handed_back"),
+        ("action limit", "action_limit"),
         ("skipped", "skipped"),
+        ("bad arguments", "invalid_arguments"),
+        ("unknown tool", "unknown_tool"),
+        // The codes of a capture, which a failed look gives as its whole answer.
+        ("own_window", "own_window"),
+        ("no_window", "no_window"),
+        ("minimized", "minimized"),
+        ("off_screen", "off_screen"),
+        ("see_through", "see_through"),
+        ("restless", "restless"),
+        ("administrator", "administrator_window"),
+        ("protected_screen", "protected_screen"),
+        ("protected screen", "protected_screen"),
+        ("screen_locked", "screen_locked"),
+        ("screen is locked", "screen_locked"),
+        ("over that point", "point_covered"),
+        ("point is covered", "point_covered"),
+        ("covered", "covered"),
+        ("mask_", "password_mask"),
+        ("changed_", "screen_changed"),
+        ("password_scan", "password_mask"),
+        ("stream_closed", "stream_closed"),
+        ("unavailable", "capture_unavailable"),
         ("stopped", "stopped"),
         ("paused", "paused"),
         ("timed out", "timeout"),
+        ("_timeout", "timeout"),
         ("ran longer", "timeout"),
+        ("not responding", "timeout"),
+        ("no ocr language", "no_ocr_language"),
+        ("no text available", "no_text"),
         ("no credit", "no_credit"),
         ("sign in", "sign_in"),
         ("spending", "spend_limit"),
         ("provider answered", "provider"),
         ("could not reach", "network"),
         ("connection", "network"),
+        ("no installed app matches", "no_app"),
+        ("no window matches", "no_window_match"),
+        ("several windows match", "several_windows"),
+        ("window handle", "stale_handle"),
+        ("window changed", "window_changed"),
+        ("one in the screenshot", "window_changed"),
+        ("layout changed", "layout_changed"),
+        ("take a screenshot first", "no_view"),
+        ("no such element", "element_not_found"),
+        ("element changed", "element_changed"),
+        ("element refused", "element_refused"),
+        ("activation failed", "activation_failed"),
+        ("to the front", "activation_refused"),
+        ("another window took focus", "focus_moved"),
+        ("focused window unknown", "focus_changed"),
+        ("focus could not be verified", "focus_unconfirmed"),
         ("focus", "focus"),
         ("not found", "not_found"),
+        ("is not there", "not_found"),
+        ("cannot find", "not_found"),
         ("no window", "not_found"),
+        ("nothing typed", "nothing_typed"),
+        ("not set", "not_set"),
+        ("clipboard", "clipboard"),
+        ("media player", "no_media_player"),
     ]
     .iter()
     .find(|(words, _)| message.contains(words))
@@ -410,5 +479,41 @@ mod tests {
         assert_eq!(status("the provider answered 429: Secret"), Some(429));
         assert_eq!(status("the provider answered abc"), None);
         assert_eq!(category("Secret"), "other");
+    }
+
+    #[test]
+    fn each_failure_has_its_own_word_and_none_of_the_message() {
+        for (message, word) in [
+            ("own_window", "own_window"),
+            ("covered", "covered"),
+            ("minimized", "minimized"),
+            ("no such element: call elements first", "element_not_found"),
+            ("another window took focus", "focus_moved"),
+            (
+                "reading it needs OCR, and no OCR language is installed",
+                "no_ocr_language",
+            ),
+            (
+                "no window matches; open apps: \"Secret\"",
+                "no_window_match",
+            ),
+            ("Secret\nfocus", "other"),
+        ] {
+            assert_eq!(category(message), word, "{message}");
+        }
+        let line = |ok, text: &str| {
+            let event = TaskEvent::Result {
+                ok,
+                text: text.into(),
+            };
+            serde_json::to_string(&of(1, 1, 1, &event)).unwrap()
+        };
+        let unfocused = line(
+            true,
+            "Launch sent for Secret. It has not taken focus; the focused window is x.",
+        );
+        assert!(unfocused.contains(r#""note":"focus_unconfirmed""#), "{unfocused}");
+        assert!(!unfocused.contains("Secret"));
+        assert!(!line(true, "focus confirmed").contains("note"));
     }
 }

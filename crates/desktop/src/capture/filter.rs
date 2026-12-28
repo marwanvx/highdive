@@ -1,5 +1,6 @@
 //! The model boundary. Raw frames and desktop metadata stay local.
-use super::Frame;
+use super::{Frame, stack::Unseen};
+use crate::blocked::Block;
 use highdive_core::capture_stats::record;
 use std::{fmt, io, time::Duration};
 
@@ -71,11 +72,20 @@ pub fn denied(code: &'static str) -> io::Error {
     io::Error::other(Denial(code))
 }
 
+/// Why a capture gave no picture, as a fixed word of ours.
 pub fn reason(error: &io::Error) -> &'static str {
-    error
-        .get_ref()
-        .and_then(|e| e.downcast_ref::<Denial>())
-        .map_or("unavailable", |e| e.0)
+    let Some(inner) = error.get_ref() else {
+        return "unavailable";
+    };
+    if let Some(denial) = inner.downcast_ref::<Denial>() {
+        denial.0
+    } else if let Some(unseen) = inner.downcast_ref::<Unseen>() {
+        unseen.code()
+    } else if let Some(block) = inner.downcast_ref::<Block>() {
+        block.code()
+    } else {
+        "unavailable"
+    }
 }
 
 impl Scene {

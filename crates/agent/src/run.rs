@@ -104,6 +104,16 @@ const STEP_SETTLE: Duration = Duration::from_millis(150);
 
 const FOCUS_MOVED: &str = "another window took focus";
 
+/// Why a capture failed, told to the model and kept in the debug log as the same fixed word.
+fn no_picture(error: io::Error) -> String {
+    let why = highdive_desktop::capture::filter::reason(&error);
+    // A still screen sends no frame, which a wait takes as holding still.
+    if why != "acquisition_timeout" {
+        highdive_core::debuglog::record(highdive_core::debuglog::Entry::CaptureError { why });
+    }
+    why.to_owned()
+}
+
 const INTERRUPTED: &str = "action sent, then stopped or paused by the user.";
 
 /// Don't start an adapter call after the deadline or accept a sample that completed late.
@@ -1355,8 +1365,7 @@ impl<D: Desktop> Tools<D> {
         let (view, target) = tokio::select! {
             biased;
             _=self.supervisor.stopped()=>Err("stopped".into()),
-            result=self.desktop.capture(vec![])=>result
-                .map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
+            result=self.desktop.capture(vec![])=>result.map_err(no_picture),
         }?;
         self.check_frame(&view)?;
         Ok((view, target))
@@ -1848,13 +1857,12 @@ impl<D: Desktop> Tools<D> {
             } else {
                 vec![]
             };
-            let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
             self.desktop.clear_frame();
             // Hidden for the grab alone: any longer and the user sees it blink.
             self.hide_own_pointer(true).await;
             let taken = self.desktop.capture(marks).await;
             self.hide_own_pointer(false).await;
-            let (view, target) = taken.map_err(deny)?;
+            let (view, target) = taken.map_err(no_picture)?;
             self.check_frame(&view)?;
             self.show(target);
             // A window that opened after the map was read has the numbers of the one before it.

@@ -12,7 +12,7 @@ use highdive_core::{
 };
 use highdive_desktop::{
     adapters::{Capture, Input},
-    capture::filter::{Rect, blank},
+    capture::filter::{Rect, blank, denied},
     coords::{self, Limit, Stream},
     elements::{
         Element, Operability, Outcome,
@@ -88,15 +88,13 @@ impl X11Desktop {
                 break frame;
             }
             if retries == 0 || scene.window != after.window || scene.focused != after.focused {
-                return Err(io::Error::other(
-                    "the focused window or its coverage changed during capture",
-                ));
+                return Err(denied("changed_occluders"));
             }
             retries -= 1;
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             scene = self.x11.model_scene(generation)?;
             if scene.window != after.window || scene.focused != after.focused {
-                return Err(io::Error::other("focus changed while retrying the frame"));
+                return Err(denied("changed_window"));
             }
         };
         // The root may have been resized or a monitor moved between the layout read and the capture.
@@ -108,9 +106,7 @@ impl X11Desktop {
             || i64::from(origin.0) + i64::from(size.0) > i64::from(frame.width)
             || i64::from(origin.1) + i64::from(size.1) > i64::from(frame.height)
         {
-            return Err(io::Error::other(
-                "the screen layout changed while capturing",
-            ));
+            return Err(denied("changed_transform"));
         }
         // Copy only the focused area, so unrelated pixels never enter the candidate model image.
         let (width, height) = (size.0 as usize, size.1 as usize);
@@ -121,7 +117,7 @@ impl X11Desktop {
         let (left, right) = (clamp_x(f.x), clamp_x(f.x.saturating_add(f.width)));
         let (top, bottom) = (clamp_y(f.y), clamp_y(f.y.saturating_add(f.height)));
         if left >= right || top >= bottom {
-            return Err(io::Error::other("empty focused window"));
+            return Err(denied("crop_empty"));
         }
         let stride = usize::from(frame.width);
         for y in top..bottom {

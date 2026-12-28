@@ -90,11 +90,14 @@ async fn start(
         .spawn(move || worker(jobs_for_worker))?;
     crate::note!("highdive ready");
     crate::debuglog::record(crate::debuglog::Entry::DaemonStart);
-    let result = tokio::select! {
-        result = bar_exit(bar) => result,
-        () = shutdown => Ok(()),
-        result = crate::control::serve(listener, jobs, supervisor,speech) => result,
+    let (result, why) = tokio::select! {
+        result = bar_exit(bar) => (result, "bar_closed"),
+        () = shutdown => (Ok(()), "signal"),
+        result = crate::control::serve(listener, jobs, supervisor,speech) => (result, "socket_closed"),
     };
+    crate::debuglog::record(crate::debuglog::Entry::DaemonStop {
+        why: if result.is_ok() { why } else { "error" },
+    });
     if let Some(speak) = speech {
         speak(Some(""), "", &|| true, &|| {});
     }
