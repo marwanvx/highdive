@@ -199,37 +199,6 @@ impl X11Desktop {
 impl Desktop for X11Desktop {
     type FrameTarget = FrameTarget;
 
-    async fn can_read(&mut self) -> bool {
-        crate::ocr::has_language().await
-    }
-
-    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
-        use crate::ocr::{self, Area};
-        if !self.can_read().await {
-            return None;
-        }
-        let top = self
-            .x11
-            .toplevels()
-            .ok()?
-            .into_iter()
-            .rev()
-            .find(|t| t.focused)?;
-        let area = match area {
-            Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
-            other => other,
-        };
-        let (target, image) = self.grab(true).await.ok()?;
-        let area = area.on_buffer(&target.stream);
-        let logical = target.stream.logical;
-        if !self.x11.toplevels().ok()?.contains(&top) {
-            return None;
-        }
-        let field = ocr::crop(&image, area, logical, top.frame)?;
-        drop(image);
-        ocr::read(field).await
-    }
-
     async fn capture(&mut self, _marks: Vec<(u32, Rect)>) -> io::Result<(View, Self::FrameTarget)> {
         let (target, image) = self.grab(true).await?;
         let view = View::fitted(image, None, target.stream.model, true)?;

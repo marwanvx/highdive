@@ -275,39 +275,6 @@ impl Desktop for WindowsDesktop {
         Ok(Some((x.into(), y.into())))
     }
 
-    async fn can_read(&mut self) -> bool {
-        crate::ocr::has_language().await
-    }
-
-    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
-        use crate::ocr::{self, Area};
-        if !self.can_read().await {
-            return None;
-        }
-        let front = self.win32.focused()?;
-        let area = match area {
-            Area::Focused => Area::Element(self.values.field_bounds(front).await?),
-            other => other,
-        };
-        let (view, target) = self.grab(vec![], false).await.ok()?;
-        if target.window != front {
-            return None;
-        }
-        let area = area.on_buffer(&target.stream);
-        let image = view.full.unwrap_or(view.image);
-        let logical = target.stream.logical;
-        let frame = self
-            .win32
-            .tops()
-            .ok()?
-            .into_iter()
-            .find(|t| t.id == front)?
-            .rect;
-        let field = ocr::crop(&image, area, logical, frame)?;
-        drop(image);
-        ocr::read(field).await
-    }
-
     async fn capture(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<(View, FrameTarget)> {
         self.unblocked().await;
         self.grab(marks, false).await

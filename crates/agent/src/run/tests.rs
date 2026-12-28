@@ -2018,55 +2018,19 @@ fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_ar
 }
 
 #[test]
-fn ocr_reads_only_missing_values() {
+fn read_text_without_the_apps_own_text_points_to_zoom() {
     let (mut t, s) = tools(true);
     let region = r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#;
     run(&mut t, "screenshot", "{}");
     *s.under.lock().unwrap() = Some("visible".into());
     assert!(run(&mut t, "read_text", region).text.contains("visible"));
-    assert!(s.ocr_calls.lock().unwrap().is_empty());
-    *s.under.lock().unwrap() = Some(String::new());
-    s.readings.lock().unwrap().extend(["Café".into()]);
-    assert!(run(&mut t, "read_text", region).text.contains("Café"));
-    // Typing reads nothing back.
-    assert!(run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
-    assert_eq!(
-        *s.ocr_calls.lock().unwrap(),
-        [Area::Pixels(Region {
-            x: 90.,
-            y: 50.,
-            w: 20.,
-            h: 20.
-        }),]
+    *s.under.lock().unwrap() = Some(" ".into());
+    let result = run(&mut t, "read_text", region);
+    assert!(
+        !result.ok && result.text.contains("zoom"),
+        "{}",
+        result.text
     );
-}
-
-#[test]
-fn a_missing_ocr_language_is_named_to_the_model() {
-    let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    *s.under.lock().unwrap() = Some(String::new());
-    *s.no_ocr.lock().unwrap() = true;
-    let result = run(
-        &mut t,
-        "read_text",
-        r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#,
-    );
-    assert!(!result.ok && result.text.contains("no OCR language is installed"));
-    assert!(s.ocr_calls.lock().unwrap().is_empty());
-}
-
-#[test]
-fn an_element_missing_text_uses_its_resolved_bounds() {
-    let (mut t, s) = tools(true);
-    let label = named("label", "Total", 100);
-    let bounds = label.rect;
-    offer(&s, vec![label]);
-    run(&mut t, "elements", "");
-    s.readings.lock().unwrap().push_back("42".into());
-    let result = run(&mut t, "read_text", r#"{"element":"1"}"#);
-    assert!(result.ok && result.text.contains("42"));
-    assert_eq!(*s.ocr_calls.lock().unwrap(), [Area::Element(bounds)]);
 }
 
 fn moves(s: &Shared) -> Vec<(f64, f64)> {
@@ -2710,11 +2674,11 @@ fn a_failed_read_never_taints_done() {
     let (mut t, s) = tools(true);
     assert!(run(&mut t, "screenshot", "{}").ok);
     assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
-    // No OCR text is on offer, so the answer cannot be read back.
+    // The app gives no text, so the answer cannot be read back.
     let read = run(
         &mut t,
         "read_text",
-        r#"{"ocr":true,"region":{"x":0,"y":0,"w":50,"h":20}}"#,
+        r#"{"region":{"x":0,"y":0,"w":50,"h":20}}"#,
     );
     assert!(!read.ok, "{}", read.text);
     assert!(
@@ -2909,15 +2873,11 @@ fn research_can_find_a_link_and_read_a_block_instead_of_one_control() {
     let list = run(&mut t, "elements", r#"{"query":"almanac"}"#);
     assert!(list.text.contains("2 link") && !list.text.contains("Events"));
     assert!(run(&mut t, "screenshot", "{}").ok);
-    *s.under.lock().unwrap() = Some("March".into());
-    s.readings
-        .lock()
-        .unwrap()
-        .push_back("March\nHigh tide 16:40".into());
+    *s.under.lock().unwrap() = Some("March\nHigh tide 16:40".into());
     let read = run(
         &mut t,
         "read_text",
-        r#"{"ocr":true,"region":{"x":200,"y":50,"w":300,"h":110}}"#,
+        r#"{"region":{"x":200,"y":50,"w":300,"h":110}}"#,
     );
     assert!(read.ok && read.text.contains("16:40"));
     assert!(events(&s).is_empty());

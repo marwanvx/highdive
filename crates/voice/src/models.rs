@@ -1,6 +1,6 @@
 //! Pinned model files: resumable download with a SHA-256 check, per language.
 //!
-//! Piper voices (`piper.sha256`), Tesseract data (`ocr.sha256`) and Whisper models
+//! Piper voices (`piper.sha256`) and Whisper models
 //! (`whisper.sha256`) come from the data manifests next to this module (`sha256 size path`); the
 //! Parakeet model is pinned here. A hash is pinned per published file; the vendors' own size and
 //! CRC-32C listings were checked against each one when it was added.
@@ -12,14 +12,11 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::Duration,
 };
 
 const PIPER_BASE: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
-const OCR_BASE: &str = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main";
 const PIPER: &str = include_str!("piper.sha256");
-const OCR: &str = include_str!("ocr.sha256");
 const WHISPER: &str = include_str!("whisper.sha256");
 const WHISPER_BASE: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
@@ -84,189 +81,15 @@ fn manifest(text: &'static str, prefix: &str) -> Result<Vec<Entry<'static>>> {
         .collect()
 }
 
-fn ocr_dir() -> Result<PathBuf> {
-    Ok(cache_home()?.join("highdive/tessdata"))
-}
-
-fn ocr_entry(id: &str) -> Option<Entry<'static>> {
-    let name = format!("{id}.traineddata");
-    manifest(OCR, "").ok()?.into_iter().find(|e| e.path == name)
-}
-
-pub fn ocr_pinned() -> Vec<&'static str> {
-    manifest(OCR, "")
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|e| e.path.strip_suffix(".traineddata"))
-        .collect()
-}
-
-/// Only setup can initiate a network request. Inference stays offline.
-pub fn download_ocr(ids: &[&str], progress: &mut Progress) -> Result<usize> {
-    let dir = ocr_dir()?;
-    let items = ids
-        .iter()
-        .map(|id| {
-            let e = ocr_entry(id).ok_or_else(|| {
-                format!(
-                    "no pinned Tesseract data for {id}; available: {}",
-                    ocr_pinned().join(", ")
-                )
-            })?;
-            Ok(Item {
-                name: e.path.into(),
-                url: format!("{OCR_BASE}/{}", e.path),
-                dest: dir.join(e.path),
-                sha256: e.sha256,
-                size: e.size,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    fetch_all(items, progress)
-}
-
-/// The bytes of the pinned data for one language; 0 when there is none.
-pub fn ocr_size(id: &str) -> u64 {
-    ocr_entry(id).map_or(0, |e| e.size)
-}
-
-/// Check before taking an extra frame on installations without OCR: any language counts.
-pub fn ocr_available() -> bool {
-    ocr_dir().is_ok_and(|dir| {
-        ocr_pinned()
-            .into_iter()
-            .any(|id| ocr_entry(id).is_some_and(|e| len(&dir.join(e.path)) == e.size))
-    })
-}
-
-pub fn ocr_installed(id: &str) -> bool {
-    ocr_dir().is_ok_and(|dir| ocr_entry(id).is_some_and(|e| len(&dir.join(e.path)) == e.size))
-}
-
-/// Whether Tesseract has data for this language here, pinned or its own. Sizes only, so that a list of
-/// all languages stays cheap: [`ocr_plan`] checks the hash when a file is used.
-pub fn ocr_ready(id: &str) -> bool {
-    ocr_installed(id) || system_ocr().iter().any(|l| l == id)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Ocr {
-    /// `--tessdata-dir`; None is Tesseract's own installed data.
-    pub dir: Option<PathBuf>,
-    /// The `-l` value, such as `ara+eng`: the language first, English second.
-    pub languages: String,
-}
-
-/// The Tesseract program: on `PATH`, else where its Windows installers put it, which they do not
-/// add to `PATH`.
-pub fn tesseract() -> PathBuf {
-    #[cfg(windows)]
-    {
-        let on_path = std::env::var_os("PATH").is_some_and(|path| {
-            std::env::split_paths(&path).any(|dir| dir.join("tesseract.exe").is_file())
-        });
-        // The installer records its folder, which the user may have chosen; the usual ones follow.
-        let usual = [("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")]
-            .iter()
-            .filter_map(|(base, under)| {
-                let base = PathBuf::from(std::env::var_os(base)?);
-                Some(base.join(under).join("Tesseract-OCR"))
-            });
-        let installed = crate::windows::tesseract_dirs()
-            .chain(usual)
-            .map(|dir| dir.join("tesseract.exe"))
-            .find(|exe| exe.is_file());
-        if let Some(exe) = installed.filter(|_| !on_path) {
-            return exe;
-        }
+/// Older releases downloaded screen-reading data that nothing uses now; only our own folder goes.
+pub fn remove_old_ocr_data() {
+    if let Ok(cache) = cache_home() {
+        remove_ocr_data_in(&cache);
     }
-    "tesseract".into()
 }
 
-fn system_ocr() -> &'static [String] {
-    static LANGS: OnceLock<Vec<String>> = OnceLock::new();
-    LANGS.get_or_init(|| {
-        let mut command = std::process::Command::new(tesseract());
-        #[cfg(windows)]
-        crate::windows::hidden(&mut command);
-        let mut child = match command
-            .arg("--list-langs")
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(_) => return Vec::new(),
-        };
-        // A probe never hangs OCR: bounded like every other external probe.
-        let until = std::time::Instant::now() + Duration::from_secs(2);
-        while child.try_wait().ok().flatten().is_none() {
-            if std::time::Instant::now() > until {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Vec::new();
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let mut text = String::new();
-        let _ = child
-            .stdout
-            .take()
-            .map(|mut out| out.read_to_string(&mut text));
-        parse_langs(&text)
-    })
-}
-
-fn parse_langs(listing: &str) -> Vec<String> {
-    // The first line is a heading, "List of available languages in "/path" (n):".
-    listing
-        .lines()
-        .skip(1)
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && *l != "osd")
-        .map(str::to_owned)
-        .collect()
-}
-
-/// What Tesseract can read for `id` (the user's language) beside English: verified pinned files
-/// first, then the system's own data, whichever has the user's language. Recheck the pin before
-/// letting the OCR engine load a file.
-pub fn ocr_plan(id: &str) -> Option<Ocr> {
-    plan(id, ocr_dir().ok().as_deref(), system_ocr())
-}
-
-fn plan(id: &str, dir: Option<&Path>, system: &[String]) -> Option<Ocr> {
-    let wanted: Vec<&str> = if id == "eng" {
-        vec!["eng"]
-    } else {
-        vec![id, "eng"]
-    };
-    let pinned: Vec<&str> = dir
-        .map(|dir| {
-            wanted
-                .iter()
-                .copied()
-                .filter(|id| {
-                    ocr_entry(id).is_some_and(|e| verified(&dir.join(e.path), e.sha256, e.size))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let own: Vec<&str> = wanted
-        .iter()
-        .copied()
-        .filter(|id| system.iter().any(|s| s == id))
-        .collect();
-    let (list, dir) =
-        if pinned.first() == Some(&id) || (own.first() != Some(&id) && !pinned.is_empty()) {
-            (pinned, dir.map(Path::to_path_buf))
-        } else {
-            (own, None)
-        };
-    (!list.is_empty()).then(|| Ocr {
-        dir,
-        languages: list.join("+"),
-    })
+fn remove_ocr_data_in(cache: &Path) {
+    let _ = fs::remove_dir_all(cache.join("highdive/tessdata"));
 }
 
 // Missing components (or a non-directory in their path) mean not installed; keep real I/O errors.
@@ -783,7 +606,7 @@ mod tests {
 
     #[test]
     fn every_manifest_line_is_a_whole_pinned_file() {
-        for (text, what) in [(PIPER, "piper"), (OCR, "ocr"), (WHISPER, "whisper")] {
+        for (text, what) in [(PIPER, "piper"), (WHISPER, "whisper")] {
             let all = manifest(text, "").unwrap();
             assert!(!all.is_empty(), "{what}");
             let mut seen = std::collections::HashSet::new();
@@ -818,32 +641,16 @@ mod tests {
     }
 
     #[test]
-    fn ocr_uses_the_users_language_first_then_english() {
-        let dir = tempfile::tempdir().unwrap();
-        let system = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(plan("ara", Some(dir.path()), &[]), None);
-        let own = plan("ara", Some(dir.path()), &system(&["eng", "ara", "osd"])).unwrap();
-        assert_eq!((own.dir, own.languages.as_str()), (None, "ara+eng"));
-        // Only English there: English alone is better than nothing.
-        assert_eq!(
-            plan("ara", Some(dir.path()), &system(&["eng"]))
-                .unwrap()
-                .languages,
-            "eng"
-        );
-        // A verified pinned file wins when it has the user's language.
-        let e = ocr_entry("fra").unwrap();
-        fs::write(dir.path().join(e.path), b"fake").unwrap();
-        assert_eq!(
-            plan("fra", Some(dir.path()), &system(&["eng"]))
-                .unwrap()
-                .languages,
-            "eng",
-            "a file that fails its pin is not used"
-        );
-        assert_eq!(
-            parse_langs("List of available languages in \"/x\" (3):\neng\nara\nosd\n"),
-            ["eng", "ara"]
-        );
+    fn only_the_old_ocr_folder_is_removed() {
+        let cache = tempfile::tempdir().unwrap();
+        for folder in ["highdive/tessdata", "highdive/gguf"] {
+            fs::create_dir_all(cache.path().join(folder)).unwrap();
+            fs::write(cache.path().join(folder).join("file"), b"x").unwrap();
+        }
+        remove_ocr_data_in(cache.path());
+        assert!(!cache.path().join("highdive/tessdata").exists());
+        assert!(cache.path().join("highdive/gguf/file").exists());
+        // Nothing to remove is not a problem.
+        remove_ocr_data_in(cache.path());
     }
 }

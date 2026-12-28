@@ -67,7 +67,7 @@ What a daily limit covers:
 | Key | Default | Values and effect |
 |---|---|---|
 | `voice_model` | `""` | `""` (off), `gguf` (the model in `gguf_model`), `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). `tiny`, `small` and `medium` still load, but the engine they named is gone: the microphone does not start until you choose a model again. |
-| `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
+| `voice_language` | `""` | Language for recognition, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
 | `gguf_model` | `""` | Absolute path of the `.gguf` speech model that `voice_model = "gguf"` runs. |
 | `voice_activation` | `"hands-free"` | No effect. `hands-free` or `push-to-talk` are accepted so that older files load. |
@@ -119,14 +119,13 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `setup voice download <parakeet\|engine\|tts> [language]` | Download Parakeet and transcribe.cpp, transcribe.cpp alone, or a reply voice. |
 | `setup voice languages [--json]` | List voice languages and what is installed. |
 | `setup whisper download <size>` | Download a Whisper model, or with `program` in place of a size, the Whisper program. |
-| `setup ocr download [language]` | Download screen-text data for a language and English. |
 | `models` | Ask the chosen provider for its models. |
 | `debug log [on\|off\|path]` | Turn the [debug log](PRIVACY.md#debug-log) on or off, or print its folder. Without a word: say whether it is on, and where. |
 | `memory [clear]` | List what is remembered, or delete all of it. |
 | `setup update check [--json]`, `setup update download`, `setup update install` | Look for a new release, download it, install it. |
 | `timing` | List the steps of the latest request with times. |
 
-Models, voices and OCR data are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and the other `debug` commands are in [Development](DEVELOPMENT.md).
+Models and voices are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and the other `debug` commands are in [Development](DEVELOPMENT.md).
 
 ## Environment variables
 
@@ -151,7 +150,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `~/.local/state/highdive/debug-*.jsonl` | The [debug log](PRIVACY.md#debug-log), while it is on. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
 | `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
-| `~/.cache/highdive/` | Speech models, reply voices, screen-text data and GPT-Live's video library. |
+| `~/.cache/highdive/` | Speech models, reply voices and GPT-Live's video library. |
 | `~/.local/share/highdive/` | transcribe.cpp and the Whisper program. |
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
 | System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If your login does not unlock that keyring, your desktop asks for its password when Highdive first needs a key. |
@@ -163,7 +162,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech and screen-text files. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech files. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 
 The control channel there is a named pipe. [Privacy](PRIVACY.md) says what leaves your computer.

@@ -99,7 +99,7 @@ One `voice_language` setting (**Settings → Voice and microphone → Spoken lan
 | Turkish | no | DFKI |
 | Ukrainian | yes | Lada |
 
-Whisper and Deepgram know all of them. All of them have screen-text reading (Tesseract) and spoken controls.
+Whisper and Deepgram know all of them. All of them have spoken controls.
 
 Highdive ships no speech model or voice. Each download keeps its publisher's licence: the Korean voice, for example, is for non-commercial use (CC BY-NC-SA 4.0). Check the voice's model card in [piper-voices](https://huggingface.co/rhasspy/piper-voices) before commercial use.
 
@@ -108,7 +108,6 @@ Highdive ships no speech model or voice. Each download keeps its publisher's lic
 - **Speaking to the AI model directly** needs a model that takes audio: `gpt-6.3-astra` with an OpenAI key, or a ChatGPT-plan model that Codex lists with audio. It has been tried only against fake servers, not against OpenAI or a real plan.
 - **transcribe.cpp**, for `.gguf` models: Linux x86-64 or aarch64 and Windows x86-64, without needing AVX2. Elsewhere it needs `HIGHDIVE_TRANSCRIBE_LIB` pointing at a 0.6.0 build you trust. Of its builds only Linux x86-64 has been loaded, and no model has been run with it here.
 - **Spoken replies** need `piper` and `aplay` on Linux; Windows uses its own voices. A voice reads only its own script; without one the reply stays on screen. Japanese, Korean and Chinese voices need a Piper build with their phonemizer, which has not been verified.
-- **Screen text** needs Tesseract installed. Highdive's downloaded data is preferred, else Tesseract's own.
 - **Spoken controls** (stop, cancel, pause, yes, no) work in English and the voice language; a spoken yes [never approves](SAFETY.md). The non-English phrases have had no native-speaker review.
 - **Agent replies** are requested in the language of your request; quality depends on the model.
 

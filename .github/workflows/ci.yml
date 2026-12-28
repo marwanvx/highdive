@@ -143,7 +143,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qemu-user tesseract-ocr tesseract-ocr-eng
+      PACKAGES: libasound2-dev libpipewire-0.3-dev libclang-dev qemu-user
     steps:
       - *checkout
       - *apt-cache
@@ -162,12 +162,6 @@ jobs:
             1) grep -q '^FAIL ' doctor.log ;;
             *) exit "$status" ;;
           esac
-      - name: Recognize English text without AVX2
-        env:
-          OMP_THREAD_LIMIT: 1
-        run: |
-          result=$(qemu-x86_64 -cpu SandyBridge /usr/bin/tesseract stdin stdout -l eng --psm 6 < crates/agent/tests/fixtures/ocr/eng.pgm)
-          test "$result" = "Hello world"
       - name: Transcribe speech without AVX2
         env:
           OMP_THREAD_LIMIT: 1

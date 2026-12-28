@@ -450,14 +450,6 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
     ];
     let bus = bus(&nodes, None).await;
     let read = value::focused_in(&bus, APP, "/win").await.unwrap();
-    assert_eq!(
-        value::public_bounds(&bus, APP, "/field")
-            .await
-            .unwrap()
-            .unwrap()
-            .y,
-        30
-    );
     assert_eq!(read.as_deref(), Some("hello"));
 
     let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
@@ -472,7 +464,6 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
         assert!(target.name.is_empty());
     }
     assert_eq!(value::focused_in(&bus, APP, "/win").await.unwrap(), None);
-    assert_eq!(value::public_bounds(&bus, APP, "/pw").await.unwrap(), None);
     let empty = self::bus(&[window(&[])], None).await;
     assert_eq!(value::focused_in(&empty, APP, "/win").await.unwrap(), None);
 }

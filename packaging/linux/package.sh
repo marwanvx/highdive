@@ -91,7 +91,6 @@ Architecture: $arch
 Maintainer: Highdive contributors <marwanvx@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, xkb-data, xclip, wl-clipboard, pkexec
-Recommends: tesseract-ocr, tesseract-ocr-eng
 Section: utils
 Priority: optional
 Homepage: https://github.com/marwanvx/highdive

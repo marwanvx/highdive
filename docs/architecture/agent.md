@@ -46,7 +46,7 @@ A call fails when its input was not sent or was refused (policy, approval, Stop,
 
 A batch that sent input, opened something or took a screenshot ends with a fresh view; reading elements or text and styling subtitles do not. Keyed engines keep only the newest picture, until a newer one arrives, and shorten older results, which is why the `note` step exists.
 
-A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` and OCR read the full capture.
+A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` reads the full capture.
 
 ### Which window gets the input
 
@@ -111,7 +111,7 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 ## Reading text
 
-`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. If there is no value, or with `ocr: true`, local Tesseract reads only that crop, in the voice language and English ([ocr.rs](../../crates/agent/src/ocr.rs)). The crop must fit inside the focused window, be smaller than it and be at most 4096x256. Language data comes from `highdive setup ocr download` or the system's Tesseract packages. A missing engine yields no value.
+`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. When the app gives no text, it fails and points to `zoom`: the model reads pictures itself.
 
 ## Scripts
 

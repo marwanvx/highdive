@@ -118,7 +118,6 @@ fn doctor_reports_without_names() {
         "Runs with normal rights",
         "Audio output",
         "Windows voice",
-        "OCR",
         "INFO  Session",
         "Seeing the screen",
         "Watching for double Escape",
@@ -139,7 +138,7 @@ fn arguments_and_output_are_unicode_in_an_old_console() {
     let script = home.path().join("run.ps1");
     let body = format!(
         "chcp 437 > $null
-& '{}' setup ocr download 'خلدون'
+& '{}' setup voice download tts 'خلدون'
 $ui = $Host.UI.RawUI
 $area = New-Object Management.Automation.Host.Rectangle 0, 0, ($ui.BufferSize.Width - 1), $ui.CursorPosition.Y
 [IO.File]::WriteAllText('{}', -join ($ui.GetBufferContents($area) | ForEach-Object Character))

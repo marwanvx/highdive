@@ -62,7 +62,7 @@ Reflexes are stop, cancel, pause, yes and no, matched as the whole utterance aga
 
 A final is dropped if Stop was used or the pending question changed since the utterance began, so late speech cannot answer a different prompt.
 
-A new phrase needs a measured reason and must be unmistakable on its own. A new language needs a row in [`languages.tsv`](../../crates/core/src/languages.tsv), pinned speech and OCR files, and a [phrase table](../../crates/core/src/reflexes) registered in [`commands.rs`](../../crates/core/src/commands.rs); tests check that they agree. Add its approval words too ([safety](../SAFETY.md#what-is-detected-and-in-which-language)). Non-English tables have no native-speaker review.
+A new phrase needs a measured reason and must be unmistakable on its own. A new language needs a row in [`languages.tsv`](../../crates/core/src/languages.tsv), pinned speech files, and a [phrase table](../../crates/core/src/reflexes) registered in [`commands.rs`](../../crates/core/src/commands.rs); tests check that they agree. Add its approval words too ([safety](../SAFETY.md#what-is-detected-and-in-which-language)). Non-English tables have no native-speaker review.
 
 ## Models already on the computer
 

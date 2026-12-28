@@ -485,16 +485,6 @@ impl Values {
             .flatten()
     }
 
-    /// Where the focused field of `window` is, for text recognition; none for a password field.
-    pub async fn field_bounds(&mut self, window: u64) -> Option<Rect> {
-        self.run(budget::scaled(BUDGET), move |s| {
-            read::field_bounds(s, window)
-        })
-        .await
-        .ok()
-        .flatten()
-    }
-
     /// Before an input: note who has the keyboard and what it holds.
     pub async fn listen(&mut self) {
         let _ = self.run(budget::scaled(BUDGET), read::listen).await;

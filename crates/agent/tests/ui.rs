@@ -1297,8 +1297,7 @@ case "$*" in
     cat <<EOF
 {"setting":"","language":"en","auto":true,"unserved":null,
  "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
-   "voice":{"published":true,"installed":true,"bytes":1},
-   "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
+   "voice":{"published":true,"installed":true,"bytes":1}}],
  "whisper":{"model":"base","sizes":[{"size":"base","installed":true,"bytes":0}],"program":{"bytes":0,"error":null},"error":null},
  "local":{"suggested":{"id":"base","name":"Whisper base","bytes":0,"installed":true,"path":"base"},"gguf":{"engine_bytes":0},"retired":false}}
 EOF
@@ -2237,8 +2236,7 @@ case "$*" in
     cat <<EOF
 {"setting":"en","language":"en","auto":false,"unserved":null,
  "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
-   "voice":{"published":false,"installed":false,"bytes":0},
-   "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
+   "voice":{"published":false,"installed":false,"bytes":0}}],
  "whisper":{"model":"$W","program":{"bytes":0,"error":null},"error":null,"sizes":[
    {"size":"tiny","installed":false,"bytes":78000000},{"size":"base","installed":false,"bytes":148000000},
    {"size":"small","installed":false,"bytes":488000000},{"size":"medium","installed":false,"bytes":1500000000},

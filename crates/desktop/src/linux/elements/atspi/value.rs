@@ -101,23 +101,6 @@ impl Values {
         .ok()?
     }
 
-    /// Only a matched active window and a non-password editable node can supply OCR bounds.
-    pub async fn field_bounds(&mut self, top: &Toplevel) -> Option<Rect> {
-        timeout(READ_BUDGET, async {
-            let bus = self.bus().await.ok()?;
-            let windows = windows(&bus, top.pid).await.ok()?;
-            let win = locate(&windows, top).filter(|w| w.active)?;
-            let (dx, dy) = origin(top, win.size)?;
-            let path = focused_path(&bus, &win.app, &win.path).await?;
-            let mut r = public_bounds(&bus, &win.app, &path).await.ok()??;
-            r.x = r.x.checked_add(dx)?;
-            r.y = r.y.checked_add(dy)?;
-            Some(r)
-        })
-        .await
-        .ok()?
-    }
-
     pub async fn map(&mut self, top: &Toplevel) -> io::Result<Vec<Element>> {
         let bus = self.bus().await?;
         let windows = windows(&bus, top.pid).await;
@@ -522,25 +505,6 @@ fn edit_range(text: &str, start: i32, end: i32) -> Option<Range<usize>> {
             .nth(index as usize)
     };
     Some(byte(start)?..byte(end)?)
-}
-
-pub(super) async fn public_bounds(
-    bus: &Connection,
-    app: &str,
-    path: &str,
-) -> zbus::Result<Option<Rect>> {
-    let role: u32 = call!(bus, app, path, "Accessible", "GetRole", &());
-    if role == PASSWORD_TEXT {
-        return Ok(None);
-    }
-    let (x, y, width, height): Extents =
-        call!(bus, app, path, "Component", "GetExtents", &(WINDOW_COORDS,));
-    Ok(Some(Rect {
-        x,
-        y,
-        width,
-        height,
-    }))
 }
 
 async fn hits(

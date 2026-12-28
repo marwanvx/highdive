@@ -74,6 +74,6 @@ opt-level = 2
 [profile.dev.package.serde_json]
 opt-level = 2
 
-# Verify the OCR model on every read without spending the field latency budget on hashing.
+# Model files of hundreds of megabytes are checked against their SHA-256.
 [profile.dev.package.sha2]
 opt-level = 3

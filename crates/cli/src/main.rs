@@ -284,6 +284,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args.as_slice() == ["daemon"] {
+        highdive_voice::models::remove_old_ocr_data();
         if let Err(err) = highdive_core::run_with_speech(highdive_agent::live::live(), reply) {
             highdive_core::note!("highdive: {err}");
             return ExitCode::FAILURE;
@@ -432,11 +433,6 @@ fn main() -> ExitCode {
         .collect();
     let result: highdive_voice::Result<()> = match args.as_slice() {
         [cmd, mode, action, rest @ ..]
-            if cmd == "setup" && mode == "ocr" && action == "download" && rest.len() <= 1 =>
-        {
-            setup::ocr(rest.first().and_then(|l| l.to_str()), json)
-        }
-        [cmd, mode, action, rest @ ..]
             if cmd == "setup"
                 && mode == "update"
                 && action == "check"
@@ -583,7 +579,7 @@ fn main() -> ExitCode {
                 ""
             };
             eprintln!(
-                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice found [--json] | setup voice try <whisper|gguf> <model> | setup voice download <parakeet|engine|tts> [language] | setup whisper download <size> | setup ocr download [language] | setup live-check | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
+                "Usage: highdive --version | daemon | ask <request> | stop | settings | models | type | timing | doctor | memory [clear] | bench [replay] | bench --apps [options] | setup voice | setup voice languages [--json] | setup voice found [--json] | setup voice try <whisper|gguf> <model> | setup voice download <parakeet|engine|tts> [language] | setup whisper download <size> | setup live-check | {own}listen | debug log [on|off|path] | debug voice-commands [wav] | debug transcribe <wav> | debug listen"
             );
             return ExitCode::from(2);
         }

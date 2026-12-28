@@ -211,7 +211,6 @@ pub enum Call {
         element: Option<String>,
     },
     ReadText {
-        ocr: Option<bool>,
         element: Option<String>,
         region: Option<Region>,
     },
@@ -529,11 +528,8 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "read_text",
-            "Read text at element or at the centre of region, not both. For multiple lines set ocr=true with a region (local OCR in the voice language and English, up to 4096 by 256 pixels).",
-            object(
-                json!({"element": element(), "region": region(), "ocr":{"type":"boolean"}}),
-                &[],
-            ),
+            "Read the app's own text at element or at the centre of region, not both.",
+            object(json!({"element": element(), "region": region()}), &[]),
         ),
         spec(
             "set_subtitle_style",
@@ -1064,12 +1060,7 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
         Call::Elements { query: Some(q) } if q.trim().is_empty() || too_long(q) => {
             Err(bad(tool, "give a short search term"))
         }
-        Call::ReadText {
-            region,
-            element,
-            ocr,
-        } => match (region, element) {
-            (None, _) if *ocr == Some(true) => Err(bad(tool, "OCR needs a region")),
+        Call::ReadText { region, element } => match (region, element) {
             (Some(r), None) => check_region(tool, r),
             (None, Some(_)) => Ok(()),
             _ => Err(bad(tool, "give either region or element")),
