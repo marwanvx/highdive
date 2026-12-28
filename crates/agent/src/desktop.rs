@@ -347,7 +347,7 @@ pub trait Desktop: Send {
     /// accessibility tree and window manager. Missing window identity blocks all input.
     /// Missing element metadata still allows ordinary keys in an identified window.
     fn context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send;
-    /// Only clicks and keyboard input need the accessibility lookup, never glide steps.
+    /// Only clicks and keyboard input need the accessibility lookup, never the steps of a drag.
     fn input_context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send {
         self.context(at)
     }

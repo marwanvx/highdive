@@ -57,7 +57,7 @@ What a daily limit covers:
 | `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `update_automatically` | `true` | Look for a new release once a day and download it. You choose when to install it. A copy built from source never updates itself. |
-| `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
+| `pointer_speed` | `"instant"` | How long Highdive's arrow takes to travel: `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). The real pointer always goes straight to its target, so no action is slower. |
 | `debug_log` | `false` | Write what happened, without any content, to a file in the state folder. See [Privacy](PRIVACY.md#debug-log). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |

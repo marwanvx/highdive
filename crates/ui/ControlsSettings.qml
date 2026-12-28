@@ -150,7 +150,7 @@ Column {
         SettingRow {
             stacked: true
             title: qsTr("Speed")
-            hint: qsTr("Slower lets you follow what it does.")
+            hint: qsTr("How fast Highdive's arrow travels. The work is no slower.")
 
             Choice {
                 width: parent.width

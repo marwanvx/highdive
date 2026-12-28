@@ -241,7 +241,7 @@ Item {
                 acrossX.to = to.x
                 acrossY.to = to.y
                 acrossX.duration = acrossY.duration = ms
-                // A longer time is the real pointer's glide, which eases both ends: go with it.
+                // A long travel (a slow pointer_speed, or a drag) eases both ends.
                 acrossX.easing.type = acrossY.easing.type = ms > 180 ? Easing.InOutSine : Easing.OutCubic
                 up = true
                 if (ms > 0) glide.start()

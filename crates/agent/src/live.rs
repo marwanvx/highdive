@@ -1080,16 +1080,11 @@ mod tests {
         )
         .unwrap();
         agent.run("move here").await.unwrap();
-        let moves = || {
-            shared
-                .events
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|event| matches!(event, InputEvent::Move { .. }))
-                .count()
+        let travel = |ms: u32| {
+            let cues = shared.own_pointer.lock().unwrap();
+            cues.iter().any(|cue| cue.ends_with(&format!(" {ms}ms")))
         };
-        assert_eq!(moves(), 1, "the first request jumps to its target");
+        assert!(!travel(320), "the first request keeps the short default");
 
         apply_request_settings(
             &mut agent,
@@ -1097,10 +1092,7 @@ mod tests {
         )
         .unwrap();
         agent.run("move slowly").await.unwrap();
-        assert!(
-            moves() > 1,
-            "the updated glide setting emits intermediate steps"
-        );
+        assert!(travel(320), "our pointer takes the updated setting's time");
     }
 
     #[tokio::test(flavor = "current_thread")]

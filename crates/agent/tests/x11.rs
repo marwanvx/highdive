@@ -246,7 +246,7 @@ async fn watched<F: Future>(go: F) -> (F::Output, Vec<(i16, i16)>, std::time::Du
 
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
-async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_same_result() {
+async fn the_real_pointer_jumps_at_every_pointer_speed() {
     let _server = SERVER.lock().await;
     assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
     let (c, screen) = retry(|| x11rb::connect(None));
@@ -294,20 +294,13 @@ async fn the_pointer_glides_for_the_configured_time_and_instant_jumps_with_the_s
         "{path:?} {took:?}"
     );
 
-    // Slow-to-watch: the same move takes the configured time and passes through many points on the way.
+    // A slow speed is for Highdive's own arrow: the real pointer still goes straight there.
     tools.set_glide(std::time::Duration::from_millis(600));
     let (said_slow, path, took) = watched(go(&mut tools, 20, 20)).await;
     assert_eq!(path.last(), Some(&(60, 50)), "{path:?}");
     assert!(
-        took >= std::time::Duration::from_millis(550)
-            && took < std::time::Duration::from_millis(1500),
-        "{took:?}"
-    );
-    assert!(path.len() >= 12, "{} distinct points: {path:?}", path.len());
-    assert!(
-        path.windows(2)
-            .all(|w| w[1].0 <= w[0].0 && w[1].1 <= w[0].1),
-        "a steady line toward the target: {path:?}"
+        path.len() <= 2 && took < std::time::Duration::from_millis(150),
+        "{path:?} {took:?}"
     );
     assert_eq!(said_instant, said_slow, "the same result either way");
 }

@@ -1412,7 +1412,7 @@ fn every_action_with_a_place_shows_our_pointer_there_until_the_task_ends() {
     run(&mut t, "screenshot", "{}");
     run(&mut t, "elements", "");
     assert!(cues(&s).is_empty(), "looking has no place");
-    // By point, through the real pointer: it glides there and rings once the click is sent.
+    // By point, through the real pointer: ours glides there and rings once the click is sent.
     assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
     let (x, y) = last_move(&s);
     assert_eq!(
@@ -1524,7 +1524,7 @@ fn our_pointer_is_gone_while_the_user_is_asked() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn our_pointer_travels_with_the_real_one_when_that_one_glides() {
+async fn a_slow_pointer_is_ours_alone_and_starts_at_the_users() {
     let (mut t, s) = tools(true);
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
     t.set_glide(Duration::from_millis(600));
@@ -2031,63 +2031,22 @@ fn moves(s: &Shared) -> Vec<(f64, f64)> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps() {
+async fn the_real_pointer_jumps_to_its_target_at_every_pointer_speed() {
     let (mut t, s) = tools(true);
     run_async(&mut t, "screenshot", "{}").await;
-    // This fake has no native pointer position until the first move.
-    t.set_glide(Duration::from_millis(320));
-    assert!(
-        run_async(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#)
-            .await
-            .ok
-    );
-    assert_eq!(moves(&s), [(100., 50.)]);
-
-    let began = VerificationTime::now();
-    assert!(
-        run_async(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#)
-            .await
-            .ok
-    );
-    let took = began.elapsed();
-    let path = moves(&s);
-    assert!(
-        took >= Duration::from_millis(300) && took < Duration::from_millis(1500),
-        "{took:?}"
-    );
-    assert_eq!(path.last(), Some(&(300., 150.)), "ends on the target");
-    assert!(path.len() >= 10, "{} steps", path.len());
-    assert!(
-        path.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
-        "{path:?}"
-    );
-    assert!(
-        path.iter()
-            .all(|&(x, y)| ((y - 50.) * 200. - (x - 100.) * 100.).abs() < 1e-6)
-    );
-
-    t.set_glide(Duration::ZERO);
-    let began = VerificationTime::now();
-    assert!(
-        run_async(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#)
-            .await
-            .ok
-    );
-    assert_eq!(moves(&s), [(100., 50.)]);
-    assert!(began.elapsed() < Duration::from_millis(100));
-}
-
-#[test]
-fn a_glide_obeys_the_executor_like_any_other_move() {
-    let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    t.set_glide(Duration::from_millis(320));
-    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
-    events(&s);
-    // A stopped task refuses the first step: the pointer does not travel at all.
-    t.supervisor().stop();
-    assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
-    assert!(events(&s).is_empty());
+    for speed in [Duration::ZERO, Duration::from_millis(1500)] {
+        t.set_glide(speed);
+        for at in [r#"{"at":{"x":0,"y":0}}"#, r#"{"at":{"x":400,"y":200}}"#] {
+            assert!(run_async(&mut t, "move", at).await.ok);
+            assert_eq!(moves(&s).len(), 1, "{speed:?}");
+        }
+    }
+    // A drag keeps its own short time, however slow ours is.
+    cues(&s);
+    let drag = r#"{"from":{"x":10,"y":10},"to":{"x":400,"y":200}}"#;
+    assert!(run_async(&mut t, "drag", drag).await.ok);
+    let went = cues(&s);
+    assert!(went.last().unwrap().ends_with(" 200ms"), "{went:?}");
 }
 
 #[test]
