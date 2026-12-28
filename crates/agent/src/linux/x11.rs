@@ -3,7 +3,9 @@ use crate::serve::Link;
 use crate::{
     desktop::{Desktop, Screens, Trail, View, drawing, focus_id, pixels, pointing, uncovered},
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, pointed_toplevel, operation, set_value, users_toplevel},
+    linux::elements::{
+        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+    },
 };
 use highdive_core::{
     action::{Authorized, Context},
@@ -431,7 +433,23 @@ impl Desktop for X11Desktop {
         &mut self,
         authorized: Authorized,
     ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
-        self.x11.dispatch(authorized).await
+        // A wait for the user's mouse button ends with Stop.
+        let supervisor = self.overlay.as_ref().map(|link| link.supervisor.clone());
+        let stopped = async {
+            match supervisor {
+                Some(supervisor) => supervisor.stopped().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            () = stopped => Err(io::Error::other("stopped by the user")),
+            sent = self.x11.dispatch(authorized) => sent,
+        }
+    }
+
+    async fn release_pointer(&mut self) {
+        self.x11.release_pointer();
     }
 
     async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {

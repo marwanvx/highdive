@@ -14,7 +14,7 @@ While a task runs, the bar names the current step. When there is a plan, short m
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
-While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. Yours stays yours: it is never hidden, and you can click through the orange one.
+While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. Yours stays yours: it is never hidden, and you can click through the orange one. There is only one real mouse pointer, so for a click or a scroll Highdive borrows it and puts it back at once.
 
 - Drag the bar to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
 - Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.
@@ -74,7 +74,7 @@ To stop, use any of these:
 - say or type "stop" or "cancel"
 - `highdive stop`, which suits a desktop shortcut (from a checkout `target/debug/highdive stop`, because `./run` builds first)
 - press the talk key while the task runs
-- on Windows and GNOME Wayland, move the mouse while Highdive is using the pointer
+- on GNOME Wayland, move the mouse while Highdive is using the pointer; on Windows, while it is dragging
 
 Stop ends the task but cannot undo what was already done. Typing on the keyboard does not take over. Stopping does not turn the microphone off.
 

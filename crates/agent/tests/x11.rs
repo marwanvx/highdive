@@ -561,3 +561,98 @@ async fn the_monitors_and_the_shown_windows_place_among_them_are_known() {
         c.randr_delete_monitor(root, name).unwrap().check().unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "injects input, run only inside a dedicated xvfb-run"]
+async fn the_pointer_is_borrowed_for_a_click_or_a_scroll_and_a_hover_keeps_it() {
+    use highdive_core::action::{Button, Context, Executor};
+    use highdive_desktop::adapters::Input;
+    let _server = SERVER.lock().await;
+    assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
+    let (c, screen) = retry(|| x11rb::connect(None));
+    let root = c.setup().roots[screen].root;
+    // What the user does with their hand and buttons.
+    let user_moves = |x: i16, y: i16| {
+        c.warp_pointer(0u32, root, 0, 0, 0, 0, x, y)
+            .unwrap()
+            .check()
+            .unwrap();
+    };
+    let user_button = |kind: u8| {
+        use x11rb::protocol::xtest::ConnectionExt as _;
+        c.xtest_fake_input(kind, 1, 0, root, 0, 0, 0)
+            .unwrap()
+            .check()
+            .unwrap();
+    };
+    let at = || {
+        let p = c.query_pointer(root).unwrap().reply().unwrap();
+        (p.root_x, p.root_y)
+    };
+    let mut x11 = retry(X11::connect);
+    let send = async |x11: &mut X11, event: InputEvent| {
+        let target = match event {
+            InputEvent::Chord(_) => Target::Focused,
+            _ => Target::Pointer,
+        };
+        let action = Action {
+            target,
+            effect: Effect::Input(event),
+        };
+        let mut executor = Executor::new(action.target.clone(), action.effect.clone());
+        let context = Context::focused(1);
+        let authorized = match executor.execute_in(action.clone(), context.clone(), |a| a) {
+            Ok(authorized) => authorized,
+            Err(highdive_core::action::Blocked::Confirm(prompt)) => {
+                executor.approve(prompt);
+                let again = executor.execute_in(action, context, |a| a);
+                again.unwrap_or_else(|_| panic!("blocked test input"))
+            }
+            Err(_) => panic!("blocked test input"),
+        };
+        x11.dispatch(authorized).await.map(drop)
+    };
+    let spot = InputEvent::Move { x: 100., y: 80. };
+    let click = InputEvent::Click(Button::Left);
+
+    user_moves(500, 400);
+    send(&mut x11, spot.clone()).await.unwrap();
+    send(&mut x11, click.clone()).await.unwrap();
+    assert_eq!(at(), (500, 400), "back after the click");
+
+    send(&mut x11, spot.clone()).await.unwrap();
+    user_moves(130, 90);
+    send(&mut x11, InputEvent::Scroll { dx: 0, dy: 1 })
+        .await
+        .unwrap();
+    assert_eq!(at(), (530, 410), "plus what the hand moved");
+
+    send(&mut x11, spot.clone()).await.unwrap();
+    send(&mut x11, InputEvent::Scroll { dx: 0, dy: 121 })
+        .await
+        .unwrap_err();
+    assert_eq!(at(), (530, 410), "back after an input that failed");
+
+    send(&mut x11, spot.clone()).await.unwrap();
+    send(&mut x11, InputEvent::Chord(vec![42])).await.unwrap();
+    assert_eq!(at(), (530, 410), "keys end a hover");
+    send(&mut x11, spot.clone()).await.unwrap();
+    assert_eq!(at(), (100, 80), "a hover stays");
+    x11.release_pointer();
+    assert_eq!(at(), (530, 410));
+    send(&mut x11, spot.clone()).await.unwrap();
+    user_moves(300, 300);
+    x11.release_pointer();
+    assert_eq!(at(), (300, 300), "the user took it: it is theirs");
+
+    user_button(BUTTON_PRESS_EVENT);
+    let started = std::time::Instant::now();
+    let held = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        user_button(BUTTON_RELEASE_EVENT);
+    };
+    let (sent, ()) = tokio::join!(send(&mut x11, spot.clone()), held);
+    sent.unwrap();
+    assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+    x11.release_pointer();
+}

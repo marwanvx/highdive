@@ -10,6 +10,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - **Record problems** now says why a look or an action failed, and when Highdive ended normally.
 - Reading text in pictures now works with Tesseract's own language data, without Highdive's download, and the assistant is told when no language is installed.
 - With the desktop, the taskbar or a panel focused, a look now shows the whole screen instead of only that.
+- On Windows and X11, your mouse pointer no longer stays where Highdive clicked or scrolled: it goes back at once, and moving your mouse stops a task only during a drag.
 - **Pointer speed** now changes only Highdive's arrow. Clicks no longer wait up to 1.5 s for the pointer to travel.
 
 ## [0.2.3] - 2026-12-27

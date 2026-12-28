@@ -133,7 +133,10 @@ The bar's overlay ([Overlay.qml](../../crates/ui/Overlay.qml)) draws it on X11 a
 
 ## Pointer and keys
 
-On GNOME Wayland there is one pointer, so you see Highdive move it. With extension 7 it goes back where you had it after the action, unless you moved it. Physical mouse input while the agent holds the pointer stops the task. Actions done through accessibility do not touch the pointer. X11 has neither restore nor takeover.
+There is one real pointer, so you see Highdive move it. Actions done through accessibility do not touch it.
+
+- **GNOME Wayland:** with extension 7 it goes back where you had it after the action, unless you moved it. Physical mouse input while the agent holds it stops the task.
+- **Windows and X11:** a click, double click or scroll borrows it ([adapters.rs](../../crates/desktop/src/adapters.rs)). Nothing starts while you hold a mouse button (after 5 s it fails). It moves to the target, waits 15 ms (100 ms before a scroll, which Chrome may otherwise count twice), checks it is still there, sends the input and 30 ms later is back where you had it, plus what your hand moved meanwhile, before the wait for the screen. A hover keeps it at the target until the next pointer or keyboard step or the end of the task, then it goes back unless you moved it. A drag needs it for as long as it lasts; on Windows, moving the mouse then stops the task. X11 has no takeover.
 
 Every step of an animated move passes the executor, and a drag takes at least 200 ms because applications need intermediate motion to see it.
 

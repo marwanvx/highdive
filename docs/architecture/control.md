@@ -67,7 +67,7 @@ Every route ends in the same supervisor. Stop is final for the task. Pause keeps
 | Escape twice | Within `double_escape_ms`. See [desktop.md](desktop.md#pointer-and-keys). |
 | Push-to-talk key while a task runs | The press stops and is not recorded. |
 | `highdive stop` | Bind it to a desktop shortcut |
-| Mouse used during an agent pointer action | GNOME and Windows, see [desktop.md](desktop.md) |
+| Mouse used during an agent pointer action | GNOME, and Windows during a drag, see [desktop.md](desktop.md#pointer-and-keys) |
 
 A task also stops when its client disconnects or the provider changes, and pauses when a password or payment field needs the user.
 

@@ -511,6 +511,8 @@ async fn clicks_follow_within_the_double_click_time_and_scroll_goes_both_ways() 
     act(&mut injector, InputEvent::DoubleClick(Button::Left))
         .await
         .unwrap();
+    // The pointer went back to the user after the first: move there again, as the agent does.
+    move_to(&mut injector, at).await;
     act(&mut injector, InputEvent::Click(Button::Left))
         .await
         .unwrap();
@@ -534,6 +536,7 @@ async fn clicks_follow_within_the_double_click_time_and_scroll_goes_both_ways() 
             .all(|e| e["x"].as_f64() == Some(at.0) && e["y"].as_f64() == Some(at.1))
     );
     for (dx, dy, action) in [(0, 2, "wheel"), (-2, 0, "hwheel")] {
+        move_to(&mut injector, at).await;
         let since = window.mark();
         act(&mut injector, InputEvent::Scroll { dx, dy })
             .await
@@ -851,7 +854,7 @@ async fn double_escape_stops_at_once_and_our_own_does_not() {
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
-async fn taking_the_mouse_is_reported_and_our_own_movements_are_not() {
+async fn taking_the_mouse_is_reported_in_a_drag_and_our_own_movements_are_not() {
     let (mut injector, watch, noticed, desktop) = rig();
     let screen = desktop.monitors().unwrap()[0].rect;
     let middle = (f64::from(screen.width / 2), f64::from(screen.height / 2));
@@ -859,6 +862,18 @@ async fn taking_the_mouse_is_reported_and_our_own_movements_are_not() {
         move_to(&mut injector, (middle.0 + f64::from(i), middle.1)).await;
     }
     quiet(&noticed, "our own movements");
+    mouse_by(30, 10);
+    quiet(&noticed, "a hover is not a takeover");
+    let window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    let (x, y) = window.center("edit");
+    move_to(&mut injector, (x, y)).await;
+    let drag = InputEvent::Drag {
+        x: x + 20.,
+        y,
+        button: Button::Left,
+    };
+    let held = act(&mut injector, drag).await.unwrap();
     mouse_by(0, 0);
     quiet(&noticed, "a movement by nothing");
     mouse_by(30, 10);
@@ -868,11 +883,39 @@ async fn taking_the_mouse_is_reported_and_our_own_movements_are_not() {
     );
     mouse_by(30, 10);
     quiet(&noticed, "told once");
-    move_to(&mut injector, middle).await;
+    drop(held);
     injector.release_pointer();
     mouse_by(30, 10);
     quiet(&noticed, "the pointer was given back");
     drop(watch);
+}
+
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn a_click_borrows_the_pointer_and_puts_it_back_with_what_the_hand_moved() {
+    let (mut injector, _watch, noticed, desktop) = rig();
+    let window = TestWindow::open(&[]);
+    desktop.focus(window.id()).await.unwrap();
+    // The user moves their mouse to a corner before the screenshot.
+    let settle = || std::thread::sleep(Duration::from_millis(100));
+    mouse_by(-20000, -20000);
+    mouse_by(100, 100);
+    settle();
+    injector.saw(window.id());
+    let home = desktop.cursor().unwrap();
+    move_to(&mut injector, window.center("edit")).await;
+    let click = InputEvent::Click(Button::Left);
+    act(&mut injector, click.clone()).await.unwrap();
+    assert_eq!(desktop.cursor().unwrap(), home);
+    move_to(&mut injector, window.center("edit")).await;
+    let target = desktop.cursor().unwrap();
+    mouse_by(30, 10);
+    settle();
+    let moved = desktop.cursor().unwrap();
+    act(&mut injector, click).await.unwrap();
+    let back = (home.0 + moved.0 - target.0, home.1 + moved.1 - target.1);
+    assert_eq!(desktop.cursor().unwrap(), back);
+    quiet(&noticed, "a hand during a click is not a takeover");
 }
 
 #[tokio::test]
