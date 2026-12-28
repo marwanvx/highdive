@@ -1494,6 +1494,23 @@ fn asked(ui: &mut Ui, reply: &str) -> String {
 
 /// How many pixels of this colour the bar window shows inside the given area (relative to its corner).
 fn painted(c: &RustConnection, bar: Window, area: (i16, i16, u16, u16), rgb: [u8; 3]) -> usize {
+    let (width, height, bgr) = pixels(c, bar);
+    let (x, y, w, h) = area;
+    (x..(x + w as i16).min(width as i16))
+        .flat_map(|px| {
+            (y..(y + h as i16).min(height as i16)).map(move |py| (px as usize, py as usize))
+        })
+        .filter(|&(px, py)| about(pixel(&bgr, width, px, py), rgb))
+        .count()
+}
+
+/// The orb is a soft gradient: a colour is "about" this one.
+fn about(p: [u8; 3], rgb: [u8; 3]) -> bool {
+    p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 22)
+}
+
+/// The part of the bar window that takes clicks: its width, height and pixels.
+fn pixels(c: &RustConnection, bar: Window) -> (u16, u16, Vec<u8>) {
     let (g, image) = until("stable image bounds", || {
         let (g, all) = (geometry(c, bar), whole(c, bar));
         match c
@@ -1521,17 +1538,7 @@ fn painted(c: &RustConnection, bar: Window, area: (i16, i16, u16, u16), rgb: [u8
         .iter()
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
-    let (x, y, w, h) = area;
-    (x..(x + w as i16).min(g.2 as i16))
-        .flat_map(|px| {
-            (y..(y + h as i16).min(g.3 as i16)).map(move |py| (px as usize, py as usize))
-        })
-        .filter(|&(px, py)| {
-            let p = pixel(&bgr, g.2, px, py);
-            // The orb is a soft gradient: a colour is "about" this one.
-            p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 22)
-        })
-        .count()
+    (g.2, g.3, bgr)
 }
 
 const TEXT: [u8; 3] = [0xf5, 0xf8, 0xff];
@@ -1539,18 +1546,25 @@ const BLUE: [u8; 3] = [0x78, 0xc0, 0xff];
 const AMBER: [u8; 3] = [0xff, 0xb0, 0x4f];
 const RED: [u8; 3] = [0xff, 0x5a, 0x5f];
 const GREEN: [u8; 3] = [0x74, 0xf7, 0xc0];
-/// A step of the plan that is still to come.
-const AHEAD: [u8; 3] = [0x4a, 0x52, 0x63];
 
-/// The white square of Stop, in the drop at the right of the bar.
-fn stop_shown(c: &RustConnection, bar: Window) -> bool {
-    let g = geometry(c, bar);
-    painted(c, bar, (g.2 as i16 - 60, 0, 60, 60), TEXT) > 100
+/// Where the white square of Stop begins, in the drop at the right of the bar: the only solid white block.
+fn stop_at(c: &RustConnection, bar: Window) -> Option<usize> {
+    let (width, height, bgr) = pixels(c, bar);
+    let solid = |x: usize, y: usize| {
+        (0..8).all(|dx| (0..8).all(|dy| about(pixel(&bgr, width, x + dx, y + dy), TEXT)))
+    };
+    // Its height follows the text size.
+    (usize::from(width / 2)..usize::from(width).saturating_sub(8))
+        .find(|&x| (16..usize::from(height).saturating_sub(8).min(60)).any(|y| solid(x, y)))
 }
 
-fn plan_shown(c: &RustConnection, bar: Window) -> bool {
-    let g = geometry(c, bar);
-    painted(c, bar, (60, 24, g.2.saturating_sub(130), 8), AHEAD) >= 8
+fn stop_shown(c: &RustConnection, bar: Window) -> bool {
+    stop_at(c, bar).is_some()
+}
+
+/// How far Stop is from the middle: it stands right behind the words.
+fn reach(c: &RustConnection, bar: Window) -> usize {
+    until("Stop", || stop_at(c, bar)) - usize::from(geometry(c, bar).2 / 2)
 }
 
 fn pause(ms: u64) {
@@ -1591,39 +1605,56 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
         (painted(&c, bar, (16, 10, 48, 46), BLUE) > quiet + 100).then_some(())
     });
 
-    ui.send(&VoiceEvent::Partial {
-        text: "open settings and".into(),
-    });
-    until("the words", || {
+    until("the word Listening", || {
         (painted(&c, bar, (68, 14, 160, 36), TEXT) > 60).then_some(())
     });
+    let listening = reach(&c, bar);
     ui.send(&VoiceEvent::Push { down: false });
     ui.send(&VoiceEvent::Heard {
-        text: "open settings".into(),
+        text: "open settings and turn on dark mode for me".into(),
         done: false,
     });
+    pause(900);
+    // The user knows what they said: with nothing to tell yet there is only the light.
+    let request = reach(&c, bar);
+    assert!(
+        request + 40 < listening,
+        "the bar repeats the request: {request} {listening}"
+    );
 
     // Stop remains visible past the silence timeout for a slow first response.
     pause(5200);
     assert!(stop_shown(&c, bar));
     ui.send(&VoiceEvent::Status {
         state: "working".into(),
-        text: r#"plan {"steps":["Find settings","Open settings"],"current":1}"#.into(),
+        text: r#"plan {"steps":["Open the settings window","Dark mode"],"current":1}"#.into(),
     });
-    until("the steps of the plan", || {
-        plan_shown(&c, bar).then_some(())
+    pause(900);
+    let long = reach(&c, bar);
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: r#"plan {"steps":["Open the settings window","Dark mode"],"current":2}"#.into(),
     });
+    pause(900);
+    let step = reach(&c, bar);
+    assert!(
+        step + 40 < long,
+        "the bar kept the room of longer words: {step} {long}"
+    );
 
-    // The local check, capture and provider wait all preserve Stop and the plan.
-    for state in ["checking", "capturing", "model"] {
+    // The local check, capture, provider wait and a click all keep Stop and the words.
+    for (state, text) in [
+        ("checking", ""),
+        ("capturing", ""),
+        ("model", ""),
+        ("working", "click {}"),
+    ] {
         ui.send(&VoiceEvent::Status {
             state: state.into(),
-            text: String::new(),
+            text: text.into(),
         });
-        pause(300);
-        until("Stop and plan during progress", || {
-            (stop_shown(&c, bar) && plan_shown(&c, bar)).then_some(())
-        });
+        pause(600);
+        assert!(reach(&c, bar).abs_diff(step) <= 2, "{state} moved the bar");
     }
 
     ui.send(&VoiceEvent::Status {
@@ -1853,11 +1884,6 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         }
         pause(500);
         shot("02-listening");
-        ui.send(&VoiceEvent::Partial {
-            text: "open discord and".into(),
-        });
-        pause(700);
-        shot("03-listening-caption");
         enter(&c, root, bar);
         hover_tool(&c, root, bar, CLOSE + DROP);
         shot("03-listening-hover");

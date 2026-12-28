@@ -139,7 +139,6 @@ Window {
     property string phase: "Idle"
     property string step
     property int peak: 0
-    property string transcript
     property string note
     // A live conversation's state while its microphone is open, else empty; and whether it sees the screen.
     property string live
@@ -154,19 +153,15 @@ Window {
     property string approvalText
     property bool armed: false
     // From config.toml, kept up to date by the daemon's status lines.
-    property color subtitleColor: "#f5f8ff"
-    property color subtitleBackground: "#161c26"
+    property color subtitleColor: "#ffffff"
+    property color subtitleBackground: "#000000"
     property int subtitleSize: 24
 
     readonly property var words: ({
         answer: qsTr("Reply to Highdive…"),
         startMic: qsTr("Start listening"), endMic: qsTr("Turn off microphone"), micStarting: qsTr("Starting mic…"), micOn: qsTr("Mic on"), micError: qsTr("Check voice setup"),
-        model: qsTr("Thinking…"), capturing: qsTr("Looking at the screen"),
-        slowModel: qsTr("Still thinking…"),
-        checking: qsTr("Checking the result…"), recovering: qsTr("Reviewing a problem…"),
-        planning: qsTr("Planning"), queued: qsTr("1 waiting"), send: qsTr("Send"),
-        listening: qsTr("Listening"), thinking: qsTr("Thinking…"),
-        working: qsTr("Working"), paused: qsTr("Paused"),
+        queued: qsTr("1 waiting"), send: qsTr("Send"),
+        listening: qsTr("Listening"), thinking: qsTr("Thinking…"), paused: qsTr("Paused"),
         error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partly done"),
         held: qsTr("Waiting for you"),
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
@@ -189,36 +184,21 @@ Window {
         open_app: "open", open_url: "open", open_file: "open", open_folder: "open", switch_window: "open", focus_window: "open"
     })
     property string doing: "act"
+    // Only what is news to the user: a click or a look at the screen is not.
     readonly property var steps: ({
-        note: qsTr("Taking a note"),
-        screenshot: qsTr("Looking at the screen"),
-        zoom: qsTr("Looking closer"),
-        move: qsTr("Moving the pointer"),
-        click: qsTr("Clicking"),
-        drag: qsTr("Dragging"),
-        type_text: qsTr("Typing"),
-        set_value: qsTr("Setting a value"),
-        press_keys: qsTr("Pressing keys"),
-        scroll: qsTr("Scrolling"),
         open_app: qsTr("Opening %1"),
         open_url: qsTr("Opening a page"),
         open_file: qsTr("Opening a file"),
         open_folder: qsTr("Opening a folder"),
-        elements: qsTr("Finding controls"),
-        switch_window: qsTr("Switching windows"),
-        focus_window: qsTr("Switching windows"),
         volume: qsTr("Changing the volume"),
         media: qsTr("Controlling the player"),
         annotate: qsTr("Showing you"),
-        wait_for_change: qsTr("Waiting for the screen"),
-        read_text: qsTr("Reading"),
-        clipboard_read: qsTr("Reading the clipboard"),
-        clipboard_write: qsTr("Using the clipboard"),
         script: qsTr("Running a script"),
         memory: qsTr("Updating memory")
     })
 
-    // `call` is a tool and its arguments, `open_app {"name":"Discord"}`. The line never shows typed text or an address.
+    // `call` is a tool and its arguments, `open_app {"name":"Discord"}`; empty when that is no news.
+    // The line never shows typed text or an address.
     function stepLine(call) {
         const space = call.indexOf(" ")
         const name = space < 0 ? call : call.slice(0, space)
@@ -229,16 +209,16 @@ Window {
                 && Number.isInteger(args.current) && args.current >= 1 && args.current <= args.steps.length) {
             milestones = args.steps
             current = args.current
-            return words.planning
+            return ""
         }
         const text = bar.steps[name]
         doing = kinds[name] ?? "act"
-        if (typeof text !== "string") return bar.words.working
+        if (typeof text !== "string") return ""
         if (text.indexOf("%1") < 0) return text
         // The name of an app on screen is untrusted and may be in another script: isolate it.
         return typeof args.name === "string" && args.name.length > 0
             ? text.replace("%1", String.fromCharCode(0x2068) + args.name + String.fromCharCode(0x2069))
-            : bar.words.working
+            : ""
     }
 
     function begin() {
@@ -247,7 +227,6 @@ Window {
         said.hush()
         step = ""
         doing = "act"
-        transcript = ""
         note = ""
     }
 
@@ -274,14 +253,7 @@ Window {
         }
     }
 
-    Timer {
-        id: slowResponse
-        interval: 8000
-        onTriggered: if (bar.phase === "Acting" && bar.step === bar.words.model) bar.step = bar.words.slowModel
-    }
-
     function reset(next) {
-        slowResponse.stop()
         silence.stop()
         doneTimer.stop()
         errorTimer.stop()
@@ -306,7 +278,6 @@ Window {
         milestones: bar.milestones
         current: bar.current
         queued: bar.queued
-        transcript: bar.transcript
         doing: bar.doing
         note: bar.note
         approval: bar.approvalId !== 0 ? bar.approvalText || bar.words.allowTitle : ""
@@ -397,7 +368,6 @@ Window {
         unit: bar.textScale
         reduced: !bar.animations
         contrast: bar.highContrast
-        plain: pill.plain
         ink: bar.subtitleColor
         base: bar.subtitleBackground
         size: bar.subtitleSize
@@ -506,7 +476,6 @@ Window {
             bar.peak = percent
             bar.voiceReady = bar.voice
         }
-        onPartial: function(text) { if (!bar.inFlight) bar.transcript = text }
         onSpeaking: function(active) {
             if (active && said.open && bar.phase !== "Question" && !bar.inFlight) bar.phase = "Speaking"
             else if (!active && bar.phase === "Speaking") {
@@ -531,7 +500,7 @@ Window {
             if (state === "waiting" && text === "") {
                 if (bar.phase !== "Held") return
                 bar.reset("Acting")
-                bar.step = bar.words.working
+                bar.step = ""
                 said.hush()
                 return
             }
@@ -550,9 +519,7 @@ Window {
             if (bar.inFlight && !said.answer) said.hush()
             if (["checking", "recovering", "model", "capturing"].includes(state)) {
                 bar.reset("Acting")
-                bar.step = bar.words[state]
                 bar.doing = state === "capturing" || state === "checking" ? "read" : "think"
-                if (state === "model") slowResponse.restart()
             } else if (state === "working") {
                 bar.reset("Acting")
                 bar.step = bar.stepLine(text)

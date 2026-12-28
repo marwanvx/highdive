@@ -593,9 +593,6 @@ pub enum VoiceEvent {
     Level {
         percent: u8,
     },
-    Partial {
-        text: String,
-    },
     Speaking {
         active: bool,
     },
@@ -1225,7 +1222,6 @@ impl VoiceBus {
                     | VoiceEvent::TalkTimedOut
                     | VoiceEvent::Push { .. }
                     | VoiceEvent::Live { .. }
-                    | VoiceEvent::Partial { .. }
                     | VoiceEvent::Level { percent: 0..=100 }
             ) {
                 break;

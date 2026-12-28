@@ -13,13 +13,12 @@ Item {
     property bool reduced: false
     property bool contrast: false
     property var labels: ({})
-    // The current step, one short line, and what kind of work it is: act open read click type scroll.
+    // What it does now, if there is something to tell, and what kind of work it is: act open read click type scroll.
     property string step
     property string doing: "act"
     property list<string> milestones: []
     property int current: 0
     property bool queued: false
-    property string transcript
     // A few words shown in the bar itself for a moment.
     property string note
     // What the agent wants to do, in words; empty when nothing waits for the user.
@@ -87,33 +86,17 @@ Item {
     function wide(tooled) {
         return Math.min(most, phase === "Waiting" ? 420
             : phase === "Speaking" ? tall
-            : phase === "Listening" ? Math.max(170, spoken.implicitWidth + tall + 30) + (tooled ? tools.length * 34 : 0)
-            : Math.max(busy ? 150 : 140, unnoted.implicitWidth + tall + 30
-                + (!tooled && phase === "Acting" && planned ? 9 * milestones.length + 15 : 0)
-                + (phase === "Paused" ? carry.implicitWidth + 4 : 0)
-                + (tooled ? tools.length * 34 : 0)))
+            : label.own === "" ? tall + (tooled ? tools.length * 34 : 0)
+            : Math.min(working ? 400 : most, unnoted.implicitWidth + tall + 24) + (phase === "Paused" ? carry.implicitWidth + 4 : 0)
+                + (tooled ? tools.length * 34 : 0))
     }
-    readonly property real natural: wide(tooled)
-    // While a task runs the body keeps the room of its recent words, so that steps which come and go do not
-    // keep it moving. The pointer's buttons are not words: their room goes when the pointer does. Only now and
-    // then, and only for a clear gain, it lets go of what nothing has used since the last time: each change of
-    // room makes the agent take its picture of the screen again.
-    readonly property real needs: wide(false)
-    property real floor: 0
-    property real recent: 0
-    onNeedsChanged: if (working) { floor = Math.max(floor, needs); recent = Math.max(recent, needs) }
-    onWorkingChanged: floor = recent = working ? needs : 0
-    function settleBack() {
-        if (floor - recent > 24) floor = recent
-        recent = needs
-    }
-    Timer { interval: 8000; repeat: true; running: pill.working; onTriggered: pill.settleBack() }
-    readonly property real wantW: Math.max(natural, Math.min(most, floor), menu ? 200 : 0)
+    readonly property real wantW: Math.max(wide(tooled), menu ? 200 : 0)
     readonly property real wantH: phase === "Waiting" ? tall + 8 + ask.implicitHeight + 18 : menu ? tall + choices.implicitHeight + 10 : tall
 
     readonly property real needW: wantW + (busy ? drop : 0) + 2 * side
     // A hint needs room below the body: it must be inside `room`, like everything the bar draws.
     readonly property real needH: brim + wantH + (hint !== "" ? 36 : foot)
+    // It gives space back late while a task runs, so that steps which come and go do not keep changing it.
     property real roomW: 168
     property real roomH: 68
     function fit() {
@@ -136,7 +119,7 @@ Item {
     }
     Timer { id: hinting; property string words; interval: 500; onTriggered: pill.hint = words }
     Component.onCompleted: fit()
-    Timer { id: shrink; interval: pill.reduced ? 1 : 480; onTriggered: { pill.roomW = pill.needW; pill.roomH = pill.needH } }
+    Timer { id: shrink; interval: pill.working ? 8000 : pill.reduced ? 1 : 480; onTriggered: { pill.roomW = pill.needW; pill.roomH = pill.needH } }
     // The widest and tallest it can be. Even, so that the middle is on a pixel.
     width: 2 * Math.ceil((most + drop + 2 * side) * unit / 2)
     height: Math.ceil(300 * unit)
@@ -231,7 +214,7 @@ Item {
         pill.d = spring(pill.d, pill.busy ? 1 : 0, "d", 150, 17)
         const ease = (now, to, rate) => now + (to - now) * (1 - Math.exp(-rate * dt))
         pill.lift = ease(pill.lift, pill.voiced ? 1 : 0, 7)
-        pill.beam = ease(pill.beam, pill.working ? 1 : pill.phase === "Waiting" ? 0.75 : 0, 6)
+        pill.beam = ease(pill.beam, pill.phase === "Waiting" ? 0.75 : 0, 6)
         pill.flash = ease(pill.flash, 0, 2.4)
         // The spoken voice has no known level here, so it moves gently while it speaks.
         const t = pill.clock, to = pill.phase === "Speaking"
@@ -398,6 +381,10 @@ Item {
                 x: 4; y: 4; width: pill.tall - 8; height: width
                 driven: true
                 clock: pill.clock
+                // Before the words are known, the light alone says it is at work.
+                Accessible.role: Accessible.StaticText
+                Accessible.name: pill.labels.thinking ?? ""
+                Accessible.ignored: label.own !== ""
                 busy: pill.lively
                 reduced: pill.reduced
                 low: pill.loud.x
@@ -415,67 +402,16 @@ Item {
                     : pill.voice && pill.voiceReady ? "listen" : "idle"
             }
 
-            // What you say, word by word. It is cut where the words would run over what stands beside them.
-            Item {
-                x: pill.tall + 4
-                width: Math.max(0, spoken.rightEdge - x)
-                height: pill.tall
-                clip: true
-                Bidi { id: bidi }
-                Row {
-                    id: spoken
-                    readonly property bool rtl: bidi.direction(pill.transcript) === "R"
-                    readonly property real rightEdge: inside.span - 24 - (pill.tooled ? pill.tools.length * 34 : 0)
-                    // Long speech shows its newest words.
-                    readonly property var words: pill.transcript === "" ? [] : pill.transcript.split(/\s+/).slice(-60)
-                    LayoutMirroring.enabled: rtl
-                    x: rtl ? 0 : Math.min(0, parent.width - implicitWidth)
-                    height: pill.tall
-                    spacing: 4.5
-                    opacity: pill.phase === "Listening" ? 1 : 0
-                    visible: opacity > 0
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: pill.transcript || (pill.labels.listening ?? "")
-                    Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
-                    Repeater {
-                        // A fixed number of places, so a new word never redraws the ones before it.
-                        model: 60
-                        delegate: Text {
-                            required property int index
-                            readonly property bool said: index < spoken.words.length
-                            property real rise: said ? 0 : 10
-                            visible: said
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.verticalCenterOffset: rise
-                            text: spoken.words[index] ?? ""
-                            textFormat: Text.PlainText
-                            color: "#ffffff"
-                            opacity: said ? 1 : 0
-                            font { pixelSize: 15; weight: Font.Medium; letterSpacing: -0.1 }
-                            Behavior on rise { enabled: !pill.reduced; SpringAnimation { spring: 4; damping: 0.36 } }
-                            Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 220 } }
-                        }
-                    }
-                    Text {
-                        visible: spoken.words.length === 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: pill.labels.listening ?? ""
-                        color: "#aab2c0"
-                        font { pixelSize: 15; weight: Font.Medium }
-                    }
-                }
-            }
-
             Line {
                 id: label
-                // The words without what the user said a moment ago, which never changes the bar's size.
+                // The words without a note, which never changes the bar's size.
                 readonly property string own: pill.phase === "Waiting" ? pill.labels.allowTitle
                     : pill.phase === "Live" ? [pill.labels.live, (pill.labels.liveStates ?? {})[pill.live]]
                         .join("  ·  ")
                     : pill.phase === "Held" ? pill.labels.held
-                    : pill.phase === "Thinking" ? pill.labels.thinking
-                    : pill.phase === "Acting" ? (pill.planned ? pill.milestones[pill.current - 1] : pill.step || pill.labels.working)
-                        + (pill.queued ? "  ·  " + pill.labels.queued : "")
+                    : pill.phase === "Listening" ? pill.labels.listening
+                    : pill.working ? [pill.planned ? pill.milestones[pill.current - 1] : pill.step, pill.queued ? pill.labels.queued : ""]
+                        .filter(words => words).join("  ·  ")
                     : pill.phase === "Paused" ? pill.labels.paused
                     : pill.phase === "Error" ? pill.labels.error
                     : pill.phase === "Partial" ? pill.labels.partialResult
@@ -489,15 +425,16 @@ Item {
                 width: Math.max(0, inside.span - pill.tall - 4
                     - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
                     : pill.tooled ? pill.tools.length * 34 + 14
-                    : marks.visible ? marks.implicitWidth + 26 : 16))
+                    : 16))
                 // Only its first line, so that a long message with line breaks still fits.
                 text: noted ? pill.note.replace(/\s+/g, " ").slice(0, 200) : own
                 color: pill.contrast || pill.phase !== "Idle" || pill.note !== "" ? "#ffffff" : "#b6bdca"
-                shimmer: pill.phase === "Thinking" && !noted && !pill.reduced
+                shimmer: pill.working && !noted && !pill.reduced
+                plain: pill.plain
+                grain: pill.unit * Screen.devicePixelRatio
                 reduced: pill.reduced
                 clock: pill.clock
-                opacity: pill.voiced ? 0 : 1
-                Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 160 } }
+                opacity: pill.phase === "Speaking" ? 0 : 1
             }
 
             // Under the state, not beside it: a narrow bar would cut it off.
@@ -520,28 +457,6 @@ Item {
                 text: label.own
                 textFormat: Text.PlainText
                 font { pixelSize: label.size; weight: Font.Medium; letterSpacing: -0.1 }
-            }
-
-            // How far along it is: short marks of light, not a list.
-            Row {
-                id: marks
-                x: inside.span - 20 - width
-                y: pill.tall / 2 - 1.5
-                spacing: 4
-                visible: pill.phase === "Acting" && pill.planned && !pill.tooled
-                Accessible.role: Accessible.StaticText
-                Accessible.name: pill.current + " / " + pill.milestones.length
-                Repeater {
-                    model: pill.milestones.length
-                    delegate: Rectangle {
-                        required property int index
-                        readonly property bool now: index + 1 === pill.current
-                        width: now ? 14 : 5; height: 3; radius: 1.5
-                        color: index < pill.current ? "#ffffff" : "#4a5263"
-                        opacity: now ? 0.65 + 0.35 * Math.sin(pill.clock * 5) : 1
-                        Behavior on color { enabled: !pill.reduced; ColorAnimation { duration: 250 } }
-                    }
-                }
             }
 
             BarButton {
