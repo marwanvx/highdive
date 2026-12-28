@@ -1,4 +1,4 @@
-//! The voice language: one setting that drives speech recognition, OCR, reflex phrases and the
+//! The voice language: one setting that drives speech recognition, reflex phrases and the
 //! reply voice. Empty means automatic: the system locale, or English when it is not in the catalog.
 use std::sync::LazyLock;
 
@@ -10,7 +10,6 @@ pub struct Language {
     pub code: &'static str,
     pub name: &'static str,
     pub native: &'static str,
-    pub tesseract: &'static str,
     /// One of the 25 languages Parakeet TDT 0.6B v3 knows, the model Highdive suggests for them.
     pub parakeet: bool,
 }
@@ -26,8 +25,7 @@ pub fn languages() -> &'static [Language] {
                     code: f[0],
                     name: f[1],
                     native: f[2],
-                    tesseract: f[3],
-                    parakeet: f[4] == "y",
+                    parakeet: f[3] == "y",
                 }
             })
             .collect()
@@ -165,7 +163,7 @@ mod tests {
         assert!(languages().len() >= 10);
         for l in languages() {
             assert!(l.code.len() == 2 && l.code.chars().all(|c| c.is_ascii_lowercase()));
-            assert!(!l.name.is_empty() && !l.native.is_empty() && !l.tesseract.is_empty());
+            assert!(!l.name.is_empty() && !l.native.is_empty());
         }
         let mut codes: Vec<_> = languages().iter().map(|l| l.code).collect();
         codes.sort_unstable();

@@ -5,18 +5,12 @@ use ::windows::{
     Security::Authorization::AppCapabilityAccess::{AppCapability, AppCapabilityAccessStatus},
     Win32::{
         Storage::FileSystem::GetShortPathNameW,
-        System::{
-            Com::CoTaskMemFree,
-            Registry::{
-                HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
-                RegGetValueW,
-            },
-        },
+        System::Com::CoTaskMemFree,
         UI::Shell::{
             FOLDERID_CommonPrograms, FOLDERID_Programs, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
         },
     },
-    core::{GUID, HSTRING, PCWSTR, w},
+    core::{GUID, HSTRING, PCWSTR},
 };
 use std::{
     ffi::OsString,
@@ -40,32 +34,6 @@ pub(crate) fn start_menus() -> impl Iterator<Item = PathBuf> {
     [&FOLDERID_Programs, &FOLDERID_CommonPrograms]
         .into_iter()
         .filter_map(|id| known_folder(id).ok())
-}
-
-/// The folders Tesseract's installer says it installed to: for this user, then for everyone.
-pub(crate) fn tesseract_dirs() -> impl Iterator<Item = PathBuf> {
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
-        .into_iter()
-        .filter_map(|hive| {
-            let mut value = [0u16; 1024];
-            let mut bytes = size_of_val(&value) as u32;
-            // SAFETY: the size is that of the buffer, and the call ends the string with zero.
-            unsafe {
-                RegGetValueW(
-                    hive,
-                    w!(r"SOFTWARE\Tesseract-OCR"),
-                    w!("InstallDir"),
-                    RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
-                    None,
-                    Some(value.as_mut_ptr().cast()),
-                    Some(&mut bytes),
-                )
-            }
-            .ok()
-            .ok()?;
-            let length = value.iter().position(|unit| *unit == 0)?;
-            (length > 0).then(|| OsString::from_wide(&value[..length]).into())
-        })
 }
 
 pub(crate) fn hidden(command: &mut Command) -> &mut Command {

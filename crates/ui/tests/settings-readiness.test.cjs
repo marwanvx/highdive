@@ -202,7 +202,7 @@ test("a local model is saved only after it was tried, and a cancel saves nothing
     // Cancelled: forgotten before the child ends, which then reports nothing wrong.
     assert.equal(run("", { pending: null }).used, false)
     // Another download ending meanwhile is not this choice's try.
-    assert.equal(run("", { id: JSON.stringify(["ocr", "download", "en"]) }).used, false)
+    assert.equal(run("", { id: JSON.stringify(["voice", "download", "tts", "en"]) }).used, false)
 })
 
 test("speech key results never settle an agent request or refresh its model list", () => {
@@ -235,7 +235,7 @@ test("the language page says why English is used instead and what a language lac
     // A chosen language needs no explanation of where it came from.
     assert.deepEqual(notes({ language: "en", unserved: null }, "en"), [])
     // What a language lacks is said plainly.
-    const korean = { name: "Korean", reflexes: false, voice: { published: false }, ocr: { installed: false, pinned: false } }
+    const korean = { name: "Korean", reflexes: false, voice: { published: false } }
     const text = notes({ language: "ko" }, "ko", korean).join("\n")
     assert.match(text, /There is no voice for Korean yet/)
     assert.match(text, /say stop, cancel, yes and no in English/)

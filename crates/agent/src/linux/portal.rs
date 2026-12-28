@@ -23,7 +23,7 @@ use highdive_desktop::{
             gnome::{BridgeError, Shell},
         },
     },
-    coords::{Layout, Limit, ModelPoint, Rect},
+    coords::{Layout, Limit, ModelPoint},
     eis::EisInput,
     elements::{
         Element, Operability, Outcome, Toplevel,
@@ -627,53 +627,6 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         Ok(())
     }
 
-    async fn can_read(&mut self) -> bool {
-        crate::ocr::has_language().await
-    }
-
-    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
-        use crate::ocr::{self, Area};
-        if !self.can_read().await {
-            return None;
-        }
-        let top = self
-            .scenes
-            .toplevels()
-            .await
-            .ok()?
-            .into_iter()
-            .rev()
-            .find(|t| t.focused)?;
-        let area = match area {
-            Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
-            other => other,
-        };
-        let (view, target) = self.grab(vec![], false).await.ok()?;
-        let area = area.on_buffer(&target.stream);
-        let image = view.full.unwrap_or(view.image);
-        let logical = target.stream.logical;
-        // Cropping a turned buffer by the window's upright rectangle would read the wrong pixels.
-        if target.stream.rotation != highdive_desktop::coords::Rotation::None {
-            return None;
-        }
-        if logical
-            != Rect::new(
-                top.frame.x.into(),
-                top.frame.y.into(),
-                top.frame.width.into(),
-                top.frame.height.into(),
-            )
-        {
-            return None;
-        }
-        if !self.scenes.toplevels().await.ok()?.contains(&top) {
-            return None;
-        }
-        let field = ocr::crop(&image, area, logical, top.frame)?;
-        drop(image);
-        ocr::read(field).await
-    }
-
     async fn capture(
         &mut self,
         marks: Vec<(u32, Bounds)>,
@@ -945,7 +898,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use highdive_desktop::capture::filter::Rect as R;
+    use highdive_desktop::{capture::filter::Rect as R, coords::Rect};
 
     fn scene(window: u64, width: i32) -> Scene {
         let r = R {

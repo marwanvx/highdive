@@ -283,8 +283,7 @@ fn category(message: &str) -> &'static str {
         ("_timeout", "timeout"),
         ("ran longer", "timeout"),
         ("not responding", "timeout"),
-        ("no ocr language", "no_ocr_language"),
-        ("no text available", "no_text"),
+        ("gives no text", "no_text"),
         ("no credit", "no_credit"),
         ("sign in", "sign_in"),
         ("spending", "spend_limit"),
@@ -494,8 +493,8 @@ mod tests {
             ("no such element: call elements first", "element_not_found"),
             ("another window took focus", "focus_moved"),
             (
-                "reading it needs OCR, and no OCR language is installed",
-                "no_ocr_language",
+                "the app gives no text here. Use zoom to read it.",
+                "no_text",
             ),
             (
                 "no window matches; open apps: \"Secret\"",

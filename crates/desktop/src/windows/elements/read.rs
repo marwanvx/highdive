@@ -1,7 +1,6 @@
 //! What an input lands on and what a field holds. A password field is never read.
 use super::{act::lineage, map::*, *};
 use crate::{
-    capture::filter::Rect,
     control_types::{self as kind, ASKS_FOR_INPUT, selection},
     elements::{FieldTarget, NOT_RECEIVED, SELECTED_CHARS},
 };
@@ -360,10 +359,6 @@ pub(super) fn text_at(s: &mut Session, x: f64, y: f64) -> io::Result<Option<Stri
         }
     }
     Ok(None)
-}
-
-pub(super) fn field_bounds(s: &mut Session, window: u64) -> io::Result<Option<Rect>> {
-    Ok(focused_field(s, Some(window))?.map(|e| bounds(&e)))
 }
 
 pub(super) struct Before {

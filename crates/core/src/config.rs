@@ -168,7 +168,7 @@ fn remove(doc: &mut toml_edit::DocumentMut, name: &str) {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Config {
     voice_model: String,
-    /// The language of speech recognition, OCR, reflex phrases and the reply voice: a code from
+    /// The language of speech recognition, reflex phrases and the reply voice: a code from
     /// `language::languages`, or empty for the system language (English when nothing local serves it).
     voice_language: String,
     /// A size from [`WHISPER_SIZES`] or the absolute path of the user's own ggml model.

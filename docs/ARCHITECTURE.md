@@ -56,7 +56,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 - **Local before shared.** With local speech recognition a reflex works without a network and costs nothing. Choosing a provider is the consent to send to it.
 - **One gate for effects.** Every agent tool passes an executor, and input adapters accept only the single-use authorization it mints ([action.rs](../crates/core/src/action.rs)). A new route to input cannot skip the checks.
 - **Policy follows the effect and its target,** whatever the model says or the input method is: clicking Send and pressing its shortcut have the same consequence. See [safety](SAFETY.md).
-- **Screen content is data.** Window text, accessibility names, OCR, clipboard text and tool results never grant permission.
+- **Screen content is data.** Window text, accessibility names, clipboard text and tool results never grant permission.
 - **No shell or MCP tool.** The model has a fixed catalogue, for every engine.
 - **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the agent worker's single-threaded runtime also drives the GNOME Escape watcher. Stop cannot undo an effect already sent.
 - **The next picture is the proof.** A dispatched input is not a verified outcome, and Highdive does not claim one.
@@ -90,11 +90,10 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | transcribe.cpp 0.6.0, official build downloaded on request, through its C API with `libloading` | Runs `.gguf` speech models (Parakeet and others), picks CPU code at run time, and Highdive starts without it | The `transcribe-cpp` crate: it builds the library with CMake and a C++ toolchain, or links a prebuilt one at build time, so the program could not start before the download. A Whisper library in process: loading is about 4 % of `whisper-cli`'s time |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
 | `Qt.labs.platform` for the tray icon | Qt's own StatusNotifierItem and Windows tray with their menus, without Qt Widgets; a runtime QML module, no new crate | `QSystemTrayIcon` (needs `QApplication`); our own StatusNotifierItem and menu over `zbus` (Linux only) |
-| Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |
 | Piper and `aplay` for speech | Cancellable child process, no temporary file | eSpeak NG alone; `pw-play` |
 | `gio trash` for script deletes | Fails rather than delete permanently | `trash` crate (unmaintained) |
 | Official `whisper-cli` build, downloaded on request | Picks CPU code at run time, and the user compiles nothing | Building from source |
 
-Other programs used at run time on Linux (Windows needs none of these but `codex` and, for OCR, Tesseract): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
+Other programs used at run time on Linux (Windows needs none of these but `codex`): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
 
 The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel, D-Bus and request-encoding crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. The release profile uses thin LTO and one codegen unit, trading a longer build for a smaller program. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).

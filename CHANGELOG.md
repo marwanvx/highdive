@@ -26,7 +26,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - A typed request no longer starts blind because Highdive still had the keyboard when it first looked at the screen.
 - **Stop** now closes a paused task instead of leaving the bar stuck on **Carry on**.
 - **Record problems** now says why a look or an action failed, and when Highdive ended normally.
-- Reading text in pictures now works with Tesseract's own language data, without Highdive's download, and the assistant is told when no language is installed.
+- Removed reading text in pictures with Tesseract, including `highdive setup ocr`: the model sees the picture and can zoom. Language data Highdive downloaded for it is deleted.
 - With the desktop, the taskbar or a panel focused, a look now shows the whole screen instead of only that.
 - On Windows and X11, your mouse pointer no longer stays where Highdive clicked or scrolled: it goes back at once, and moving your mouse stops a task only during a drag.
 - **Pointer speed** now changes only Highdive's arrow. Clicks no longer wait up to 1.5 s for the pointer to travel.

@@ -4,7 +4,6 @@ use crate::{
     desktop::{Desktop, View},
     engine::ToolResult,
     image::Image,
-    ocr::Area,
     open,
     supervisor::{State, Supervisor},
     tools::{
@@ -104,8 +103,6 @@ const MOVING: f64 = 0.001;
 const STEP_SETTLE: Duration = Duration::from_millis(150);
 
 const FOCUS_MOVED: &str = "another window took focus";
-
-const NO_OCR: &str = "the app gives no text here, and no OCR language is installed to read the picture. Use zoom. The user can install Tesseract and run `highdive setup ocr download`.";
 
 /// Why a capture failed, told to the model and kept in the debug log as the same fixed word.
 fn no_picture(error: io::Error) -> String {
@@ -2014,19 +2011,6 @@ impl<D: Desktop> Tools<D> {
                 .is_some_and(|(before, now)| before.changed(&now, &[]))
     }
 
-    async fn ocr(&mut self, area: Area) -> Option<String> {
-        self.observe().await.ok()?;
-        // The pointer rests on what was just operated, which may be what is read.
-        self.hide_own_pointer(true).await;
-        let read = tokio::select! {
-            biased;
-            _ = self.supervisor.stopped() => None,
-            result = self.desktop.ocr(area) => result,
-        };
-        self.hide_own_pointer(false).await;
-        read
-    }
-
     /// Which field has the keyboard, to know that typing goes where it was aimed.
     async fn field_target(&mut self) -> Option<FieldTarget> {
         self.observe().await.ok()?;
@@ -3016,28 +3000,18 @@ impl<D: Desktop> Tools<D> {
                 }
                 Ok((text, None))
             }
-            Call::ReadText {
-                element,
-                region,
-                ocr,
-            } => {
-                let (point, area) = match (element, region) {
+            Call::ReadText { element, region } => {
+                let point = match (element, region) {
                     (Some(element), None) => {
                         let id = self.element_id(&element).await?;
-                        let (x, y) = self.elements.centre(id).map_err(Self::id_error)?;
-                        (
-                            (x, y),
-                            Area::Element(self.elements.resolve(id).map_err(Self::id_error)?.rect),
-                        )
+                        self.elements.centre(id).map_err(Self::id_error)?
                     }
                     (None, Some(r)) => {
                         self.observe().await?;
-                        let point = self
-                            .desktop
+                        self.desktop
                             .locate(r.x + r.w / 2., r.y + r.h / 2.)
                             .await
-                            .map_err(|e| e.to_string())?;
-                        (point, Area::Pixels(r))
+                            .map_err(|e| e.to_string())?
                     }
                     _ => return Err("give either element or region".into()),
                 };
@@ -3045,19 +3019,16 @@ impl<D: Desktop> Tools<D> {
                     .desktop
                     .text_at(point)
                     .await
-                    .map_err(|e| e.to_string())?;
-                let (source,text)=match text {
-                    Some(t) if ocr!=Some(true)&&!t.trim().is_empty()=>("",t),
-                    _ if !self.desktop.can_read().await => return Err(NO_OCR.into()),
-                    _=>("OCR ", self.ocr(area).await.filter(|s|!s.trim().is_empty()).ok_or("no text available. Inspect the region with zoom or navigate to another view.")?),
-                };
+                    .map_err(|e| e.to_string())?
+                    .filter(|t| !t.trim().is_empty())
+                    .ok_or("the app gives no text here. Use zoom to read it.")?;
                 let shown: String = text.chars().take(MAX_TEXT).collect();
                 let tail = if shown.len() < text.len() {
                     " (truncated: read a smaller region for the rest)"
                 } else {
                     ""
                 };
-                said(&format!("{source}text: {shown:?}{tail}"))
+                said(&format!("text: {shown:?}{tail}"))
             }
             Call::OpenApp { name } => {
                 if matches!(

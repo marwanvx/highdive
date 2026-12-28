@@ -22,7 +22,6 @@ HOW TO START
   type and Settings. Ctrl+Alt+Enter opens the text box from anywhere.
   To talk: choose speech in Settings > Voice, download it, and press the microphone button.
   With "Hold keys" chosen, hold Windows+Alt+Space while you speak.
-  Reading text inside pictures needs Tesseract (winget install UB-Mannheim.TesseractOCR).
 
 
 WHAT WINDOWS MAY WARN ABOUT

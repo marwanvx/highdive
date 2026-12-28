@@ -59,7 +59,7 @@ Changing the provider or endpoint stops a running task before anything more is s
 
 ## Other network use
 
-An installed Highdive asks GitHub once a day whether there is a new release and downloads it, unless **Settings → Update automatically** is off; the request says nothing about you beyond your IP address. Downloading a speech model, voice, OCR data, a speech program or [GPT-Live's video library](USING.md#live-conversation) (from `ciscobinary.openh264.org`) contacts its host. So can actions such as opening a URL.
+An installed Highdive asks GitHub once a day whether there is a new release and downloads it, unless **Settings → Update automatically** is off; the request says nothing about you beyond your IP address. Downloading a speech model, voice, a speech program or [GPT-Live's video library](USING.md#live-conversation) (from `ciscobinary.openh264.org`) contacts its host. So can actions such as opening a URL.
 
 ## Retention
 
