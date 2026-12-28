@@ -10,7 +10,7 @@ Fixes go into the next release. Only the [latest release](https://github.com/mar
 
 ## In scope
 
-- An effect that runs although [the policy](docs/SAFETY.md) says it asks, hands back or is refused, or that runs after Stop.
+- An effect that runs although [the policy](docs/SAFETY.md) says it asks or is refused, or that runs after Stop.
 - Text on a screen, web page or file that gets an approval, widens what is allowed, or reaches tools that Highdive does not offer.
 - Data sent, stored or logged that [the privacy guide](docs/PRIVACY.md) says is not, including gaps in what screenshots hide.
 - API keys or other secrets reaching a file, log, clipboard or the wrong server.

@@ -227,7 +227,8 @@ Column {
             visible: root.codexMissing
             label: qsTr("Get Codex")
             kind: "primary"
-            onClicked: Qt.openUrlExternally(root.controller.provider.key_page)
+            onClicked: if (!root.controller.openAsUser(root.controller.provider.key_page))
+                Qt.openUrlExternally(root.controller.provider.key_page)
         }
 
         SettingsButton {

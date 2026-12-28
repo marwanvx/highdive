@@ -904,7 +904,7 @@ Window {
                             readonly property bool asks: page.config.approvals === "dangerous"
                             title: qsTr("Ask before risky actions")
                             hint: asks ? qsTr("Sending, deleting and buying wait for your yes.")
-                                : qsTr("Off: it sends, deletes and buys without asking. Passwords and payment fields are still left to you.")
+                                : qsTr("Off: it sends, deletes, buys and types into hidden password fields without asking.")
                             hintColor: asks ? "#8f96a4" : "#ffbe6b"
                             checked: asks
                             onToggled: page.apply({ approvals: asks ? "never" : "dangerous" })

@@ -143,6 +143,8 @@ Window {
     // A live conversation's state while its microphone is open, else empty; and whether it sees the screen.
     property string live
     property bool liveScreen: false
+    // The task waits for a window that runs as administrator, and restarting with those rights would help.
+    property bool restartable: false
     // Ended by a click, so its last words are not news.
     property bool liveDismissed: false
     // A prompt waiting for the user outranks what the agent was doing, and a live conversation the rest.
@@ -166,6 +168,7 @@ Window {
         held: qsTr("Waiting for you"),
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
+        restartAdmin: qsTr("Restart as administrator"),
         type: qsTr("Type"), settings: qsTr("Settings"), quit: qsTr("Quit Highdive"), placeholder: qsTr("Type a request…"),
         retry: qsTr("Please repeat that"),
         live: qsTr("Live"), liveScreen: qsTr("Sees screen"),
@@ -319,6 +322,8 @@ Window {
         }
         // "Carry on" is the word a spoken one would be: the daemon routes it as any request.
         onCarryOn: daemon.submit("continue", 0)
+        restartable: bar.restartable
+        onRestartElevated: daemon.restartAsAdministrator()
         onAllow: bar.answer(true)
         onDeny: bar.answer(false)
     }
@@ -498,6 +503,7 @@ Window {
                 return
             }
             if (state === "waiting" && text === "") {
+                bar.restartable = false
                 if (bar.phase !== "Held") return
                 bar.reset("Acting")
                 bar.step = ""
@@ -509,7 +515,8 @@ Window {
                 bar.tell(text)
                 return
             }
-            bar.inFlight = ["working", "checking", "recovering", "model", "capturing", "waiting"].includes(state)
+            bar.restartable = state === "administrator"
+            bar.inFlight = ["working", "checking", "recovering", "model", "capturing", "waiting", "administrator"].includes(state)
             if (!bar.inFlight && state !== "paused") {
                 bar.milestones = []
                 bar.current = 0
@@ -523,14 +530,14 @@ Window {
             } else if (state === "working") {
                 bar.reset("Acting")
                 bar.step = bar.stepLine(text)
-            } else if (state === "waiting") {
+            } else if (state === "waiting" || state === "administrator") {
                 bar.reset("Held")
                 bar.step = ""
                 // What only the user can do, readable until the wait is over.
                 said.say(text, false, true)
             } else if (state === "paused") {
                 bar.reset("Paused")
-                // It may say what only the user can do, such as filling in a password.
+                // It may say what only the user can do, such as saying continue.
                 said.say(text, false, true)
                 pauseTimer.restart()
             } else if (state === "stopped") {

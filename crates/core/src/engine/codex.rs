@@ -29,6 +29,8 @@ pub struct Consent {
 }
 
 /// Let the user sign in to their Codex, in the browser. Highdive sees neither password nor token.
+/// shortcut: Codex opens that browser itself, so from a Highdive restarted as administrator it has
+/// those rights too; start it through the shell if anyone signs in that way.
 pub(crate) fn sign_in(codex_path: Option<&std::path::Path>) -> std::io::Result<()> {
     let mut login = launch::login(codex_path).map_err(std::io::Error::other)?;
     // Take its place, so that ending this process ends the sign-in.

@@ -218,7 +218,6 @@ pub enum Effect {
 pub enum Risk {
     Reversible,
     Irreversible,
-    Manual,
     Forbidden,
 }
 
@@ -301,7 +300,6 @@ pub enum Blocked {
     UnknownFocus,
     Confirm(Preview),
     Deny,
-    HandBack,
 }
 
 enum State {
@@ -392,10 +390,6 @@ impl Executor {
             return Err(Blocked::UnknownFocus);
         }
         match action.risk_in(&context) {
-            Risk::Manual => {
-                self.pause();
-                return Err(Blocked::HandBack);
-            }
             Risk::Forbidden => return Err(Blocked::Deny),
             _ if !self.in_scope(&action) => return Err(Blocked::Deny),
             Risk::Irreversible if !matches!(&prior, State::Approved(a) if a.action == action && a.context == context) =>
@@ -409,6 +403,16 @@ impl Executor {
                 return Err(Blocked::Deny);
             }
             Risk::Reversible | Risk::Irreversible => {}
+        }
+        let mut action = action;
+        // Whatever the model said: what goes into a hidden field is kept off the clipboard and the
+        // session bus, and out of every description.
+        if context.element.as_ref().is_some_and(risk::private_field)
+            && let Effect::Input(
+                InputEvent::Text(text) | InputEvent::Element(ElementOp::Replace(text)),
+            ) = &mut action.effect
+        {
+            text.sensitive = true;
         }
         Ok(dispatch(Authorized(action)))
     }

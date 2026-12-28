@@ -50,10 +50,7 @@ fn daemon_mode(
     broken: bool,
     mode: highdive_core::Approvals,
 ) -> (tempfile::TempDir, PathBuf, Shared) {
-    let press = rounds
-        .iter()
-        .flatten()
-        .any(|call| call.name == "press_keys");
+    let press = rounds.iter().flatten().any(|call| call.id == "press_keys");
     let daemon = daemon_of(Script(rounds.into()), broken, mode);
     if press {
         daemon.2.context.lock().unwrap().element = Some(highdive_core::action::Element {
@@ -119,7 +116,7 @@ fn texts(events: &[TaskEvent]) -> Vec<String> {
             TaskEvent::Annotate { .. } => "annotate".into(),
             TaskEvent::Pointer { .. } => "pointer".into(),
             TaskEvent::Answer { text } => format!("answer {text}"),
-            TaskEvent::Waiting { text } => format!("waiting {text}"),
+            TaskEvent::Waiting { text, .. } => format!("waiting {text}"),
             TaskEvent::End(e) => format!("end {:?}", e.kind),
         })
         .collect()
@@ -1838,8 +1835,9 @@ async fn a_wait_for_the_user_is_shown_once_and_taken_back_also_by_a_stop() {
     impl Session for Held {
         async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
             let mut wait = self.0.waiting();
-            wait.tell("Unlock the screen.");
-            wait.tell("Unlock the screen.");
+            wait.tell("Unlock the screen.", false);
+            wait.tell("Unlock the screen.", false);
+            wait.tell("An administrator window.", true);
             if request == "stop me" {
                 std::future::pending::<()>().await;
             }
@@ -1865,10 +1863,17 @@ async fn a_wait_for_the_user_is_shown_once_and_taken_back_also_by_a_stop() {
         stopping.await.unwrap();
         assert_eq!(
             texts(&events),
-            ["waiting Unlock the screen.", "waiting ", end]
+            [
+                "waiting Unlock the screen.",
+                "waiting An administrator window.",
+                "waiting ",
+                end
+            ]
         );
         let shown = statuses(&mut bar, if stop { "stopped" } else { "done" }).await;
         assert_eq!(told(&shown, "waiting"), ["Unlock the screen.", ""]);
+        // The bar offers to restart on this one only.
+        assert_eq!(told(&shown, "administrator"), ["An administrator window."]);
     }
 }
 

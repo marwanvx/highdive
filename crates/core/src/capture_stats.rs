@@ -21,7 +21,7 @@ pub fn summary() -> String {
 
 static UNVERIFIED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
-/// A check that only makes a frame or an action safer ran out of time twice. The work goes on
+/// A check that only makes a frame or an action safer failed or ran out of time. The work goes on
 /// without it, and the next tool result says so (`take_unverified`): a slow machine must not
 /// lose the frame, and the model must not take the unchecked part for checked.
 pub fn unverified(what: &'static str) {
@@ -33,12 +33,7 @@ pub fn unverified(what: &'static str) {
 
 pub fn take_unverified() -> Option<String> {
     let taken = std::mem::take(&mut *UNVERIFIED.lock().unwrap());
-    (!taken.is_empty()).then(|| {
-        format!(
-            "skipped because it did not finish in time: {}",
-            taken.join(", ")
-        )
-    })
+    (!taken.is_empty()).then(|| format!("skipped because it did not finish: {}", taken.join(", ")))
 }
 
 #[cfg(test)]
@@ -50,9 +45,7 @@ mod tests {
         super::unverified("the terminal check");
         assert_eq!(
             super::take_unverified().as_deref(),
-            Some(
-                "skipped because it did not finish in time: the password-field scan, the terminal check"
-            )
+            Some("skipped because it did not finish: the password-field scan, the terminal check")
         );
         assert_eq!(super::take_unverified(), None);
     }

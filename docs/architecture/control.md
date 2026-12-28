@@ -69,7 +69,7 @@ Every route ends in the same supervisor. Stop is final for the task. Pause keeps
 | `highdive stop` | Bind it to a desktop shortcut |
 | Mouse used during an agent pointer action | GNOME, and Windows during a drag, see [desktop.md](desktop.md#pointer-and-keys) |
 
-A task also stops when its client disconnects or the provider changes, and pauses when a password or payment field needs the user.
+A task also stops when its client disconnects or the provider changes.
 
 A stop covers the requests already queued: each records the stop count when queued and does not start if it has moved. A stop with nothing running does not carry over to the next request; after a paused task, which has already ended, it takes that task off the bar. A hang-up leaves the count alone, so queued requests survive it.
 

@@ -129,7 +129,6 @@ pub enum Phase {
     Correction,
     ApprovalDeclined,
     PolicyDenied,
-    UserHandoff,
     VisualChanging,
     VisualUnchanged,
     AgentReportedFailure,
@@ -183,6 +182,9 @@ pub enum TaskEvent {
     /// over.
     Waiting {
         text: String,
+        /// Restarting Highdive as administrator would end the wait.
+        #[serde(default)]
+        administrator: bool,
     },
     /// The trusted prompt: the client answers with `approve` and this `id`, and silence is a no.
     Approve {

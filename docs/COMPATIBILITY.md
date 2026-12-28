@@ -30,7 +30,7 @@ CI on Windows Server 2025 runs whole tasks with a scripted model, not a real pro
 
 **Known limits:**
 
-- Highdive cannot act in an administrator window, on a permission prompt or on the lock screen, and waits until you leave it.
+- Highdive cannot act on a permission prompt or on the lock screen, and waits until you leave it. In an administrator window it waits too, unless you [restart it as administrator](USING.md#windows).
 - On Windows 10, a window that draws its own see-through parts gives no picture.
 - Approvals have [known gaps](SAFETY.md#known-gaps) on Windows too.
 ## Native X11
@@ -65,7 +65,7 @@ Rotation and multiple monitors are tested with fake layouts only. **No physical 
 
 ## Slow machines
 
-Time limits for accessibility, the GNOME extension, frames and `doctor` checks are multiplied by 1 to 4, measured by a short CPU test (`HIGHDIVE_TIME_FACTOR` overrides it). On Linux, if the password-field scan or the terminal check still times out, it is skipped and the next tool result says so; the action is not refused. On Windows, a password search that does not finish gives no picture. What a skipped password scan exposes is in [Privacy](PRIVACY.md).
+Time limits for accessibility, the GNOME extension, frames and `doctor` checks are multiplied by 1 to 4, measured by a short CPU test (`HIGHDIVE_TIME_FACTOR` overrides it). On Linux, if the terminal check still times out, it is skipped and the next tool result says so; the action is not refused. The search for password fields has a fixed short limit on every system and never holds a picture back: what that exposes is in [Privacy](PRIVACY.md).
 
 Processors without AVX2 are tested only by emulating one in CI, not on a real old machine.
 

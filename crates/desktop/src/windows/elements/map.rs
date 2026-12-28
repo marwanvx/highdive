@@ -355,11 +355,6 @@ fn search_passwords(
             // A pop-up may close while it is searched; that must not cost the window its masks.
             // SAFETY: a handle, which may be of a closed window.
             Err(_) if root != window && !unsafe { IsWindow(Some(hwnd(root))) }.as_bool() => {}
-            Err(why) if why.kind() == io::ErrorKind::TimedOut => {
-                let why =
-                    "password fields could not be looked for in time, so no picture was taken";
-                return Err(io::Error::new(io::ErrorKind::TimedOut, why));
-            }
             Err(why) => return Err(why),
         }
     }

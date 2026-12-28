@@ -1,6 +1,6 @@
 //! How risky one input is, given what it lands on. Typing and clicking within an attended task are
 //! reversible; an input that commits (send, delete, pay, ...) needs a confirmation bound to what it
-//! lands on, and credential or payment fields are handed back to the user. What an input lands on
+//! lands on, and so does typing into a field the system marks as hidden. What an input lands on
 //! is trusted metadata from the accessibility tree or window manager, never page text the model read.
 use crate::action::{Button, ElementOp, InputEvent, Risk};
 use words::Langs;
@@ -12,17 +12,11 @@ mod words;
 /// knowing the language. Every flag is best effort: a toolkit that exposes nothing reads as false.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Structure {
-    /// The toolkit marks it the default (primary) action of its window.
-    pub default: bool,
     /// The toolkit hints that it is destructive (a style class or attribute).
     pub destructive: bool,
-    /// It sits inside a dialog, alert or file chooser.
-    pub in_dialog: bool,
-    /// That container is an alert (a question the app wants answered).
+    /// It sits in an alert (a question the app wants answered).
     pub alert: bool,
-    /// That container has editable fields: its buttons submit a form.
-    pub dialog_input: bool,
-    /// What is typed into it is run on Enter: a run box or an address bar.
+    /// What is typed into it is run on Enter: a run box.
     pub runs_typed: bool,
 }
 
@@ -84,9 +78,7 @@ fn has_phrase(text: &str, list: &[&str]) -> bool {
 }
 
 // English words live here and are always checked; other languages are data (risk/words.toml).
-// Don't silently downgrade a localized action or sensitive field that uses an uncased script just
-// because its label is not in a table. Only control metadata is checked; this doesn't restrict
-// names or text the user wants to type.
+// Only control metadata is checked; this doesn't restrict names or text the user wants to type.
 fn has_uncased_letters(label: &str) -> bool {
     label
         .chars()
@@ -177,45 +169,6 @@ const DISCARD: &[&str] = &[
     "lose your changes",
     "will be lost",
 ];
-/// English, then the caseless scripts with no table yet: Korean, Hebrew, Thai, Persian.
-const CREDENTIAL: &[&str] = &[
-    "password",
-    "passcode",
-    "passphrase",
-    "one-time",
-    "비밀번호",
-    "인증번호",
-    "סיסמה",
-    "סיסמא",
-    "קוד אימות",
-    "รหัสผ่าน",
-    "รหัสยืนยัน",
-    "رمز عبور",
-    "گذرواژه",
-    "کلمه عبور",
-];
-const PAYMENT: &[&str] = &[
-    "카드 번호",
-    "카드번호",
-    "신용카드",
-    "유효기간",
-    "מספר כרטיס",
-    "כרטיס אשראי",
-    "หมายเลขบัตร",
-    "บัตรเครดิต",
-    "شماره کارت",
-    "تاریخ انقضا",
-    "card number",
-    "credit card",
-    "debit card",
-    "cvv",
-    "cvc",
-    "security code",
-    "expiry",
-    "expiration",
-    "iban",
-];
-
 fn editable(e: &Element) -> bool {
     let role = e.role.to_ascii_lowercase();
     role == "text"
@@ -239,10 +192,7 @@ const DISMISS: &[&str] = &[
     "cancel", "close", "no", "not now", "later", "back", "dismiss",
 ];
 
-/// Language-free: what the control is and where it sits. A button of an alert, a destructive one,
-/// or the default button of a dialog with editable fields (a form submit) commits. When the
-/// language is not covered by a table, or the label is not plain ASCII, no word can be trusted, so
-/// any default button or button inside a dialog commits. A recognised dismissal never does.
+/// Language-free: a button of an alert, or a destructive one. A recognised dismissal never commits.
 fn structural(e: &Element, langs: &Langs) -> bool {
     let role = e.role.to_ascii_lowercase();
     let s = &e.structure;
@@ -251,14 +201,10 @@ fn structural(e: &Element, langs: &Langs) -> bool {
             .iter()
             .any(|r| role.contains(r));
     let label = e.name.trim().to_lowercase();
-    if !button || DISMISS.contains(&label.as_str()) || langs.dismisses(&e.name) {
-        return false;
-    }
-    let untrusted = langs.unknown || e.name.chars().any(|c| c.is_alphabetic() && !c.is_ascii());
-    s.destructive
-        || s.alert
-        || (s.default && s.dialog_input)
-        || (untrusted && (s.in_dialog || s.default))
+    button
+        && (s.destructive || s.alert)
+        && !DISMISS.contains(&label.as_str())
+        && !langs.dismisses(&e.name)
 }
 
 fn commit_named(e: &Element, langs: &Langs) -> bool {
@@ -286,8 +232,7 @@ fn commit_named(e: &Element, langs: &Langs) -> bool {
     {
         return false;
     }
-    has_uncased_letters(name)
-        || has_word(name, COMMIT)
+    has_word(name, COMMIT)
         || words::commit(name)
         || structural(e, langs)
         || has_phrase(name, COMMIT_PHRASES)
@@ -312,8 +257,7 @@ fn commit_named(e: &Element, langs: &Langs) -> bool {
 }
 
 /// Whether Enter could submit here at all, whatever the app: a field that navigates (search,
-/// address, filter) or a document that takes new lines never does. Ctrl+Enter, which is mostly
-/// pressed to send, asks everywhere else.
+/// address, filter) or a document that takes new lines never does.
 fn submits(ctx: &Context, langs: &Langs) -> bool {
     ctx.element.as_ref().is_none_or(|e| {
         let role = e.role.to_ascii_lowercase();
@@ -327,10 +271,10 @@ fn submits(ctx: &Context, langs: &Langs) -> bool {
     })
 }
 
-/// Whether anything says that Enter in this field sends, pays or deletes. Enter mostly confirms a
-/// name or a value, so a field that shows no such sign is not a question: asking there taught
+/// Whether anything says that Enter or Ctrl+Enter in this field sends, pays or deletes. Both mostly
+/// confirm a name or a value, so a field that shows no such sign is not a question: asking there taught
 /// people to say yes unread. An unlabelled message box is therefore not caught.
-fn commits(ctx: &Context, langs: &Langs) -> bool {
+fn commits(ctx: &Context) -> bool {
     let named = |text: &str| {
         has_word(text, COMMIT) || has_phrase(text, COMMIT_PHRASES) || words::commit(text)
     };
@@ -345,9 +289,6 @@ fn commits(ctx: &Context, langs: &Langs) -> bool {
             || has_word(&e.name, MESSAGE)
             || has_phrase(&e.name, MESSAGE_PHRASES)
             || words::contains(&e.name, "message")
-            // A label nobody here can read may name a message box.
-            || (!e.name.trim().is_empty()
-                && (langs.unknown || (has_uncased_letters(&e.name) && !langs.known())))
     })
 }
 
@@ -369,30 +310,32 @@ fn discarding(ctx: &Context, langs: &Langs) -> bool {
         return false;
     }
     ctx.window.as_ref().is_some_and(|w| {
-        // A cancel in the dialog's own language stays free, except in a script the policy always
-        // distrusts: there the dialog text alone already makes every button a question.
-        if !has_uncased_letters(&w.dialog) && langs.cancels(name) {
-            return false;
-        }
-        has_uncased_letters(&w.dialog)
-            || has_phrase(&w.dialog, DISCARD)
-            || words::contains(&w.dialog, "discard")
+        !langs.cancels(name)
+            && (has_phrase(&w.dialog, DISCARD) || words::contains(&w.dialog, "discard"))
     })
 }
 
-fn manual_field(ctx: &Context) -> bool {
-    ctx.element.as_ref().is_some_and(private_field)
-}
-
-/// A password, credential or payment field: the user fills it in, and nothing about it is read for the model.
+/// A field the system itself marks as hidden: its content is never read for the model or logged.
 pub fn private_field(e: &Element) -> bool {
     e.role.to_ascii_lowercase().contains("password")
-        || (editable(e)
-            && (has_phrase(&e.name, CREDENTIAL)
-                || has_phrase(&e.name, PAYMENT)
-                || words::contains(&e.name, "credential")
-                || words::contains(&e.name, "payment")
-                || has_word(&e.name, &["pin", "otp"])))
+}
+
+/// Whether this puts something into the field that has the keyboard: text, a paste, or a key that
+/// prints. Moving, selecting and Enter do not.
+fn types(event: &InputEvent) -> bool {
+    match event {
+        InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_)) => true,
+        InputEvent::Chord(codes) | InputEvent::Hold(codes) => {
+            codes.split_last().is_some_and(|(key, mods)| {
+                // Evdev: the keys that print, on any layout and the keypad. Shift and AltGr only
+                // pick the character; Ctrl+V and Shift+Insert paste.
+                matches!(key, 2..=13 | 16..=27 | 30..=41 | 43..=53 | 55 | 57 | 71..=83 | 86 | 98)
+                    && mods.iter().all(|m| matches!(m, 42 | 54 | 100))
+                    || matches!((mods, key), ([29 | 97], 47) | ([42 | 54], 110))
+            })
+        }
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -403,7 +346,8 @@ enum Key {
     Delete,
 }
 
-/// Evdev: Enter 28, keypad Enter 96, Space 57, Delete 111, Ctrl 29/97, Shift 42/54.
+/// Evdev: Enter 28, keypad Enter 96, Space 57, Delete 111, Ctrl 29/97, Shift 42/54. Delete alone
+/// removes what is selected, which apps let you undo; Shift+Delete is the one that does not.
 fn key(codes: &[u32]) -> Option<Key> {
     let (last, mods) = codes.split_last()?;
     let ctrl = matches!(mods, [29 | 97]);
@@ -412,7 +356,7 @@ fn key(codes: &[u32]) -> Option<Key> {
         28 | 96 if mods.is_empty() => Some(Key::Enter),
         28 | 96 if ctrl => Some(Key::CtrlEnter),
         57 if mods.is_empty() => Some(Key::Space),
-        111 if mods.is_empty() || shift => Some(Key::Delete),
+        111 if shift => Some(Key::Delete),
         // A browser presses the focused button whatever else is held.
         28 | 96 | 57 => Some(Key::Space),
         _ => None,
@@ -426,16 +370,17 @@ fn key_risk(k: Key, ctx: &Context, langs: &Langs) -> Risk {
     }
     let element = ctx.element.as_ref();
     let hit = match k {
-        Key::Enter if element.is_none_or(editable) => submits(ctx, langs) && commits(ctx, langs),
-        Key::CtrlEnter if element.is_none_or(editable) => submits(ctx, langs),
+        Key::Enter | Key::CtrlEnter if element.is_none_or(editable) => {
+            submits(ctx, langs) && commits(ctx)
+        }
         Key::Enter | Key::CtrlEnter | Key::Space => element.is_some_and(|e| commit_named(e, langs)),
-        // Outside a text field Delete removes the selection: a file, a mail, a message, a slide.
+        // Outside a text field Shift+Delete removes the selection for good.
         Key::Delete => !element.is_some_and(editable),
     };
     if hit { Irreversible } else { Reversible }
 }
 
-/// Escape, Tab and cursor keys type nothing into a secret field, so they never hand back.
+/// Escape, Tab and cursor keys: they only move about.
 /// Evdev: Esc 1, Tab 15, Home 102, Up 103, PgUp 104, Left 105, Right 106, End 107, Down 108, PgDn 109.
 fn navigation(codes: &[u32]) -> bool {
     matches!(codes.split_last(), Some((1 | 15 | 102..=109, mods)) if mods.iter().all(|m| matches!(m, 42 | 54)))
@@ -497,20 +442,11 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
 fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
-    if matches!(
-        event,
-        Element(_) | Click(_) | DoubleClick(_) | Text(_) | Chord(_) | Hold(_)
-    ) && !matches!(event, Chord(codes) | Hold(codes) if navigation(codes))
-        && manual_field(ctx)
-    {
-        return Risk::Manual;
-    }
-    let runs_typed = windows && ctx.window.as_ref().is_some_and(win::launcher_window)
-        || match &ctx.element {
-            Some(element) => element.structure.runs_typed,
-            None => windows && ctx.window.as_ref().is_some_and(win::may_run_typed),
-        };
-    // In the Start menu, a run box or an address bar, moving about and Escape run nothing.
+    let runs_typed = match &ctx.element {
+        Some(element) => element.structure.runs_typed,
+        None => windows && ctx.window.as_ref().is_some_and(win::may_be_run_box),
+    };
+    // In a run box, moving about and Escape run nothing.
     let moving = matches!(event, Chord(codes) | Hold(codes) if navigation(codes));
     if (runs_typed && !moving || terminal_on(ctx, windows))
         && matches!(
@@ -523,6 +459,10 @@ fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     }
     if matches!(event, Chord(codes) | Hold(codes) if launcher(codes, ctx, windows)) {
         return Risk::Forbidden;
+    }
+    // What goes into a hidden field is a secret, so it is asked about once.
+    if ctx.element.as_ref().is_some_and(private_field) && types(event) {
+        return Risk::Irreversible;
     }
     match event {
         Move { .. } | Scroll { .. } | Drag { .. } => Risk::Reversible,

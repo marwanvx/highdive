@@ -620,7 +620,8 @@ pub enum VoiceEvent {
     },
     /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or
     /// question; `answer` carries the agent's words while its task goes on, and `waiting` what the
-    /// task waits for the user to do (empty once that is over).
+    /// task waits for the user to do (empty once that is over). `administrator` is a wait that
+    /// restarting Highdive as administrator would end.
     Status {
         state: String,
         text: String,
@@ -1180,7 +1181,12 @@ impl VoiceBus {
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
             TaskEvent::Answer { text } => ("answer", text.clone()),
-            TaskEvent::Waiting { text } => ("waiting", text.clone()),
+            // The bar offers its "Restart as administrator" button on this one.
+            TaskEvent::Waiting {
+                text,
+                administrator: true,
+            } => ("administrator", text.clone()),
+            TaskEvent::Waiting { text, .. } => ("waiting", text.clone()),
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.succeeded()) {
                 (Asked, _) => ("question", e.text.clone()),

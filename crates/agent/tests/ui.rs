@@ -1546,6 +1546,8 @@ const BLUE: [u8; 3] = [0x78, 0xc0, 0xff];
 const AMBER: [u8; 3] = [0xff, 0xb0, 0x4f];
 const RED: [u8; 3] = [0xff, 0x5a, 0x5f];
 const GREEN: [u8; 3] = [0x74, 0xf7, 0xc0];
+/// A filled button.
+const STRONG: [u8; 3] = [0xf2, 0xf4, 0xf8];
 
 /// Where the white square of Stop begins, in the drop at the right of the bar: the only solid white block.
 fn stop_at(c: &RustConnection, bar: Window) -> Option<usize> {
@@ -2996,6 +2998,22 @@ fn an_answer_stays_while_the_task_goes_on_and_a_wait_for_the_user_is_shown() {
         (painted(&c, bar, (0, 0, 400, 60), AMBER) < 50).then_some(())
     });
     assert!(stop_shown(&c, bar));
+    // A wait for an administrator's window carries the button that restarts with those rights.
+    let button = |c: &RustConnection| {
+        let wide = geometry(c, bar).2.saturating_sub(70);
+        painted(c, bar, (0, 0, wide, 60), STRONG)
+    };
+    assert!(button(&c) < 500);
+    status(
+        &mut ui,
+        "administrator",
+        "Waiting: the app in front runs as administrator.",
+    );
+    until("the restart button", || (button(&c) > 2000).then_some(()));
+    pause(1500);
+    shoot_all(&c, root, "en/15b-administrator");
+    status(&mut ui, "waiting", "");
+    until("the button to go", || (button(&c) < 500).then_some(()));
 }
 
 /// The top of the screen, as `shoot` keeps it.

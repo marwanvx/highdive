@@ -240,9 +240,9 @@ async fn a_yes_covers_one_step_of_a_group_and_a_no_ends_it() {
 }
 
 #[tokio::test]
-async fn nothing_is_typed_into_a_private_field_from_inside_a_group() {
+async fn a_declined_hidden_field_gets_nothing_from_inside_a_group() {
     let steps = serde_json::json!([key("a"), text("secret"), key("a")]);
-    let (mut tools, shared) = crate::fake::tools(true);
+    let (mut tools, shared) = crate::fake::tools(false);
     assert!(tools.run("s", parse("screenshot", "{}").unwrap()).await.ok);
     let mut context = Context::focused(1);
     context.element = Some(Element {
@@ -255,8 +255,11 @@ async fn nothing_is_typed_into_a_private_field_from_inside_a_group() {
         .run("go")
         .await
         .unwrap();
-    assert!(!typed(&shared).contains(&"secret".to_string()));
-    assert!(matches!(outcome, Outcome::Paused(_)), "{outcome:?}");
+    assert_eq!(typed(&shared), Vec::<String>::new());
+    assert!(
+        matches!(outcome, Outcome::Done { success: false, .. }),
+        "{outcome:?}"
+    );
 }
 
 #[tokio::test]

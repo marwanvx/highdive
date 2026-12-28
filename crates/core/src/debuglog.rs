@@ -165,9 +165,9 @@ fn of(task: u64, round: u32, ms: u64, event: &TaskEvent) -> Entry {
         },
         TaskEvent::Risky { .. } => told("risk_notice"),
         TaskEvent::Answer { .. } => told("answer"),
-        TaskEvent::Waiting { text } if text.is_empty() => told("waiting_over"),
+        TaskEvent::Waiting { text, .. } if text.is_empty() => told("waiting_over"),
         // The text is one of Highdive's own.
-        TaskEvent::Waiting { text } => told(match category(text) {
+        TaskEvent::Waiting { text, .. } => told(match category(text) {
             "administrator_window" => "waiting_administrator_window",
             "protected_screen" => "waiting_protected_screen",
             "screen_locked" => "waiting_screen_locked",
@@ -254,7 +254,6 @@ fn category(message: &str) -> &'static str {
     [
         ("not approve", "not_approved"),
         ("safety policy", "policy"),
-        ("for the user to do", "handed_back"),
         ("action limit", "action_limit"),
         ("skipped", "skipped"),
         ("bad arguments", "invalid_arguments"),
@@ -276,7 +275,6 @@ fn category(message: &str) -> &'static str {
         ("covered", "covered"),
         ("mask_", "password_mask"),
         ("changed_", "screen_changed"),
-        ("password_scan", "password_mask"),
         ("stream_closed", "stream_closed"),
         ("unavailable", "capture_unavailable"),
         ("stopped", "stopped"),

@@ -108,7 +108,7 @@ pub fn doctor() -> bool {
                 Some(true) => Err("running as administrator".into()),
                 None => Err("Windows did not say".into()),
             },
-            fix: "Start Highdive without \"Run as administrator\": everything it opens would have those rights too.",
+            fix: "Quit Highdive and start it normally: as administrator it can change anything on this computer.",
         },
         Check {
             name: "Audio output".into(),

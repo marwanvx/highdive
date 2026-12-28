@@ -22,6 +22,12 @@ mod ffi {
         #[qml_element]
         type Preferences = super::PreferencesRust;
 
+        /// Open a link with normal rights where Qt would not: in a Highdive restarted as
+        /// administrator. False elsewhere, and Qt opens it.
+        #[qinvokable]
+        #[cxx_name = "openAsUser"]
+        fn open_as_user(self: &Preferences, url: QString) -> bool;
+
         /// Every setting from config.toml as JSON `{config, tiers}`, or `{error}`.
         #[qinvokable]
         fn snapshot(self: &Preferences) -> QString;
@@ -305,6 +311,18 @@ impl ffi::Preferences {
 
     fn is_loopback(&self, url: ffi::QString) -> bool {
         highdive_core::is_loopback(&url.to_string())
+    }
+
+    fn open_as_user(&self, url: ffi::QString) -> bool {
+        #[cfg(windows)]
+        if highdive_core::was_elevated() {
+            if let Err(error) = highdive_core::open_unelevated(&url.to_string(), None) {
+                eprintln!("open: {error}");
+            }
+            return true;
+        }
+        let _ = url;
+        false
     }
 
     fn change(&self, changes: ffi::QString) -> ffi::QString {

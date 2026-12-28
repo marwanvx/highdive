@@ -145,12 +145,12 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
     assert!(!run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
     assert!(events(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 2);
-    // A password field is handed back to the user, never asked about.
+    // Typing into a hidden field asks too.
     *s.context.lock().unwrap() = context("password text", "Secret");
     let r = run(&mut t, "type_text", r#"{"text":"secret"}"#);
-    assert!(!r.ok && r.text.contains("for the user"), "{}", r.text);
+    assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
     assert!(events(&s).is_empty());
-    assert_eq!(*s.approvals.lock().unwrap(), 2);
+    assert_eq!(*s.approvals.lock().unwrap(), 3);
 
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
@@ -757,42 +757,40 @@ fn held_keys_are_judged_by_the_focused_field_like_tapped_ones() {
         assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
         assert_eq!(*s.approvals.lock().unwrap(), 1);
 
-        let (mut t, s) = tools(true);
+        let (mut t, s) = tools(false);
         *s.context.lock().unwrap() = context("password text", "Secret");
-        let r = run(&mut t, "press_keys", &enter);
-        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
+        let r = run(&mut t, "press_keys", &format!(r#"{{"keys":["a"]{ms}}}"#));
+        assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
         assert!(events(&s).is_empty(), "nothing was pressed");
     }
 }
 
 #[test]
-fn typing_into_a_password_or_card_field_is_handed_back() {
-    for (role, name) in [
-        ("password text", "Secret"),
-        ("textbox", "Password"),
-        ("textbox", "暗証番号"),
-        ("textbox", "Card number"),
-    ] {
-        let (mut t, s) = tools(true);
-        offer(&s, vec![named(role, name, 100)]);
-        run(&mut t, "elements", "");
-        let r = run(&mut t, "type_text", r#"{"element":"1","text":"hunter2"}"#);
-        assert!(
-            !r.ok && r.text.contains("for the user to do"),
-            "{name}: {}",
-            r.text
-        );
-        assert!(
-            !events(&s).iter().any(|e| matches!(e, InputEvent::Text(_))),
-            "{name}: nothing was typed"
-        );
-    }
+fn typing_into_a_hidden_field_asks_and_the_text_is_never_shown() {
+    let (mut t, s) = tools(true);
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let told = lines.clone();
+    t = t.with_observer(move |call, _| told.lock().unwrap().push(call.to_owned()));
+    *s.context.lock().unwrap() = context("password text", "Secret");
+    // Touching the field asks nothing.
+    assert!(run(&mut t, "press_keys", r#"{"keys":["tab"]}"#).ok);
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+    let r = run(&mut t, "type_text", r#"{"text":"hunter2"}"#);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+    // A secret even when the model did not say so: off the clipboard and out of every line.
+    let secret = InputEvent::Text(Text {
+        text: "hunter2".into(),
+        sensitive: true,
+    });
+    assert!(events(&s).contains(&secret));
+    assert!(lines.lock().unwrap().iter().all(|l| !l.contains("hunter2")));
+
+    // A field's name alone says nothing.
     let (mut t, s) = tools(false);
-    offer(&s, vec![named("textbox", "Search", 100)]);
-    *s.field.lock().unwrap() = Some(String::new());
-    run(&mut t, "elements", "");
-    let r = run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#);
-    assert!(r.ok && r.text == "text input sent", "{}", r.text);
+    *s.context.lock().unwrap() = context("textbox", "Password");
+    let r = run(&mut t, "type_text", r#"{"text":"hunter2"}"#);
+    assert!(r.ok, "{}", r.text);
     assert_eq!(*s.approvals.lock().unwrap(), 0);
 }
 
@@ -1714,7 +1712,7 @@ fn a_number_no_control_was_shown_under_may_be_a_name() {
 }
 
 #[test]
-fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input() {
+fn an_accessibility_click_asks_and_checks_focus_like_any_other_input() {
     // Send: the trusted prompt, refused or approved, whatever way the click is delivered.
     for approve in [false, true] {
         let (mut t, s) = tools(approve);
@@ -1726,16 +1724,6 @@ fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input(
         assert_eq!(r.ok, approve, "{}", r.text);
         assert_eq!(operated(&s).len(), usize::from(approve));
         assert!(events(&s).is_empty());
-    }
-    // Credentials and payments are for the user.
-    for (role, name) in [("textbox", "Password"), ("textbox", "Card number")] {
-        let (mut t, s) = tools(true);
-        operable(&s, false, true);
-        offer(&s, vec![reachable(role, name, 100)]);
-        run(&mut t, "elements", "");
-        let r = run(&mut t, "type_text", r#"{"element":"1","text":"hunter2"}"#);
-        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
-        assert!(operated(&s).is_empty() && events(&s).is_empty());
     }
     // The window must still be the one the map was read from.
     let (mut t, s) = tools(true);
@@ -2283,31 +2271,28 @@ fn approval_cannot_follow_focus_to_another_window() {
 
 #[tokio::test]
 async fn full_access_never_overrides_hard_limits() {
-    for (role, name) in [("password text", "Password"), ("entry", "Card number")] {
-        let (mut t, s) = tools(false);
-        t.set_approvals(highdive_core::Approvals::Never);
-        assert!(
-            t.gate(
-                Target::Focused,
-                Effect::ClipboardWrite(Text {
-                    text: "secret".into(),
-                    sensitive: true,
-                }),
-                Context::default()
-            )
+    let (mut t, s) = tools(false);
+    t.set_approvals(highdive_core::Approvals::Never);
+    assert!(
+        t.gate(
+            Target::Focused,
+            Effect::ClipboardWrite(Text {
+                text: "secret".into(),
+                sensitive: true,
+            }),
+            Context::default()
+        )
+        .await
+        .is_err()
+    );
+    // A hidden field is no hard limit: full access types into it without asking.
+    *s.context.lock().unwrap() = context("password text", "Password");
+    assert!(
+        run_async(&mut t, "type_text", r#"{"text":"hunter2"}"#)
             .await
-            .is_err()
-        );
-        *s.context.lock().unwrap() = context(role, name);
-        assert!(
-            t.input(Target::Focused, InputEvent::Chord(vec![28]), None)
-                .await
-                .is_err()
-        );
-        assert_eq!(t.supervisor().state(), State::Paused);
-        assert!(events(&s).is_empty());
-        assert_eq!(*s.approvals.lock().unwrap(), 0);
-    }
+            .ok
+    );
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
 }
 
 /// A desktop with the portal's overlay contract: a point under a drawing that is up now gets no

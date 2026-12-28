@@ -61,7 +61,8 @@ pub use control::{
 #[cfg(windows)]
 pub use windows::{
     job::{end_with_highdive, start_apart},
-    security::elevated,
+    security::{can_elevate, elevated, was_elevated},
+    shell::{open_unelevated, run_elevated},
 };
 pub mod action;
 pub mod appearance;
