@@ -640,7 +640,10 @@ mod tests {
         let ours = rect(500, 400, 100, 50);
         let scene = snapshot(&desktop.conn, 1, vec![ours]).unwrap();
         assert_eq!(scene.focused, rect(0, 0, 640, 480));
-        assert_eq!((scene.overlays.as_slice(), scene.occluders.len()), (&[ours][..], 0));
+        assert_eq!(
+            (scene.overlays.as_slice(), scene.occluders.len()),
+            (&[ours][..], 0)
+        );
         let model = scene.filter(&desktop.frame()).unwrap();
         assert!(has_colour(&model.bgr, RED) && has_colour(&model.bgr, BLUE));
     }

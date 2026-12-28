@@ -516,15 +516,20 @@ impl Screen {
         let higher = immersive();
         // The whole screen is shown from the shell, so ours are masked wherever they are stacked.
         let whole = shell(&top.class);
-        let in_front = if whole { tops.len() } else { listed.unwrap_or(0) };
-        let above: Vec<Layer> = tops[..in_front]
-            .iter()
-            .chain(higher.iter().filter(|w| {
-                (whole || listed.is_some()) && tops.iter().all(|top| top.id != w.id)
-            }))
-            .filter(|w| w.id != id && !w.minimized)
-            .map(|w| layer(w, &ours, id))
-            .collect();
+        let in_front = if whole {
+            tops.len()
+        } else {
+            listed.unwrap_or(0)
+        };
+        let above: Vec<Layer> =
+            tops[..in_front]
+                .iter()
+                .chain(higher.iter().filter(|w| {
+                    (whole || listed.is_some()) && tops.iter().all(|top| top.id != w.id)
+                }))
+                .filter(|w| w.id != id && !w.minimized)
+                .map(|w| layer(w, &ours, id))
+                .collect();
         // A packaged app is drawn by its own process inside the frame host's window: both make it up.
         let apps = [top.pid, super::list::app_pid(&top)];
         let scene = stack::scene(
@@ -563,7 +568,8 @@ impl Screen {
             add(&mut before, false)?;
             let mut frame = self.grab(&monitor)?;
             // The shell's own drawing is not the whole screen: only a window's picture is unveiled.
-            if !self.desktop.is_shell(before.window) && nature(before.window).1 == Opacity::PerPixel {
+            if !self.desktop.is_shell(before.window) && nature(before.window).1 == Opacity::PerPixel
+            {
                 self.unveil(&mut frame, &monitor, before.window, &popups)?;
             }
             let (mut after, _) = self.scene(&ours)?;

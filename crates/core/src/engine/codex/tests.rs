@@ -503,7 +503,11 @@ async fn a_silent_model_is_asked_once_more_and_then_given_up_on() {
     let mut host = Plain::default();
     let reply = codex.run("scroll down", None, &mut host).await;
     assert_eq!(reply.unwrap(), "two", "the second try answered");
-    assert!(host.0.contains(&crate::task::Phase::NoAnswer), "{:?}", host.0);
+    assert!(
+        host.0.contains(&crate::task::Phase::NoAnswer),
+        "{:?}",
+        host.0
+    );
     let error = codex
         .run("scroll down", None, &mut Plain::default())
         .await

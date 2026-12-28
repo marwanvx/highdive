@@ -523,7 +523,10 @@ mod tests {
             true,
             "Launch sent for Secret. It has not taken focus; the focused window is x.",
         );
-        assert!(unfocused.contains(r#""note":"focus_unconfirmed""#), "{unfocused}");
+        assert!(
+            unfocused.contains(r#""note":"focus_unconfirmed""#),
+            "{unfocused}"
+        );
         assert!(!unfocused.contains("Secret"));
         assert!(!line(true, "focus confirmed").contains("note"));
     }

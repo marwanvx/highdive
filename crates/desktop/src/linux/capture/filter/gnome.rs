@@ -1166,12 +1166,10 @@ mod tests {
         let mut r = reply();
         r.3 = vec![(0, 0, 1920, 1080, 1.0)];
         bad.push(r);
-        for (r, code) in bad.into_iter().zip([
-            "focus_count",
-            "overview",
-            "opacity",
-            "monitor",
-        ]) {
+        for (r, code) in bad
+            .into_iter()
+            .zip(["focus_count", "overview", "opacity", "monitor"])
+        {
             let shell = client(r).await;
             assert_eq!(
                 shell

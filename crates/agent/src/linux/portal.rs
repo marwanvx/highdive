@@ -6,7 +6,9 @@ use crate::{
         uncovered, window,
     },
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, pointed_toplevel, operation, set_value, users_toplevel},
+    linux::elements::{
+        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+    },
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},

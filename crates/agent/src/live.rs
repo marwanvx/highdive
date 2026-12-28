@@ -829,7 +829,7 @@ mod tests {
         spend::{Billing, Meter, Tokens},
         tools::ToolSpec,
     };
-    use highdive_core::{Approvals, ProviderConsent, action::InputEvent};
+    use highdive_core::{Approvals, ProviderConsent};
     use std::{
         collections::VecDeque,
         sync::{

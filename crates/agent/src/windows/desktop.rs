@@ -134,9 +134,7 @@ impl WindowsDesktop {
     }
 
     fn front(&self) -> io::Result<u64> {
-        self.win32
-            .focused()
-            .ok_or_else(|| Unseen::NoWindow.into())
+        self.win32.focused().ok_or_else(|| Unseen::NoWindow.into())
     }
 
     async fn scene(&self) -> io::Result<Scene> {
