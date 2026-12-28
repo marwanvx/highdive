@@ -9,10 +9,14 @@ pub mod echo;
 pub mod gemini;
 pub mod openai;
 pub mod prompt;
+pub mod rtc;
+#[cfg(test)]
+mod rtc_tests;
 pub mod session;
 pub mod socket;
 #[cfg(test)]
 mod tests;
+pub mod video;
 #[cfg(test)]
 mod wire_tests;
 
@@ -70,6 +74,8 @@ pub enum Event {
     Cost(u64),
     /// The model's turn ended with nothing in it, though an answer was due.
     Lost,
+    /// The screen cannot be shown to it after all, and why; the talk goes on with sound.
+    Blind(String),
 }
 
 /// One frame from the server, decoded.
@@ -248,6 +254,23 @@ pub(crate) fn pcm_from(data: &str) -> Vec<i16> {
         .iter()
         .map(|b| i16::from_le_bytes(*b))
         .collect()
+}
+
+/// Connect to the model of a setting. GPT-Live sees the screen only over WebRTC
+/// ([`rtc`]); everything else goes over [`socket`].
+pub fn open(
+    model: &highdive_core::live::Model,
+    key: String,
+    setup: Setup,
+    screen: bool,
+    base: Option<&str>,
+) -> session::Link {
+    if screen && model.screen && model.delegates() {
+        let gpt = openai::GptLive::new(model.id, key, setup, base);
+        rtc::open(gpt, video::fetch)
+    } else {
+        socket::open(protocol(model, key, setup, base))
+    }
 }
 
 /// The model of a setting, ready to connect with `key`. `base` replaces the maker's address in

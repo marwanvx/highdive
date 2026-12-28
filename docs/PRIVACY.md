@@ -38,7 +38,7 @@ To end an active stream, turn the microphone off. To remove the saved key, use *
 
 ## Live conversation
 
-Off by default. While a session is open (from the mic button until it ends), everything the microphone hears is streamed to Google or OpenAI, the maker of the chosen live model, including other people and sounds nearby. With **live screen** on, a picture of the focused window goes too, about once a second. Gemini Live and Gemini 4 Live also get a full-size one when you start to speak (Gemini Live), after each step they take and when they ask to look. Without live screen, a picture goes only when the model asks to look. Pictures are masked as [below](#what-the-images-hide). Highdive writes no audio or transcript to disk. It asks Google, for Gemini Live and Duplex, and OpenAI not to store the session. The service of Gemini 4 Live has no such switch and holds the session so that a dropped connection can resume. What each maker keeps is set by its own terms. The connection check sends no audio.
+Off by default. While a session is open (from the mic button until it ends), everything the microphone hears is streamed to Google or OpenAI, the maker of the chosen live model, including other people and sounds nearby. With **live screen** on, a picture of the focused window goes too, about once a second. Gemini Live and Gemini 4 Live also get a full-size one when you start to speak (Gemini Live), after each step they take and when they ask to look. Without live screen, a picture goes only when the model asks to look. GPT-Live gets the screen as video over a WebRTC connection, which also carries the sound; setting it up tells OpenAI this computer's address on its local network. Pictures are masked as [below](#what-the-images-hide). Highdive writes no audio or transcript to disk. It asks Google, for Gemini Live and Duplex, and OpenAI not to store the session. The service of Gemini 4 Live has no such switch and holds the session so that a dropped connection can resume. What each maker keeps is set by its own terms. The connection check sends no audio.
 
 ## What the images hide
 
@@ -59,7 +59,7 @@ Changing the provider or endpoint stops a running task before anything more is s
 
 ## Other network use
 
-An installed Highdive asks GitHub once a day whether there is a new release and downloads it, unless **Settings → Update automatically** is off; the request says nothing about you beyond your IP address. Downloading a speech model, voice, OCR data or a speech program contacts its host. So can actions such as opening a URL.
+An installed Highdive asks GitHub once a day whether there is a new release and downloads it, unless **Settings → Update automatically** is off; the request says nothing about you beyond your IP address. Downloading a speech model, voice, OCR data, a speech program or [GPT-Live's video library](USING.md#live-conversation) (from `ciscobinary.openh264.org`) contacts its host. So can actions such as opening a URL.
 
 ## Retention
 

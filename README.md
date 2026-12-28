@@ -70,7 +70,7 @@ For another Ubuntu version or distribution.
 
    ```sh
    # build
-   sudo apt install build-essential pkg-config git curl python3 libasound2-dev \
+   sudo apt install build-essential pkg-config git curl cmake python3 libasound2-dev \
      libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev
    # run
    sudo apt install libxkbcommon0 xkb-data qt6-qpa-plugins qml6-module-qtquick \

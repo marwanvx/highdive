@@ -73,6 +73,8 @@ pub struct Link {
     pub pictures: bool,
     /// A full-size picture can be sent as its own message ([`Command::Show`]).
     pub stills: bool,
+    /// Sound comes all the time, silence too.
+    pub unbroken: bool,
     pub audio: mpsc::Sender<Vec<i16>>,
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::Receiver<Event>,
@@ -80,7 +82,7 @@ pub struct Link {
 }
 
 /// See [`Session::status`].
-pub type Status = Box<dyn FnMut(&str, &str) + Send>;
+pub type Status = Box<dyn FnMut(&str, &str, bool) + Send>;
 
 pub struct Session {
     pub model: &'static Model,
@@ -93,7 +95,8 @@ pub struct Session {
     pub speaker: Box<dyn Speaker>,
     /// Adds spending in nano-USD; an error is why no more may be spent.
     pub charge: Box<dyn FnMut(u64) -> Result<(), String> + Send>,
-    /// A state name and, for "ended", why.
+    /// A state name, what to tell the user (why it ended, or why it cannot see) and whether the
+    /// model sees the screen.
     pub status: Status,
     pub phrases: Phrases,
 }
@@ -147,6 +150,8 @@ struct State {
     link: Link,
     daemon: PathBuf,
     screen: bool,
+    /// Said with the next state.
+    note: String,
     speaker: Box<dyn Speaker>,
     notes: mpsc::UnboundedSender<Note>,
     jobs: JoinSet<()>,
@@ -226,10 +231,13 @@ impl Session {
         let (notes, mut noted) = mpsc::unbounded_channel();
         let now = Instant::now();
         let maker = link.maker;
+        let screen = self.screen && self.model.screen && link.pictures;
+        let unbroken = self.model.duplex() || link.unbroken;
         let mut s = State {
             link,
             daemon: self.daemon,
-            screen: self.screen && self.model.screen,
+            screen,
+            note: String::new(),
             speaker: self.speaker,
             notes,
             jobs: JoinSet::new(),
@@ -261,18 +269,13 @@ impl Session {
             clicked: None,
             acted_at: None,
             hushed: 0,
-            unbroken: self.model.duplex(),
+            unbroken,
             most_steps: self.model.steps(),
             retries: 0,
             acted: false,
         };
         // Both calls are admission: nothing is connected to when the limit is spent.
-        let minute = if s.screen {
-            self.model.minute_screen
-        } else {
-            self.model.minute
-        };
-        let (mut seconds, mut counted, mut charged) = (0u64, 0u64, 0u64);
+        let (mut clock, mut counted, mut charged) = (0u64, 0u64, 0u64);
         let mut tick = interval(TICK);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut ticks = 0u64;
@@ -306,8 +309,13 @@ impl Session {
                         // Once a second: the time open at the list price, or the maker's own
                         // count where that is more.
                         if s.ready && ticks.is_multiple_of(20) {
-                            seconds += 1;
-                            let total = counted.max(seconds * minute / 60);
+                            let minute = if s.screen {
+                                self.model.minute_screen
+                            } else {
+                                self.model.minute
+                            };
+                            clock += minute;
+                            let total = counted.max(clock / 60);
                             if total > charged {
                                 // Recorded even when admission then refuses more.
                                 let delta = total - charged;
@@ -338,7 +346,7 @@ impl Session {
             let _ = (self.charge)(counted - charged);
         }
         record("ended");
-        (self.status)("ended", &why);
+        (self.status)("ended", &why, false);
         // Hanging up on a run would cancel it.
         while s.jobs.join_next().await.is_some() {}
         why
@@ -346,7 +354,7 @@ impl Session {
 }
 
 impl State {
-    fn say(&mut self, status: &mut (dyn FnMut(&str, &str) + Send)) {
+    fn say(&mut self, status: &mut (dyn FnMut(&str, &str, bool) + Send)) {
         let state = if !self.ready {
             "connecting"
         } else if self.waiting {
@@ -360,7 +368,8 @@ impl State {
         };
         if state != self.said_state {
             self.said_state = state;
-            status(state, "");
+            let note = std::mem::take(&mut self.note);
+            status(state, &note, self.screen);
         }
     }
 
@@ -500,7 +509,20 @@ impl State {
             }
             Event::Cost(_) => {}
             Event::Lost => self.again(),
+            Event::Blind(why) => self.blind(why),
         }
+    }
+
+    /// The screen could not be connected: stop taking pictures, and have both the bar and the model
+    /// say so.
+    fn blind(&mut self, why: String) {
+        self.screen = false;
+        let told = format!(
+            "Tell the user now: {why} You cannot see their screen; the talk goes on with sound only."
+        );
+        self.news(told, true, None);
+        self.note = format!("{why} It cannot see your screen.");
+        self.said_state = "";
     }
 
     /// Ask once more for an answer that did not come, never after an action: it could run twice.

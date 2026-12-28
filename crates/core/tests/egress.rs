@@ -36,6 +36,10 @@ const ALLOWED: &[&str] = &[
     // wire_tests.rs, which serves them on 127.0.0.1.
     "crates/voice/src/live/socket.rs",
     "crates/voice/src/live/wire_tests.rs",
+    // The same conversation over WebRTC, for GPT-Live with the screen: UDP to the addresses in the
+    // answer of OpenAI's fixed host. rtc_tests.rs serves it on 127.0.0.1.
+    "crates/voice/src/live/rtc.rs",
+    "crates/voice/src/live/rtc_tests.rs",
     // An ignored test: a stand-in model provider that listens on 127.0.0.1 only.
     "crates/core/src/engine/codex/tests/installed.rs",
     // The same, ignored too: the scripted model of the whole-task test on Windows.

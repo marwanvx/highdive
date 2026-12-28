@@ -9,6 +9,7 @@ readme.workspace = true
 
 [dependencies]
 highdive-core.workspace = true
+highdive-desktop.workspace = true
 cpal = "0.18.2"
 earshot = "2.0.0"
 hound.workspace = true
@@ -24,13 +25,26 @@ tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros"] }
 base64 = "0.23"
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 sonora = "0.3"
+# GPT-Live sees the screen only over WebRTC. Opus is libopus, built in; H.264 is Cisco's OpenH264, loaded at
+# run time. See docs/ARCHITECTURE.md.
+opus = "0.4.0"
+openh264 = { version = "0.9.10", default-features = false, features = ["libloading"] }
+bzip2 = "0.6.1"
 
 [dev-dependencies]
+# Built from source for the tests alone: they decode what we encode without Cisco's download.
+openh264 = { version = "0.9.10", features = ["source"] }
 futures-util = { workspace = true, features = ["sink"] }
 tokio = { workspace = true, features = ["io-util", "macros", "test-util"] }
 tempfile.workspace = true
 
+[target.'cfg(not(windows))'.dependencies]
+# aws-lc: the pure-Rust backend needs it all the same, for its certificates.
+str0m = { version = "0.26.0", default-features = false, features = ["aws-lc-rs"] }
+
 [target.'cfg(windows)'.dependencies]
+# Windows' own cryptography: no C to build.
+str0m = { version = "0.26.0", default-features = false, features = ["wincrypto"] }
 windows = { workspace = true, features = [
     "Media_Core",
     "Media_SpeechSynthesis",

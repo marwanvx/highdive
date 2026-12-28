@@ -1,6 +1,6 @@
-//! GPT-Live over its WebSocket, with client delegation: the model says only that it hands work
-//! over, and Highdive takes the request from the transcript. Fields and names are those of
-//! OpenAI's documents and SDK (openai-python 3.76.1).
+//! GPT-Live's words, over its WebSocket or a WebRTC data channel ([`super::rtc`]), with client
+//! delegation: the model says only that it hands work over, and Highdive takes the request from the
+//! transcript. Fields and names are those of OpenAI's documents and SDK (openai-python 3.76.1).
 use super::{Command, Decoded, Event, Failure, Protocol, Setup, pcm_base64, pcm_from};
 use serde_json::{Value, json};
 
@@ -21,6 +21,9 @@ pub struct GptLive {
     /// Delegations of this connection: an older id means nothing to a new one.
     delegations: Vec<String>,
     closing: bool,
+    /// What earlier connections were billed, and this one so far, in nano-USD.
+    spent: u64,
+    billed: u64,
 }
 
 impl GptLive {
@@ -34,6 +37,8 @@ impl GptLive {
             history: String::new(),
             delegations: Vec::new(),
             closing: false,
+            spent: 0,
+            billed: 0,
         }
     }
 
@@ -50,12 +55,71 @@ impl GptLive {
         }
     }
 
-    /// $0.05 a minute, billed per second, of which the first 15 are always charged.
-    fn cost(usage: &Value) -> Option<Decoded> {
+    /// $0.05 a minute, billed per second, of which the first 15 are always charged, and $0.02
+    /// more for each minute of video.
+    fn cost(&mut self, usage: &Value) -> Option<Decoded> {
         let seconds = usage["seconds"].as_f64()?.max(15.);
-        Some(Decoded::Event(Event::Cost(
-            (seconds * 50_000_000. / 60.) as u64,
-        )))
+        let video = usage["video_seconds"].as_f64().unwrap_or(0.);
+        self.billed = ((seconds * 50_000_000. + video * 20_000_000.) / 60.) as u64;
+        Some(Decoded::Event(Event::Cost(self.spent + self.billed)))
+    }
+
+    /// A WebRTC session is billed 15 seconds when it is made.
+    pub(super) fn created(&mut self) -> Event {
+        self.billed = 15 * 50_000_000 / 60;
+        Event::Cost(self.spent + self.billed)
+    }
+
+    fn base(&self) -> &str {
+        self.base.as_deref().unwrap_or(ADDRESS)
+    }
+
+    fn headers(&self) -> Vec<(&'static str, String)> {
+        vec![("authorization", format!("Bearer {}", self.key))]
+    }
+
+    /// The server's host and port.
+    pub(super) fn authority(&self) -> String {
+        let base = self.base();
+        let host = base.split_once("://").map_or(base, |(_, host)| host);
+        if host.contains(':') {
+            host.into()
+        } else {
+            format!("{host}:443")
+        }
+    }
+
+    /// What is set when a session is made, on either connection.
+    fn session(&self) -> Value {
+        let mut session = json!({
+            "model": self.model,
+            "instructions": self.setup.instructions,
+            "delegation": {"type": "client"},
+            "store": false,
+        });
+        if !self.history.is_empty() {
+            let earlier = format!(
+                "The connection was renewed. The talk so far: {}",
+                self.history
+            );
+            session["input"] = json!([{
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": earlier}],
+            }]);
+        }
+        session
+    }
+
+    /// The request that makes a WebRTC session from our SDP offer.
+    pub(super) fn offer(&self, sdp: &str) -> (String, Vec<(&'static str, String)>, Value) {
+        // wss becomes https, and a test's ws becomes http.
+        let url = format!("{}/v1/live/sessions", self.base().replacen("ws", "http", 1));
+        let body = json!({
+            "session": self.session(),
+            "transport": {"type": "webrtc", "sdp": sdp},
+        });
+        (url, self.headers(), body)
     }
 }
 
@@ -77,32 +141,13 @@ impl Protocol for GptLive {
     }
 
     fn socket(&self) -> (String, Vec<(&'static str, String)>) {
-        let base = self.base.clone().unwrap_or_else(|| ADDRESS.into());
-        (
-            format!("{base}/v1/live/sessions"),
-            vec![("authorization", format!("Bearer {}", self.key))],
-        )
+        (format!("{}/v1/live/sessions", self.base()), self.headers())
     }
 
     fn opening(&mut self) -> Vec<String> {
-        let mut session = json!({
-            "model": self.model,
-            "instructions": self.setup.instructions,
-            "audio": {"format": {"type": "audio/pcm", "rate": 16000}},
-            "delegation": {"type": "client"},
-            "store": false,
-        });
-        if !self.history.is_empty() {
-            let earlier = format!(
-                "The connection was renewed. The talk so far: {}",
-                self.history
-            );
-            session["input"] = json!([{
-                "type": "message",
-                "role": "developer",
-                "content": [{"type": "input_text", "text": earlier}],
-            }]);
-        }
+        let mut session = self.session();
+        // WebRTC agrees on its sound format itself.
+        session["audio"] = json!({"format": {"type": "audio/pcm", "rate": 16000}});
         let event_id = self.id();
         vec![json!({"type": "session.start", "event_id": event_id, "session": session}).to_string()]
     }
@@ -171,9 +216,9 @@ impl Protocol for GptLive {
                     Decoded::Event(Event::Delegated(id.to_owned()))
                 })
             }
-            "session.usage.updated" => Self::cost(&event["usage"]),
+            "session.usage.updated" => self.cost(&event["usage"]),
             "session.closed" => {
-                let mut all: Vec<_> = Self::cost(&event["usage"]).into_iter().collect();
+                let mut all: Vec<_> = self.cost(&event["usage"]).into_iter().collect();
                 all.push(match text("reason") {
                     // Ours, or the session's own end; a lost connection may be taken up again.
                     "connection_lost" => Decoded::Reconnect,
@@ -202,6 +247,7 @@ impl Protocol for GptLive {
     /// A new session, told what was said.
     fn resume(&mut self) -> bool {
         self.delegations.clear();
+        self.spent += std::mem::take(&mut self.billed);
         !self.closing
     }
 }

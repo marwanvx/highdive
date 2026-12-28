@@ -122,7 +122,9 @@ Talk and be answered aloud, as on a phone call. It does small things itself, han
 1. In **Settings → Voice and microphone**, open **Live conversation → Talk with** and pick a model. Each shows its maker and price per minute. It uses your Google Gemini or OpenAI key, the same one as under **Model**; if none is saved, you can paste it there.
 2. Read what leaves your computer: your voice, for the whole conversation. On its free plan Google may use it to improve its products. It costs money for every minute and counts toward your daily spending limit.
 3. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not. If the check fails, nothing changes.
-4. Optional, for the Google models: **Let it see your screen** sends a picture of the window in front about once a second while you talk. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. It is off until you turn it on.
+4. Optional: **Let it see your screen** sends a picture of the window in front about once a second while you talk. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. It is off until you turn it on.
+
+   GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) when you press **Turn on**, or else at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
 
 To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
 

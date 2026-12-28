@@ -4,7 +4,7 @@ use highdive_agent::spend::{Billing, Spend, Tokens};
 use highdive_core::{LiveSettings, VoiceEvent, live::Model};
 use highdive_voice::{
     Control, Result,
-    live::{devices, prompt, protocol, session::Session, socket},
+    live::{self, devices, prompt, protocol, session::Session, socket, video},
 };
 use std::{
     sync::{
@@ -71,6 +71,13 @@ pub fn check() -> Result<()> {
     let Some(LiveSettings { model, .. }) = highdive_core::live_settings()? else {
         return Err("Choose a live model first.".into());
     };
+    // Fetched now so that the first talk with the screen shared does not wait for it.
+    if model.screen
+        && model.delegates()
+        && let Err(why) = video::fetch()
+    {
+        eprintln!("highdive: {why}");
+    }
     let mut charge = charge(Spend::from_config()?, model);
     charge(0)?;
     let adapter = protocol(model, key(model)?, prompt::setup(model), None);
@@ -111,19 +118,20 @@ fn start(bus: &Bus) -> Result<Talking> {
     let spend = Spend::from_config()?;
     let daemon = highdive_core::control_path()?;
     let (mic, heard, speaker) = devices::open()?;
-    tell(bus, "connecting", "", screen);
+    // GPT-Live's video may yet fail, so nothing says it sees before it is connected.
+    tell(bus, "connecting", "", screen && !model.delegates());
     let over = Arc::new(AtomicBool::new(false));
     let (ended, bus) = (over.clone(), bus.clone());
     let thread = thread::spawn(move || {
         let say = {
             let (bus, ended) = (bus.clone(), ended.clone());
-            move |state: &str, text: &str| {
+            move |state: &str, text: &str, sees: bool| {
                 if state == "ended" {
                     ended.store(true, Ordering::SeqCst);
                 }
                 // Told above, when the microphone opened.
-                if state != "connecting" {
-                    tell(&bus, state, text, screen && state != "ended");
+                if state != "connecting" || !text.is_empty() {
+                    tell(&bus, state, text, sees);
                 }
             }
         };
@@ -151,8 +159,8 @@ fn start(bus: &Bus) -> Result<Talking> {
                 status: Box::new(say),
                 phrases: highdive_core::phrases(),
             };
-            let adapter = protocol(model, key, prompt::setup(model), None);
-            session.run(socket::open(adapter)).await;
+            let link = live::open(model, key, prompt::setup(model), screen, None);
+            session.run(link).await;
         });
     });
     Ok(Talking {

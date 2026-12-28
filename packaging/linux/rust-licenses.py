@@ -17,7 +17,10 @@ while queue:
         # Tools of the build and the tests are not in the programs.
         queue += [d["pkg"] for d in nodes[node]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])]
 # Crates that ship no licence file: their text is kept beside the packaging scripts.
-kept = {"sonora-aec3": pathlib.Path(__file__).resolve().parents[1] / "licenses/sonora-aec3-BSD-3-Clause.txt"}
+texts_dir = pathlib.Path(__file__).resolve().parents[1] / "licenses"
+kept = {"sonora-aec3": texts_dir / "sonora-aec3-BSD-3-Clause.txt",
+        "openh264": texts_dir / "openh264-rs-BSD-2-Clause.txt",
+        "openh264-sys2": texts_dir / "openh264-rs-BSD-2-Clause.txt"}
 for package in sorted((packages[i] for i in seen), key=lambda p: (p["name"], p["version"])):
     if package["source"] is None:
         continue

@@ -51,12 +51,16 @@ impl Speaker for Fake {
     }
 }
 
+/// Every state the bar was told: its name, the words with it and whether the model sees.
+type Statuses = Arc<Mutex<Vec<(String, String, bool)>>>;
+
 struct Rig {
     mic: mpsc::Sender<Result<Vec<f32>, String>>,
     events: mpsc::Sender<Event>,
     audio: mpsc::Receiver<Vec<i16>>,
     commands: mpsc::UnboundedReceiver<Command>,
     speaker: Fake,
+    status: Statuses,
     spent: Arc<Mutex<u64>>,
     session: JoinHandle<String>,
 }
@@ -91,6 +95,8 @@ fn start(opts: Opts) -> Rig {
     let (commands, commands_out) = mpsc::unbounded_channel();
     let (events, events_in) = mpsc::channel(64);
     let speaker = Fake::default();
+    let status = Statuses::default();
+    let said = status.clone();
     let spent = Arc::new(Mutex::new(0));
     let total = spent.clone();
     let budget = opts.budget;
@@ -108,7 +114,9 @@ fn start(opts: Opts) -> Rig {
             }
             Ok(())
         }),
-        status: Box::new(|_, _| {}),
+        status: Box::new(move |state, text, sees| {
+            said.lock().unwrap().push((state.into(), text.into(), sees));
+        }),
         phrases: Phrases::english(),
     };
     let link = Link {
@@ -118,6 +126,7 @@ fn start(opts: Opts) -> Rig {
         takes_news: opts.takes_news,
         pictures: opts.pictures,
         stills: opts.stills,
+        unbroken: false,
         audio,
         commands,
         events: events_in,
@@ -130,6 +139,7 @@ fn start(opts: Opts) -> Rig {
         audio: audio_out,
         commands: commands_out,
         speaker,
+        status,
         spent,
         session: tokio::spawn(session.run(link)),
     }
@@ -277,6 +287,58 @@ fn speech() -> Vec<f32> {
     (wav[44..].as_chunks::<2>().0.iter())
         .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.)
         .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_cannot_be_shown_is_said_and_is_not_paid_for() {
+    let opts = Opts {
+        model: "gpt-live-1.2",
+        screen: true,
+        ..Opts::default()
+    };
+    let mut rig = start(opts);
+    rig.send(Event::Ready).await;
+    // Under the two quiet minutes that end a session.
+    sleep(Duration::from_secs(48)).await;
+    let seeing = *rig.spent.lock().unwrap();
+    assert!(
+        (54_000_000..58_000_000).contains(&seeing),
+        "$0.07 a minute: {seeing}"
+    );
+
+    rig.send(Event::Blind("No video.".into())).await;
+    let told = loop {
+        match rig.told().await {
+            Command::News { text, speak, .. } if speak => break text,
+            _ => {}
+        }
+    };
+    assert!(
+        told.contains("No video.") && told.contains("cannot see"),
+        "{told}"
+    );
+    sleep(Duration::from_millis(200)).await;
+    let last = rig.status.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        last,
+        (
+            "listening".into(),
+            "No video. It cannot see your screen.".into(),
+            false
+        )
+    );
+    while rig.commands.try_recv().is_ok() {}
+    let before = *rig.spent.lock().unwrap();
+    sleep(Duration::from_secs(48)).await;
+    let after = *rig.spent.lock().unwrap() - before;
+    assert!(
+        (39_000_000..41_000_000).contains(&after),
+        "$0.05 without: {after}"
+    );
+    // And no more pictures are taken for it.
+    let extra = rig.commands.try_recv();
+    assert!(extra.is_err(), "{extra:?}");
+    rig.end().await;
 }
 
 #[tokio::test(start_paused = true)]

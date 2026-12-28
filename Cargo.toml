@@ -52,6 +52,11 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.image]
 opt-level = 2
+# GPT-Live's screen is decoded from the JPEG for its video.
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.zune-core]
+opt-level = 2
 [profile.dev.package.fdeflate]
 opt-level = 2
 [profile.dev.package.simd-adler32]
