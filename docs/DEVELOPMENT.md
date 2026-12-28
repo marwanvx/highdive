@@ -1,11 +1,47 @@
 # Development
 
-How to build, test and debug Highdive. Build and run packages are in the [README](../README.md). The tests also need these ([ci.yml](../.github/workflows/ci.yml) is authoritative):
+How to build, test and debug Highdive. The packages to build and run it are [below](#build-from-source). The tests also need these ([ci.yml](../.github/workflows/ci.yml) is authoritative):
 
 ```sh
 sudo apt install gjs nodejs libglib2.0-bin gsettings-desktop-schemas xvfb xauth x11-xkb-utils \
   dbus-daemon at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0
 ```
+
+## Build from source
+
+For work on Highdive, or for an Ubuntu version or distribution without a package. Packages are named as on Ubuntu.
+
+1. Install the packages and [rustup](https://rustup.rs). The pinned Rust version downloads on the first build.
+
+   ```sh
+   # build
+   sudo apt install build-essential pkg-config git curl python3 libasound2-dev \
+     libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev
+   # run
+   sudo apt install libxkbcommon0 xkb-data qt6-qpa-plugins qml6-module-qtquick \
+     qml6-module-qtquick-window qml6-module-qtquick-shapes \
+     qml6-module-qtqml-workerscript qml6-module-qt-labs-platform xclip wl-clipboard
+   # optional: read text inside pictures
+   sudo apt install tesseract-ocr tesseract-ocr-eng
+   ```
+
+2. Get the code and build it.
+
+   ```sh
+   git clone https://github.com/marwanvx/highdive.git
+   cd highdive
+   ./run --version
+   ```
+
+3. On GNOME Wayland, link the extension, then log out and back in:
+
+   ```sh
+   extensions="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+   mkdir -p "$extensions"
+   ln -s "$PWD/gnome-extension" "$extensions/highdive@marwanvx.github.io"
+   ```
+
+4. Start it with `./run` and keep that terminal open. Then follow the [README](../README.md#start-in-3-steps), with `./run` in place of `highdive` in commands.
 
 ## Build and check
 

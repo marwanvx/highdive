@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds target/package/highdive_<version>_<arch>.deb and its SHA-256 file. The package carries its own Qt and
 # ICU, whose versions differ between systems, and runs on the Ubuntu it is built on and later ones: build a
-# release on the oldest supported one. Needs the build packages from the README, dpkg-dev, patchelf,
+# release on the oldest supported one. Needs the build packages from docs/DEVELOPMENT.md, dpkg-dev, patchelf,
 # qt6-qpa-plugins and the QML modules copied below.
 set -euo pipefail
 umask 022
