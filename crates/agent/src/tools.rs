@@ -558,7 +558,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "done",
-            "Finish, after looking at the result. summary is your reply to the user. Set success=true only when all requested outcomes are verified. For partial work set success=false, say in a few words what is done in summary, and in one sentence what is missing and why in remaining. For failure omit remaining.",
+            "Finish with a concise summary, after looking at the result. Set success=true only when all requested outcomes are verified. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
             object(
                 json!({"summary": string(), "success": {"type": "boolean"}, "remaining": string()}),
                 &["summary", "success"],
