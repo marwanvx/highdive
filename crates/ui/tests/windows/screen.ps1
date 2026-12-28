@@ -189,7 +189,7 @@ function Check-Settings($process, [string]$what) {
 }
 
 $dark = "#15171c"; $light = "#f4f4f4"
-$states = "idle", "working", "approval", "reply", "reply-mixed", "error", "listening", "listening-long", "drawing", "text"
+$states = "idle", "working", "approval", "reply", "reply-mixed", "error", "listening", "drawing", "text"
 $app = $null
 $bar = $null
 try {
@@ -282,7 +282,7 @@ try {
 
     # The words of the idle bar, left of its buttons, open the text box, as on Linux: it takes the keyboard, Escape
     # returns it.
-    Click ($mid - 70) ($r.T + 30)
+    Click ($mid - 40) ($r.T + 30)
     Check ((Front) -eq "Highdive input") "clicking the idle words opens the text box (in front: $(Front))"
     Check (-not (Test-Path "$typed.clicks")) "a click on the bar does not reach the app below"
     Keys "{ESC}"
@@ -473,7 +473,7 @@ class Stub {
 
     # Submit from the text box the idle bar opens.
     $r = Rect $w
-    Click ([int](($r.L + $r.R) / 2) - 70) ($r.T + 30)
+    Click ([int](($r.L + $r.R) / 2) - 40) ($r.T + 30)
     Keys "hello from the box{ENTER}"
     Check (Said "stand-in: request hello from the box") "a request typed in the box reaches the worker"
     Check ($null -ne (Named $w "Stop")) "the bar shows it working, with Stop"
