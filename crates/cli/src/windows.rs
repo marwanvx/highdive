@@ -46,6 +46,11 @@ pub fn watch() -> io::Result<bool> {
         .creation_flags(CREATE_NO_WINDOW.0)
         .status()?;
     if !status.success() && status.code() != Some(TOLD.into()) {
+        // As Windows writes them: 0xC0000005 is a crash inside a program, 0xC0000409 a safety stop.
+        let code = status
+            .code()
+            .map_or("none".into(), |c| format!("{c:#010X}"));
+        highdive_core::debuglog::record(highdive_core::debuglog::Entry::Crash { code });
         alert(&format!(
             "Highdive stopped unexpectedly and has closed. Open it again.\n\nIf this keeps happening, \
              run `highdive doctor` in a terminal and report this with it: {status}"

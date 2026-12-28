@@ -121,6 +121,7 @@ Window {
     width: drawn ? pill.width : 1
     height: drawn ? pill.height : 1
     visible: true
+    onVisibilityChanged: now => daemon.shown(now === Window.Hidden ? "hidden" : now === Window.Minimized ? "minimized" : "shown")
 
     property bool typing: false
     // Before the box goes, while the keyboard is still ours to hand back.

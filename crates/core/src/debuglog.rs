@@ -45,6 +45,18 @@ pub enum Entry {
     DaemonStop {
         why: &'static str,
     },
+    /// Our own code gave up here: the place in the source, never the message, which may hold content.
+    Panic {
+        place: String,
+    },
+    /// Highdive ended without saying so. On Windows, by the process that watches it.
+    Crash {
+        code: String,
+    },
+    /// The bar's window by a fixed word: shown, hidden or minimized.
+    Bar {
+        state: &'static str,
+    },
     /// Why a picture of the screen could not be taken, by the capture's own code.
     CaptureError {
         why: &'static str,
@@ -131,6 +143,28 @@ pub fn record(entry: Entry) {
     {
         let _ = write_in(&dir, SystemTime::now(), &entry);
     }
+}
+
+/// Every panic of this process from here on is also written to the log.
+pub fn record_panics() {
+    let told = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        // First: writing the log could itself fail.
+        told(panic);
+        if let Some(at) = panic.location() {
+            let place = place(at.file(), at.line());
+            record(Entry::Panic { place });
+        }
+    }));
+}
+
+/// The end of a source path is enough to find it; its start names the folders of whoever built it.
+fn place(file: &str, line: u32) -> String {
+    let parts: Vec<&str> = file.split(['/', '\\']).collect();
+    format!(
+        "{}:{line}",
+        parts[parts.len().saturating_sub(4)..].join("/")
+    )
 }
 
 /// One event of a running task, as the daemon relays it. Only its kind is read from the texts.
@@ -455,6 +489,19 @@ mod tests {
         full.set_len(MAX_BYTES).unwrap();
         write_in(dir.path(), day(20_009), &Entry::DaemonStart).unwrap();
         assert_eq!(fs::metadata(&newest).unwrap().len(), MAX_BYTES);
+    }
+
+    #[test]
+    fn a_panic_is_written_as_its_place_alone() {
+        assert_eq!(
+            place("/home/ann/highdive/crates/agent/src/run.rs", 7),
+            "crates/agent/src/run.rs:7"
+        );
+        assert_eq!(place(r"src\main.rs", 7), "src/main.rs:7");
+        let line = serde_json::to_string(&Entry::Panic {
+            place: place("a/b.rs", 1),
+        });
+        assert_eq!(line.unwrap(), r#"{"event":"panic","place":"a/b.rs:1"}"#);
     }
 
     #[test]

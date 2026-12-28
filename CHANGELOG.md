@@ -25,7 +25,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.
 - A typed request no longer starts blind because Highdive still had the keyboard when it first looked at the screen.
 - **Stop** now closes a paused task instead of leaving the bar stuck on **Carry on**.
-- **Record problems** now says why a look or an action failed, and when Highdive ended normally.
+- **Record problems** now says why a look or an action failed, when Highdive ended normally, and where or how it crashed.
 - Removed reading text in pictures with Tesseract, including `highdive setup ocr`: the model sees the picture and can zoom. Language data Highdive downloaded for it is deleted.
 - With the desktop, the taskbar or a panel focused, a look now shows the whole screen instead of only that.
 - Shorter replies: a few words when a task is done, the answer first for a question, and one sentence when something failed.

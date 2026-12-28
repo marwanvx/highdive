@@ -26,6 +26,7 @@ fn highdive() -> std::io::Result<std::process::Command> {
 
 #[cfg(any(target_os = "linux", windows))]
 fn main() -> std::io::Result<()> {
+    highdive_core::debuglog::record_panics();
     use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QUrl};
     use std::env;
 

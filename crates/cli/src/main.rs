@@ -230,6 +230,7 @@ fn launch() -> std::io::Result<()> {
 }
 
 fn main() -> ExitCode {
+    highdive_core::debuglog::record_panics();
     let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(windows)]
     {

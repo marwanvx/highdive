@@ -47,6 +47,10 @@ mod ffi {
         #[qinvokable]
         fn composing(self: &Status, open: bool);
 
+        /// For the debug log: a bar that is gone while a task runs.
+        #[qinvokable]
+        fn shown(self: &Status, how: &QString);
+
         /// Tell the X server which part of our window `title` is in use: only that takes clicks and is hidden from
         /// the agent (`X11::own_windows`); a width of 0 leaves the whole window. What a resize uncovers is
         /// transparent from then on, not black.
@@ -471,6 +475,17 @@ impl ffi::Status {
                 }
             });
         }
+    }
+
+    fn shown(&self, how: &ffi::QString) {
+        use highdive_core::debuglog::{Entry, record};
+        record(Entry::Bar {
+            state: match how.to_string().as_str() {
+                "hidden" => "hidden",
+                "minimized" => "minimized",
+                _ => "shown",
+            },
+        });
     }
 
     fn stop(self: std::pin::Pin<&mut Self>) {
