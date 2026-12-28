@@ -90,14 +90,15 @@ impl VoiceBus {
         taken
     }
 
+    /// The view, taken at most once a second and else the last one again: the video of a shared
+    /// screen must not leave the model's look with nothing.
     pub(super) async fn view(&self, jobs: &mpsc::UnboundedSender<Job>) -> Option<Arc<Vec<u8>>> {
-        {
-            let mut last = self.viewed.lock().unwrap();
-            if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
-                return None;
-            }
-            *last = Some(Instant::now());
+        // Held while the picture is taken, so a second asker gets it instead of the one before.
+        let mut last = self.viewed.lock().await;
+        if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return self.supervisor.view();
         }
+        *last = Some(Instant::now());
         self.supervisor.want_view();
         // A running task publishes what it sees; an idle worker is asked for one view.
         if self.running.load(Ordering::SeqCst) == 0

@@ -235,7 +235,7 @@ pub(crate) async fn serve(
         foreground: tokio::sync::Mutex::new(()),
         prompt: Mutex::new(None),
         click_only: AtomicBool::new(false),
-        viewed: Mutex::new(None),
+        viewed: tokio::sync::Mutex::new(None),
         speech,
     });
     let history = Arc::new(Mutex::new(History::default()));
@@ -713,7 +713,7 @@ struct VoiceBus {
     /// The open prompt came from a live model's request: see `From`.
     click_only: AtomicBool,
     /// When the last picture was given out.
-    viewed: Mutex<Option<std::time::Instant>>,
+    viewed: tokio::sync::Mutex<Option<std::time::Instant>>,
 }
 
 /// Requests in flight: the running task plus one waiting behind it. More are refused, so
@@ -1851,7 +1851,7 @@ mod tests {
             foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
             click_only: AtomicBool::new(false),
-            viewed: Mutex::new(None),
+            viewed: tokio::sync::Mutex::new(None),
             speech: None,
         };
         let mut bar = bus.tx.subscribe();
@@ -1900,7 +1900,7 @@ mod tests {
             foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
             click_only: AtomicBool::new(false),
-            viewed: Mutex::new(None),
+            viewed: tokio::sync::Mutex::new(None),
             speech: None,
         })
     }
@@ -2367,13 +2367,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_view_is_given_at_most_once_a_second() {
+    async fn a_view_is_taken_at_most_once_a_second_and_asked_again_it_is_the_same() {
         let events = bus();
         let (jobs, mut worker) = mpsc::unbounded_channel();
         events.running.fetch_add(1, Ordering::SeqCst);
         events.supervisor.viewed(vec![1, 2, 3]);
         assert_eq!(events.view(&jobs).await.as_deref(), Some(&vec![1, 2, 3]));
-        assert!(events.view(&jobs).await.is_none());
+        // The video has just taken its picture: a look still gets it.
+        events.supervisor.viewed(vec![4]);
+        assert_eq!(events.view(&jobs).await.as_deref(), Some(&vec![4]));
         assert!(worker.try_recv().is_err());
     }
 

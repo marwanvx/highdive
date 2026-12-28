@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Gemini Live can look at the screen while it is shared; the video no longer takes the picture it asked for.
 - Gemini Live no longer counts its cost several times over, which stopped it at the daily limit far too early.
 
 ## [0.2.3] - 2026-12-27
