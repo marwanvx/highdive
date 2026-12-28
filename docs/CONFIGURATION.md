@@ -11,7 +11,7 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 | Key | Default | Values and effect |
 |---|---|---|
 | `engine` | `""` | A [provider](#providers). Empty sends nothing. |
-| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. |
+| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. Settings does not take a model of [live conversation](#voice) here. |
 | `base_url` | `""` | Your own server only. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
 | `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
 | `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, `/usr/local/bin`, then the copy inside the ChatGPT app (on Windows, the folders of npm, Codex's installer and the Codex app instead). |

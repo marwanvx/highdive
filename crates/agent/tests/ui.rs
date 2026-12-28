@@ -3363,6 +3363,41 @@ fn live_conversation_settings_fit_large_text() {
     walk_live_settings(&mut ui, &runtime, "large-settings-");
 }
 
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_live_model_saved_or_typed_as_the_typed_model_leads_to_live_conversation() {
+    // Enough models for the list to have its search field, which takes a typed id.
+    let stub = PAGES_STUB
+        .replace("gpt-beta\\n", "gpt-beta\\nb\\nc\\nd\\ne\\nf\\ng\\n")
+        .replace(
+            "*) exit 1",
+            "\"setup live-check --json-progress\") ;;\n*) exit 1",
+        );
+    let config = "engine = \"compatible\"\nbase_url = \"http://localhost:9/v1\"\nmodel = \"gemini-live-1\"\n";
+    let (_dir, mut ui) = bar_with_stub(config, &stub);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    pause(900);
+    let shot = |name: &str| shoot_page(&c, root, page, &format!("live-as-model-{name}"));
+    shot("home");
+    type_keys(&c, &[TAB, RETURN]);
+    pause(900);
+    shot("model");
+    // The notice's button, the thinking, then the search field.
+    type_keys(&c, &[TAB, TAB, TAB]);
+    type_keys(&c, &text_keys("gpt-live-1.2"));
+    shot("typed");
+    type_keys(&c, &[RETURN]);
+    pause(900);
+    // Nothing is saved: the live page is open with that model picked, and its last stop turns it on.
+    shot("led-there");
+    assert_eq!(ui.config_text(), config);
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, r#"live_model = "gpt-live-1.2""#);
+    assert!(ui.config_text().contains(r#"model = "gemini-live-1""#));
+}
+
 /// Every state of a live conversation, as the bar draws it.
 fn show_live_states(ui: &mut Ui, prefix: &str) {
     let (c, root, _, _) = connect();

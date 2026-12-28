@@ -712,6 +712,14 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
         let current = known
             .get(key)
             .ok_or_else(|| io::Error::other(format!("no setting named {key}")))?;
+        // Refused here, not on reading: a file that has one saved still loads.
+        if key == "model" && crate::live::model(raw.trim().trim_start_matches("models/")).is_some()
+        {
+            return Err(io::Error::other(format!(
+                "{} is for live conversation, not for typed tasks. Turn it on in Settings, under Live conversation.",
+                raw.trim()
+            )));
+        }
         let bad = |what| io::Error::other(format!("{key} must be {what}"));
         values.push((
             key.as_str(),
@@ -932,6 +940,29 @@ mod tests {
         );
         fs::write(home.path().join("highdive/config.toml"), "not valid toml").unwrap();
         assert!(read().is_err());
+    }
+
+    #[test]
+    fn a_live_model_is_not_saved_as_the_typed_model_and_a_saved_one_still_loads() {
+        let home = tempfile::tempdir().unwrap();
+        let save = |v: &str| change_settings_in(home.path(), &[("model".into(), v.into())]);
+        for model in &crate::live::MODELS {
+            for typed in [model.id.to_owned(), format!(" models/{} ", model.id)] {
+                let why = save(&typed).unwrap_err().to_string();
+                assert!(why.contains("Live conversation"), "{why}");
+            }
+        }
+        assert_eq!(load_from(home.path()).unwrap().model, "");
+        // As 0.2.3 could save it, or a hand.
+        fs::write(
+            home.path().join("highdive/config.toml"),
+            "engine = \"gemini\"\nmodel = \"gemini-live-1\"\n",
+        )
+        .unwrap();
+        assert_eq!(load_from(home.path()).unwrap().model, "gemini-live-1");
+        change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
+        save("").unwrap();
+        assert_eq!(load_from(home.path()).unwrap().model, "");
     }
 
     #[test]

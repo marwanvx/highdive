@@ -172,6 +172,14 @@ Window {
     // The core's table of providers, and the chosen one's row.
     property var providers: []
     property var liveModels: []
+    // The live model of this id, if it is one: it answers only in live conversation.
+    function liveModel(id) { return liveModels.find(m => m.id === String(id).replace(/^models\//, "")) }
+    // Saved as the model for typed tasks by an older version or by hand.
+    readonly property var wrongModel: liveModel(config.model)
+    function setUpLive(id) {
+        go("live")
+        livePage.pick(id)
+    }
     readonly property var provider: providers.find(p => p.id === config.engine) || ({})
     // The user's own server needs an address and may need no key.
     readonly property bool custom: provider.custom === true
@@ -192,7 +200,7 @@ Window {
         if (!chosen) return false
         if (custom && config.base_url.trim() === "") return false
         if (usesKey && !custom && !keyringKeySaved) return false
-        if (needsModel && config.model.trim() === "") return false
+        if (needsModel && config.model.trim() === "" || wrongModel) return false
         if (capped && config.daily_spend_cap_cents === 0) return false
         return usesKey || modelState === "ready"
     }
@@ -210,6 +218,8 @@ Window {
             if (keyStateKind === "missing")
                 return qsTr("Paste your key to connect.")
         }
+        if (wrongModel)
+            return qsTr("%1 is for live conversation, not for typed tasks. Choose another model.").arg(config.model)
         if (needsModel && config.model.trim() === "")
             return qsTr("Choose a model that can see pictures and use tools.")
         if (capped && config.daily_spend_cap_cents === 0)
@@ -234,6 +244,7 @@ Window {
         if (working) return qsTr("Checking…")
         if (custom && config.base_url.trim() === "") return qsTr("Needs an address")
         if (usesKey && !custom && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
+        if (wrongModel) return qsTr("Choose another model")
         if (needsModel && config.model.trim() === "") return qsTr("Choose a model")
         if (capped && config.daily_spend_cap_cents === 0) return qsTr("Daily limit is $0")
         if (usesKey) return config.model !== "" ? config.model : qsTr("Recommended")

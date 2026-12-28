@@ -64,6 +64,7 @@ Column {
     // "" is the provider's own choice.
     readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Recommended"), detail: controller.provider.model || qsTr("the provider chooses") }])
         .concat((cfg.model !== "" && !controller.models.includes(cfg.model) ? [cfg.model] : []).concat(controller.models)
+            .filter(id => !controller.liveModel(id))
             .map(id => ({ id: id, label: id, audio: controller.hears(cfg.engine, id) })))
 
     function syncFields() {
@@ -192,6 +193,25 @@ Column {
         }
     }
 
+    Notice {
+        visible: ["ai", "model"].includes(root.controller.view) && !!root.controller.wrongModel
+        width: parent.width
+        tone: "warning"
+        title: qsTr("%1 is for live conversation").arg(root.cfg.model)
+        text: qsTr("It cannot do typed tasks. Choose another model, and use this one in live conversation.")
+
+        SettingsButton {
+            visible: !root.controller.needsModel
+            label: qsTr("Use the recommended model")
+            kind: "primary"
+            onClicked: root.controller.apply({ model: "" })
+        }
+        SettingsButton {
+            label: qsTr("Open live conversation")
+            onClicked: root.controller.setUpLive(root.controller.wrongModel.id)
+        }
+    }
+
     // What is still missing, or why the provider did not answer: one of them at a time.
     Notice {
         visible: ["ai", "model"].includes(root.controller.view) && root.connected && root.controller.modelState === "error"
@@ -227,7 +247,7 @@ Column {
 
     Note {
         visible: ["ai", "model"].includes(root.controller.view) && !root.loading && root.controller.chosen && !root.controller.setupComplete
-            && root.controller.modelState !== "error"
+            && root.controller.modelState !== "error" && !root.controller.wrongModel
         text: root.controller.nextStep
         color: "#ffbe6b"
         font.pixelSize: 13
@@ -277,7 +297,11 @@ Column {
             searching: root.controller.models.length > 6 || root.controller.modelState !== "ready"
             options: root.entries
             value: root.cfg.model
-            onPicked: id => { if (root.controller.apply({ model: id })) root.controller.back() }
+            onPicked: id => {
+                const live = root.controller.liveModel(id)
+                if (live) root.controller.setUpLive(live.id)
+                else if (root.controller.apply({ model: id })) root.controller.back()
+            }
         }
     }
 
@@ -314,7 +338,7 @@ Column {
             title: qsTr("Model")
             value: root.cfg.model === "" ? root.controller.needsModel ? qsTr("Choose one") : qsTr("Recommended")
                 : root.cfg.model + (root.controller.hears(root.cfg.engine, root.cfg.model) ? qsTr(" · Audio") : "")
-            wanting: root.controller.needsModel && root.cfg.model === ""
+            wanting: root.controller.needsModel && root.cfg.model === "" || !!root.controller.wrongModel
             onOpened: root.controller.go("model")
         }
     }

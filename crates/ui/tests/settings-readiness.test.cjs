@@ -32,6 +32,7 @@ function setup(engine, modelState, overrides = {}) {
         needsModel: usesKey && (custom || engine === "openrouter"),
         capped: usesKey,
         chosen: engine !== "",
+        wrongModel: undefined,
         modelState,
         keyringKeySaved: true,
         keyStateKind: "saved",
@@ -296,6 +297,12 @@ test("the model page and the provider list go back the way they were opened", ()
     assert.equal(above("ai", { aiFrom: "model" }), "model")
     assert.equal(above("speech", {}), "voice")
     assert.equal(above("keyboard", {}), "")
+})
+
+test("a live model saved for typed tasks is not ready and says where it belongs", () => {
+    const [ready, next] = setup("compatible", "ready", { wrongModel: { id: "manual" } })
+    assert.equal(ready, false)
+    assert.match(next, /manual is for live conversation/)
 })
 
 test("the home page says what Highdive does with sound", () => {
