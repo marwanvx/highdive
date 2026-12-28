@@ -59,7 +59,10 @@ pub use control::{
     task_at, timing,
 };
 #[cfg(windows)]
-pub use windows::{job::end_with_highdive, security::elevated};
+pub use windows::{
+    job::{end_with_highdive, start_apart},
+    security::elevated,
+};
 pub mod action;
 pub mod appearance;
 #[cfg(any(target_os = "linux", windows))]

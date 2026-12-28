@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.
+
 ## [0.2.3] - 2026-12-27
 
 - Talk to Highdive live with Gemini Live or GPT-Live, and interrupt it whenever you want. Off until you turn it on, and paid per minute with your own key.
