@@ -1138,9 +1138,10 @@ fn asked_to_stop(ui: &mut Ui) {
 fn the_close_button_stops_a_running_task_and_quits() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
+    // Wider than the idle bar, so that the window's edge is the bar's own.
     ui.send(&VoiceEvent::Status {
         state: "working".into(),
-        text: "click {}".into(),
+        text: r#"open_app {"name":"An application with a very long name indeed"}"#.into(),
     });
     let bar = until("the bar", || window(&c, root, "Highdive"));
     until("Stop at the right", || stop_shown(&c, bar).then_some(()));
@@ -1262,10 +1263,10 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'http://127.0.0.1:9/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // Model, on the home page: "Try again" (nothing answers at the address), the thinking, then the search field.
+    // Model, on the home page: "Try again" (nothing answers at the address), then the search field.
     // An ID that is not listed is still taken with Return.
     pause(2000);
-    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB]);
+    type_keys(&c, &[TAB, RETURN, TAB, TAB]);
     type_keys(&c, &text_keys("google/gemini-2.5-flash"));
     type_keys(&c, &[RETURN]);
     until("the model in config.toml", || {
@@ -2924,8 +2925,9 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
     c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
         .unwrap();
     c.flush().unwrap();
+    // It may settle narrower still: at first it had the room of the idle bar's words.
     until("the buttons' room to go", || {
-        (width(&c) == busy).then_some(())
+        (width(&c) <= busy).then_some(())
     });
     // A long step widens it, short ones keep it still for a while, and it settles back later.
     status(
@@ -3202,7 +3204,9 @@ fn look(look: &Look) -> (tempfile::TempDir, Ui) {
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn every_settings_page_is_drawn() {
-    const FULL: &str = "engine = \"openai\"\nmodel = \"gpt-alpha\"\nvoice_model = \"medium\"\ndaily_spend_cap_cents = 500\n";
+    // The provider's own model, which has thinking levels to choose from.
+    const FULL: &str =
+        "engine = \"openai\"\nvoice_model = \"medium\"\ndaily_spend_cap_cents = 500\n";
     const LONG: &str = "engine = \"openai\"\nmodel = \"meta-llama/llama-4-maverick-17b-128e-instruct-preview-2026-extended\"\n";
     let looks = [
         ("100", FULL, "1", "1.0", false, true),
@@ -3468,8 +3472,8 @@ fn a_live_model_saved_or_typed_as_the_typed_model_leads_to_live_conversation() {
     type_keys(&c, &[TAB, RETURN]);
     pause(900);
     shot("model");
-    // The notice's button, the thinking, then the search field.
-    type_keys(&c, &[TAB, TAB, TAB]);
+    // The notice's button, then the search field.
+    type_keys(&c, &[TAB, TAB]);
     type_keys(&c, &text_keys("gpt-live-1.2"));
     shot("typed");
     type_keys(&c, &[RETURN]);

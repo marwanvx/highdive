@@ -63,6 +63,8 @@ Rectangle {
 
             Text {
                 anchors.centerIn: parent
+                width: Math.min(implicitWidth, segment.width - 8)
+                elide: Text.ElideRight
                 text: segment.modelData.label
                 color: segment.current ? "#0a0b0f" : press.containsMouse ? "#ffffff" : "#b4bac6"
                 font.pixelSize: 13
