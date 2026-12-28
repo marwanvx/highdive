@@ -236,6 +236,7 @@ pub(crate) async fn serve(
         prompt: Mutex::new(None),
         click_only: AtomicBool::new(false),
         viewed: Mutex::new(None),
+        paused: AtomicBool::new(false),
         speech,
     });
     let history = Arc::new(Mutex::new(History::default()));
@@ -714,6 +715,8 @@ struct VoiceBus {
     click_only: AtomicBool,
     /// When the last picture was given out.
     viewed: Mutex<Option<std::time::Instant>>,
+    /// The bar was last told that a task is paused.
+    paused: AtomicBool,
 }
 
 /// Requests in flight: the running task plus one waiting behind it. More are refused, so
@@ -871,6 +874,13 @@ impl VoiceBus {
         // so it never waits for the count.
         if !pause {
             self.supervisor.stop();
+            // A paused task has already ended, so nothing else would take it off the bar.
+            if self.paused.swap(false, Ordering::SeqCst) && !acting {
+                let _ = self.tx.send(VoiceEvent::Status {
+                    state: "stopped".into(),
+                    text: String::new(),
+                });
+            }
         } else if acting {
             self.supervisor.pause();
         }
@@ -1183,6 +1193,7 @@ impl VoiceBus {
                 _ => ("failed", e.text.clone()),
             },
         };
+        self.paused.store(state == "paused", Ordering::SeqCst);
         let _ = self.tx.send(VoiceEvent::Status {
             state: state.into(),
             text: clip(&text),
@@ -1852,6 +1863,7 @@ mod tests {
             prompt: Mutex::new(None),
             click_only: AtomicBool::new(false),
             viewed: Mutex::new(None),
+            paused: AtomicBool::new(false),
             speech: None,
         };
         let mut bar = bus.tx.subscribe();
@@ -1901,8 +1913,33 @@ mod tests {
             prompt: Mutex::new(None),
             click_only: AtomicBool::new(false),
             viewed: Mutex::new(None),
+            paused: AtomicBool::new(false),
             speech: None,
         })
+    }
+
+    #[tokio::test]
+    async fn stop_takes_a_paused_task_off_the_bar_and_says_nothing_otherwise() {
+        let events = bus();
+        let mut bar = events.tx.subscribe();
+        events.show(&TaskEvent::End(Ended {
+            kind: crate::task::EndKind::Paused,
+            text: "Paused. Say continue.".into(),
+            success: false,
+        }));
+        assert!(matches!(
+            bar.try_recv(),
+            Ok(VoiceEvent::Status { state, .. }) if state == "paused"
+        ));
+        events.halt(true);
+        assert!(bar.try_recv().is_err(), "a pause changes nothing");
+        assert_eq!(events.halt(false), IDLE);
+        assert!(matches!(
+            bar.try_recv(),
+            Ok(VoiceEvent::Status { state, .. }) if state == "stopped"
+        ));
+        events.halt(false);
+        assert!(bar.try_recv().is_err(), "a reply on screen stays");
     }
 
     #[tokio::test]
