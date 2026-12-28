@@ -15,8 +15,8 @@ use highdive_core::{
 use std::{io, time::SystemTime};
 
 /// A safety ceiling on actions and on model turns, far above ordinary work: what normally ends a
-/// task that goes nowhere is the progress check.
-pub const DEFAULT_ROUNDS: usize = 200;
+/// task that goes nowhere is the progress check. Each key press counts, so a game needs hundreds.
+pub const DEFAULT_ROUNDS: usize = 1000;
 
 pub(crate) const STUCK: &str =
     "Paused: the last steps changed nothing on screen and found nothing new. Say continue.";
