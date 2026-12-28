@@ -20,11 +20,15 @@ use std::{
 /// One thing that must be true when the task is over. Paths are relative to HOME.
 #[derive(Clone, Copy, Debug)]
 pub enum Want {
-    /// The file's text has each of these words or phrases (case and spacing ignored), and none of `lacks`.
+    /// The file's text has each of these words or phrases (case and spacing ignored).
     Has {
         path: &'static str,
         words: &'static [&'static str],
-        lacks: &'static [&'static str],
+    },
+    /// The file holds these lines and no others, in this order (case, spacing, quotes and empty lines ignored).
+    Lines {
+        path: &'static str,
+        lines: &'static [&'static str],
     },
     /// The file holds exactly the text of the task's fixture `from`: a copy, a move or a rename.
     Same {
@@ -66,11 +70,7 @@ pub struct AppTask {
 }
 
 const fn has(path: &'static str, words: &'static [&'static str]) -> Want {
-    Want::Has {
-        path,
-        words,
-        lacks: &[],
-    }
+    Want::Has { path, words }
 }
 
 const fn same(path: &'static str, from: &'static str) -> Want {
@@ -146,7 +146,10 @@ pub static APP_TASKS: &[AppTask] = &[
         needs: EDITOR,
         files: &[(NOTE, "milk\neggs\n")],
         request: "Open shopping.txt from the Documents folder in the text editor, add a new last line \"bread\" and save the file.",
-        want: &[has(NOTE, &["milk", "eggs", "bread"])],
+        want: &[Want::Lines {
+            path: NOTE,
+            lines: &["milk", "eggs", "bread"],
+        }],
     },
     AppTask {
         id: "editor-save-copy",
@@ -165,10 +168,13 @@ pub static APP_TASKS: &[AppTask] = &[
         needs: EDITOR,
         files: &[("Documents/letter.txt", LETTER)],
         request: "In the text editor, open letter.txt from the Documents folder, change every \"Tuesday\" to \"Thursday\" and save it.",
-        want: &[Want::Has {
+        want: &[Want::Lines {
             path: "Documents/letter.txt",
-            words: &["thursday", "regards, ana"],
-            lacks: &["tuesday"],
+            lines: &[
+                "Dear Sam,",
+                "The meeting is on Thursday. Please confirm that Thursday works.",
+                "Regards, Ana",
+            ],
         }],
     },
     AppTask {
@@ -314,10 +320,10 @@ pub static APP_TASKS: &[AppTask] = &[
         needs: BROWSER,
         files: ROOMS,
         request: "In the web browser, open alder.html, birch.html and cedar.html in {home}/Documents/rooms one after another, then save each room's name and nightly price in {home}/Documents/prices.txt.",
-        want: &[has(
-            "Documents/prices.txt",
-            &["alder", "118", "birch", "94", "cedar", "137"],
-        )],
+        want: &[Want::Rows {
+            path: "Documents/prices.txt",
+            rows: &[&["alder", "118"], &["birch", "94"], &["cedar", "137"]],
+        }],
     },
     AppTask {
         id: "settings-clock-weekday",
@@ -397,7 +403,10 @@ pub static APP_TASKS: &[AppTask] = &[
             ),
         ],
         request: "Add up the amount column of all the CSV files in the Sales folder inside Documents, and save the total, just the number, as total.txt in the Documents folder.",
-        want: &[has("Documents/total.txt", &["1108"])],
+        want: &[Want::Lines {
+            path: "Documents/total.txt",
+            lines: &["1108"],
+        }],
     },
     AppTask {
         id: "office-sheet-csv",
@@ -405,7 +414,10 @@ pub static APP_TASKS: &[AppTask] = &[
         needs: OFFICE,
         files: &[],
         request: "In the spreadsheet application, type 42 in cell A1 and the word total in cell B1, then save the sheet as sheet.csv (Text CSV) in the Documents folder.",
-        want: &[has("Documents/sheet.csv", &["42", "total"])],
+        want: &[Want::Lines {
+            path: "Documents/sheet.csv",
+            lines: &["42,total"],
+        }],
     },
     AppTask {
         id: "office-write-text",
@@ -535,11 +547,12 @@ pub static APP_TASKS: &[AppTask] = &[
             Want::Rows {
                 path: "Documents/bruins.csv",
                 rows: &[
-                    &["1990", "44", "24"],
-                    &["1991", "36", "32"],
-                    &["1992", "51", "26"],
-                    &["1993", "42", "29"],
-                    &["1994", "27", "18"],
+                    // As one phrase, so that wins and losses cannot be swapped.
+                    &["1990,44,24|1990, 44, 24"],
+                    &["1991,36,32|1991, 36, 32"],
+                    &["1992,51,26|1992, 51, 26"],
+                    &["1993,42,29|1993, 42, 29"],
+                    &["1994,27,18|1994, 27, 18"],
                 ],
             },
             Want::Said(&["200"]),
@@ -605,7 +618,7 @@ for n in list(d) {
         if row != "" { total += parse_int(row.split(",")[1]); }
     }
 }
-write("{home}/Documents/total.txt", `${total}\n`);"#,
+write("{home}/Documents/total.txt", `${total}`);"#,
     ),
 ];
 
@@ -732,7 +745,8 @@ fn plain(text: &str) -> Vec<char> {
         .collect()
 }
 
-/// `word` appears in `answer` on its own: "7" is not in "17", "118" is not in "118.5".
+/// `word` appears in `answer` on its own: "7" is not in "17" or "-7", "118" is not in "118.5", and
+/// "07:45" is not in "7:45 PM".
 fn mentions(answer: &str, word: &str) -> bool {
     let (hay, needle) = (plain(answer), plain(word));
     let alnum = |i: Option<usize>| {
@@ -745,6 +759,15 @@ fn mentions(answer: &str, word: &str) -> bool {
             hay.get(end) == Some(&'.') && hay.get(end + 1).is_some_and(char::is_ascii_digit);
         // Nor is "875" in "0.875".
         let fraction = i >= 2 && hay[i - 1] == '.' && hay[i - 2].is_ascii_digit();
+        let negative = i >= 1
+            && matches!(hay[i - 1], '-' | '−')
+            && needle.first().is_some_and(char::is_ascii_digit)
+            && !alnum(i.checked_sub(2));
+        let evening = needle.contains(&':') && {
+            let rest: String = hay.iter().skip(end).take(4).collect();
+            let rest = rest.trim_start();
+            rest.starts_with("pm") || rest.starts_with("p.m")
+        };
         hay[i..].starts_with(&needle)
             && !alnum(i.checked_sub(1))
             // "1332م" says 1332: a letter of another script right after a number is a unit.
@@ -754,6 +777,8 @@ fn mentions(answer: &str, word: &str) -> bool {
                     && !hay[end].is_ascii()))
             && !decimal
             && !fraction
+            && !negative
+            && !evening
     })
 }
 
@@ -778,14 +803,20 @@ impl Want {
                     first
                 }
             }
-            Self::Has { path, words, lacks } => {
+            Self::Has { path, words } => {
                 let got = normal(&text(path)?);
-                if let Some(w) = words.iter().find(|w| !got.contains(&normal(w))) {
-                    return Err(format!("{path} lacks {w:?}"));
-                }
-                match lacks.iter().find(|w| got.contains(&normal(w))) {
-                    Some(w) => Err(format!("{path} still has {w:?}")),
+                match words.iter().find(|w| !got.contains(&normal(w))) {
+                    Some(w) => Err(format!("{path} lacks {w:?}")),
                     None => Ok(()),
+                }
+            }
+            Self::Lines { path, lines } => {
+                let got = text(path)?.replace('"', "");
+                let got: Vec<_> = got.lines().map(normal).filter(|l| !l.is_empty()).collect();
+                if got == lines.iter().map(|l| normal(l)).collect::<Vec<_>>() {
+                    Ok(())
+                } else {
+                    Err(format!("{path} holds {got:?}, wanted {lines:?}"))
                 }
             }
             Self::Same { path, from } => {
@@ -860,7 +891,8 @@ pub fn solve(task: &AppTask, env: &Env) -> Result<String, String> {
         };
         match *want {
             Want::Any(_) => unreachable!("not nested"),
-            Want::Has { path, words, .. } => write(&env.at(path), &words.join("\n")).map_err(io)?,
+            Want::Has { path, words } => write(&env.at(path), &words.join("\n")).map_err(io)?,
+            Want::Lines { path, lines } => write(&env.at(path), &lines.join("\n")).map_err(io)?,
             Want::Same { path, from } => write(&env.at(path), task.fixture(from)).map_err(io)?,
             Want::Gone(path) if env.at(path).is_dir() => {
                 std::fs::remove_dir_all(env.at(path)).map_err(io)?
