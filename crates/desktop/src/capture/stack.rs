@@ -291,8 +291,8 @@ pub fn popup(layer: &Layer, apps: &[u32]) -> bool {
 }
 
 /// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order
-/// (all other windows when it is the shell), and `apps` the processes that make up its program. `there` asks the system whether a window takes the pointer
-/// at a point, and `program` names a process's program.
+/// (all other windows when it is the shell), and `apps` the processes that make up its program. `there` asks
+/// the system whether a window takes the pointer at a point, and `program` names a process's program.
 pub fn scene(
     generation: u64,
     monitor: Rect,
