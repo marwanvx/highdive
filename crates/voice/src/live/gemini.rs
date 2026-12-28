@@ -17,7 +17,7 @@ pub struct Gemini {
     interaction: String,
     /// The transcripts that are the user's.
     users: Vec<String>,
-    /// Token cost so far, of `usage_update` deltas.
+    /// Token cost so far: the largest usage report.
     spent: u64,
     closing: bool,
 }
@@ -40,8 +40,8 @@ impl Gemini {
         self.model.contains("duplex")
     }
 
-    /// Duplex reports cumulative seconds and tokens; Live 1 the tokens of each turn.
-    fn cost(&mut self, usage: &Value, total: bool) -> Option<u64> {
+    /// Both report totals for the session so far: Duplex seconds and tokens, Live 1 tokens.
+    fn cost(&mut self, usage: &Value) -> Option<u64> {
         let n = |key: &str| usage[key].as_f64().unwrap_or(0.) as u64;
         if self.duplex() {
             // Nano-USD: $0.09 and $0.105 a minute, $1.50 and $7.50 a million tokens.
@@ -79,16 +79,13 @@ impl Gemini {
             |m| if m == "text" { 4_500 } else { 12_000 },
             12_000,
         );
-        let turn = input + output + n("total_thought_tokens") * 4_500;
-        if turn == 0 {
+        let total = input + output + n("total_thought_tokens") * 4_500;
+        if total == 0 {
             return None;
         }
-        // A final report may be the session's total rather than one more turn.
-        self.spent = if total {
-            self.spent.max(turn)
-        } else {
-            self.spent + turn
-        };
+        // Adding reports up would count the first request once more with every one that follows.
+        // It stays across a reconnect, which is to the same session.
+        self.spent = self.spent.max(total);
         Some(self.spent)
     }
 
@@ -134,13 +131,13 @@ impl Gemini {
                     Value::Null if kind == "usage_update" => event,
                     usage => usage,
                 };
-                if let Some(cost) = self.cost(usage, false) {
+                if let Some(cost) = self.cost(usage) {
                     out.push(Decoded::Event(Event::Cost(cost)));
                 }
             }
             "interaction.requires_reconnection" => out.push(Decoded::Reconnect),
             "interaction.completed" | "interaction.cancelled" | "interaction.canceled" => {
-                if let Some(cost) = self.cost(&event["usage"], true) {
+                if let Some(cost) = self.cost(&event["usage"]) {
                     out.push(Decoded::Event(Event::Cost(cost)));
                 }
                 out.push(Decoded::Closed);

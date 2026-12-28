@@ -559,6 +559,26 @@ async fn gemini_live_from_start_to_close() {
     assert_eq!(link.done.await.unwrap(), Ok(()));
 }
 
+/// Its reports are totals for the session: adding them up stops at the daily limit far too early.
+#[test]
+fn gemini_live_usage_is_counted_once_also_across_a_reconnect() {
+    let usage = |tokens: u64| {
+        let usage = json!({"total_input_tokens": tokens});
+        json!({"event_type": "usage_update", "usage": usage}).to_string()
+    };
+    let mut live = model("gemini-live-1", "ws://x", false);
+    let cost = |live: &mut Box<dyn Protocol>, tokens| match live.decode(&usage(tokens)).pop() {
+        Some(super::Decoded::Event(Event::Cost(cost))) => cost,
+        other => panic!("{other:?}"),
+    };
+    // Audio input is $3 a million: 3000 nano-USD a token.
+    assert_eq!(cost(&mut live, 100), 300_000);
+    assert_eq!(cost(&mut live, 250), 750_000);
+    assert!(live.resume() || live.create().is_some());
+    assert_eq!(cost(&mut live, 250), 750_000);
+    assert_eq!(cost(&mut live, 400), 1_200_000);
+}
+
 #[tokio::test]
 async fn gemini_duplex_takes_low_thinking_and_no_text_mid_session() {
     let (mut server, link) = gemini("gemini-live-duplex-1").await;

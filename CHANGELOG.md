@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Gemini Live no longer counts its cost several times over, which stopped it at the daily limit far too early.
+
 ## [0.2.3] - 2026-12-27
 
 - Talk to Highdive live with Gemini Live or GPT-Live, and interrupt it whenever you want. Off until you turn it on, and paid per minute with your own key.
