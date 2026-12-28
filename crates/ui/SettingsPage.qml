@@ -136,7 +136,7 @@ Window {
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base", gguf_model: "",
-        live_model: "", live_screen: null,
+        live_model: "", live_screen: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,

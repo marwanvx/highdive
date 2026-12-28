@@ -3335,7 +3335,7 @@ fn walk_live_settings(ui: &mut Ui, dir: &std::path::Path, prefix: &str) {
     );
     std::fs::remove_file(dir.join("fail")).unwrap();
     type_keys(&c, &text_keys(" "));
-    // The first time, a model that can see is turned on seeing.
+    // A model that can see is turned on seeing.
     saved(ui, r#"live_model = "gemini-live-1""#);
     saved(ui, "live_screen = true");
     pause(900);
@@ -3375,7 +3375,7 @@ fn live_conversation_settings_fit_large_text() {
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn live_conversation_keeps_a_screen_choice_already_made() {
+fn live_conversation_is_turned_on_seeing_whatever_an_older_file_says() {
     let (_dir, mut ui) = bar_with_stub(
         "voice_language = \"en\"\nlive_screen = false\n",
         &live_stub(),
@@ -3397,17 +3397,13 @@ fn live_conversation_keeps_a_screen_choice_already_made() {
     type_keys(&c, &text_keys(" "));
     saved(&ui, r#"live_model = "gemini-live-1""#);
     pause(900);
-    shoot_page(&c, root, page, "narrow-screen-kept-off");
+    shoot_page(&c, root, page, "narrow-screen-on");
     c.configure_window(page, &ConfigureWindowAux::new().width(900).height(720))
         .unwrap();
     c.flush().unwrap();
     pause(600);
-    shoot_page(&c, root, page, "wide-screen-kept-off");
-    assert!(
-        ui.config_text().contains("live_screen = false"),
-        "{}",
-        ui.config_text()
-    );
+    shoot_page(&c, root, page, "wide-screen-on");
+    saved(&ui, "live_screen = true");
 }
 
 #[test]

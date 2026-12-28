@@ -79,7 +79,7 @@ Live conversation:
 | Key | Default | Meaning |
 |---|---|---|
 | `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2` or `gemini-live-duplex-1`. It uses the Gemini or OpenAI key saved for that provider, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
-| `live_screen` | unset | `true` shows a model that can see the focused window while talking. Unset is off; **Turn on** in Settings offers it on and saves what you choose. |
+| `live_screen` | `false` | `true` shows a model that can see the focused window while talking. **Turn on** in Settings sets it to `true` unless you switch it off there. |
 
 `highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.
 

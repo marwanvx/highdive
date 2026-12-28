@@ -17,13 +17,12 @@ Column {
     readonly property bool again: picked !== "" && picked === (checking !== "" ? previous : cfg.live_model)
     // What the screen switch of the pick shows. Saved only once the check passes.
     property bool screenWanted: false
-    // A choice already made stays: the saved one, or none while a model that can see is on without it.
-    // Else on: the user sees the switch before anything is sent.
-    readonly property bool screenDefault: typeof cfg.live_screen === "boolean" ? cfg.live_screen
-        : !(current && current.screen)
+    // On: the user sees the switch before anything is sent. Only a change from one model that can see to
+    // another keeps what is in use.
+    readonly property bool screenDefault: !(current && current.screen) || cfg.live_screen
     // The key pasted here is being saved, and the model is turned on when it is.
     property bool savingFirst: false
-    readonly property string does: current ? ability(current, cfg.live_screen === true)
+    readonly property string does: current ? ability(current, cfg.live_screen)
         : qsTr("Talk and be answered aloud, with your screen in view if you like.")
     function ability(model, sees) {
         return !model.screen ? qsTr("It hears you. It cannot see your screen.")
@@ -75,12 +74,7 @@ Column {
         keyRow.clear()
         picked = id === cfg.live_model ? "" : id
         screenWanted = screenDefault
-        if (id === "" && cfg.live_model !== "") {
-            // What was used with it is kept for the next time.
-            const off = { live_model: "" }
-            if (current && current.screen) off.live_screen = cfg.live_screen === true ? "true" : "false"
-            controller.apply(off)
-        }
+        if (id === "" && cfg.live_model !== "") controller.apply({ live_model: "" })
     }
     function turnOn() {
         problem = ""
@@ -104,7 +98,7 @@ Column {
     }
     function checkAgain() {
         picked = cfg.live_model
-        screenWanted = cfg.live_screen === true
+        screenWanted = cfg.live_screen
         turnOn()
     }
     function cancel() {
@@ -269,10 +263,10 @@ Column {
             visible: !!root.current && root.current.screen
             title: qsTr("Let it see your screen")
             hint: !root.current ? ""
-                : root.cfg.live_screen === true ? qsTr("While you talk, a picture of the window in front is sent to %1 about once a second.").arg(root.current.maker)
+                : root.cfg.live_screen ? qsTr("While you talk, a picture of the window in front is sent to %1 about once a second.").arg(root.current.maker)
                 : qsTr("Off: %1 gets a picture only when it needs to look.").arg(root.current.maker)
-            checked: root.cfg.live_screen === true
-            onToggled: root.controller.apply({ live_screen: root.cfg.live_screen === true ? "false" : "true" })
+            checked: root.cfg.live_screen
+            onToggled: root.controller.apply({ live_screen: root.cfg.live_screen ? "false" : "true" })
         }
         SettingRow {
             visible: !!root.current && !root.current.screen

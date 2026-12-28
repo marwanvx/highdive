@@ -317,14 +317,12 @@ test("a key pasted for a live model is saved first and then turns it on, only if
     }
 })
 
-test("the screen switch is on the first time and keeps a choice already made", () => {
+test("the screen switch starts on, unless a model that can see is on without it", () => {
     const expression = source("LiveSettings").match(/property bool screenDefault: ([\s\S]*?)\n    \/\/ /)[1]
     const shown = (live_screen, current) => Function("cfg", "current", "return " + expression)({ live_screen }, current)
-    // Never chosen: on, unless a model that can see is on without it.
-    assert.equal(shown(null, undefined), true)
-    assert.equal(shown(null, { screen: false }), true)
-    assert.equal(shown(null, { screen: true }), false)
-    assert.equal(shown(false, undefined), false)
+    assert.equal(shown(false, undefined), true)
+    assert.equal(shown(false, { screen: false }), true)
+    assert.equal(shown(false, { screen: true }), false)
     assert.equal(shown(true, { screen: true }), true)
 })
 
