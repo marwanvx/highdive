@@ -7,6 +7,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Live conversation can click, hover and scroll at a place on the screen, not only at a control it can name.
 - With the screen shared, Gemini Live also gets a full-size picture when you start to speak and after each step it takes.
 - Gemini Live Duplex takes one step at a time, is told to check the screen before it says something worked, and no longer shows as speaking while it is silent.
+- Live conversation no longer reports a task as finished when the agent only answered in words.
 - Gemini Live can look at the screen while it is shared; the video no longer takes the picture it asked for.
 - Gemini Live no longer counts its cost several times over, which stopped it at the daily limit far too early.
 

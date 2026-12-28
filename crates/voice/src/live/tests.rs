@@ -240,11 +240,15 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
                     }
                     .into(),
                 });
-                let ended = Ended {
+                let mut ended = Ended {
                     kind: if ok { EndKind::Done } else { EndKind::Failed },
                     text: if ok { "All done." } else { "Stopped." }.into(),
                     success: ok,
                 };
+                if words == "chat" {
+                    ended.kind = EndKind::Said;
+                    ended.text = "I saved it.".into();
+                }
                 let _ = job.events.send(TaskEvent::End(ended));
             }
         });
@@ -628,6 +632,13 @@ async fn a_video_only_model_gets_one_frame_a_second_and_one_step_at_a_time() {
     let (ok, text) = rig.result().await;
     assert!(!ok && text.starts_with("One step per act"), "{text}");
     assert!(seen.lock().unwrap().is_empty());
+    // What a task only said is not passed on as done.
+    rig.call("task", json!({"request":"chat"})).await;
+    let (_, text) = rig.result().await;
+    assert!(
+        text.starts_with("Answered, nothing confirms that anything was done: I saved it."),
+        "{text}"
+    );
     rig.end().await;
 }
 
@@ -658,7 +669,7 @@ async fn a_task_is_answered_at_once_and_stop_ends_it_but_not_the_session() {
     sleep(Duration::from_millis(400)).await;
     rig.call("task", json!({"request":"count forever"})).await;
     let (ok, text) = rig.result().await;
-    assert!(ok && text.starts_with("Started"), "{text}");
+    assert!(ok && text.starts_with("Started, not done yet"), "{text}");
     sleep(Duration::from_millis(200)).await;
     // Said over the task, the word is enough.
     rig.send(Event::Heard("stop".into())).await;

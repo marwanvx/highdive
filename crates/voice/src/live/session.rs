@@ -6,7 +6,7 @@ use highdive_core::{
     commands::Phrases,
     debuglog::{self, Entry},
     live::Model,
-    task::TaskEvent,
+    task::{EndKind, TaskEvent},
 };
 use serde_json::Value;
 use std::{path::PathBuf, time::Duration};
@@ -40,6 +40,8 @@ const PAINTED: Duration = Duration::from_millis(500);
 /// A model that takes only video drops a second frame within this, without a word.
 const FRAME: Duration = Duration::from_secs(1);
 const NO_PICTURE: &str = "There is no picture of the screen right now.";
+/// A task that ended in words only: its own report proves nothing.
+const UNPROVEN: &str = "Answered, nothing confirms that anything was done";
 /// The daemon's answer to a request it handed to the task that runs.
 const ADDED: &str = "Added to the running task.";
 const REPLY_MOST: usize = 2000;
@@ -523,7 +525,7 @@ impl State {
                 }
                 let work = Work::Task(request.into());
                 if self.link.takes_news {
-                    let started = "Started. You will be told how it ends.";
+                    let started = "Started, not done yet. You will be told how it ends.";
                     self.answer(call, true, started);
                     self.start(Asker::News(None), work, PATIENCE);
                 } else {
@@ -612,6 +614,9 @@ impl State {
                 Ok(end) if act && !lines.is_empty() => {
                     (end.success, lines.join("\n"), how(end.success))
                 }
+                Ok(end) if end.kind == EndKind::Said && end.text != ADDED => {
+                    (end.success, end.text, UNPROVEN)
+                }
                 Ok(end) => (end.success, end.text, how(end.success)),
                 Err(_) => (false, "Highdive did not answer.".into(), how(false)),
             };
@@ -667,6 +672,11 @@ impl State {
         }
         let report = match run.asker {
             Asker::Call(call) => {
+                let text = if how == UNPROVEN {
+                    format!("{how}: {text}")
+                } else {
+                    text
+                };
                 self.reply(call, ok, &text, run.show);
                 String::new()
             }
@@ -844,7 +854,7 @@ impl State {
         for id in late {
             self.defer(
                 id,
-                "Still running. Highdive shows the result in the bar.",
+                "Still running, not done yet. Highdive shows the result in the bar.",
                 false,
             );
         }
