@@ -646,7 +646,7 @@ impl State {
                     text
                 } else {
                     format!(
-                        "{text}\n[No view attached: usually no window has the focus. Open or focus the one the task needs.]"
+                        "{text}\n[No view attached: no window of another app has the keyboard, or it cannot be shown. Open or focus the one the task needs.]"
                     )
                 };
                 if self.pending && !self.history.is_empty() {

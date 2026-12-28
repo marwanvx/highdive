@@ -294,6 +294,11 @@ pub trait Desktop: Send {
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
         async { self.context(None).await.window.map(|window| window.id) }
     }
+    /// Whether a window of Highdive's own has the keyboard, as it can for a moment after a request
+    /// typed in the bar.
+    fn own_focus(&mut self) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
     /// The window as the last shown frame had it. None before a frame, or where the system does not
     /// say.
     fn screens(&mut self) -> Option<Screens> {

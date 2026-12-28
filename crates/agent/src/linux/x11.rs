@@ -274,6 +274,13 @@ impl Desktop for X11Desktop {
         self.x11.focused_id().ok()
     }
 
+    async fn own_focus(&mut self) -> bool {
+        self.x11.toplevels().ok().is_some_and(|all| {
+            all.iter()
+                .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
+        })
+    }
+
     fn screens(&mut self) -> Option<Screens> {
         let window = self.shown.as_ref()?.focused;
         let monitors = self.x11.layout().ok()?.streams();

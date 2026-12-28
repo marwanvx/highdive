@@ -2837,6 +2837,20 @@ async fn a_wait_after_a_launch_refuses_a_bad_frame_and_blocks_input() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_look_waits_for_the_keyboard_to_leave_our_window() {
+    let (mut t, s) = tools(true);
+    *s.own_focus.lock().unwrap() = 5;
+    let began = tokio::time::Instant::now();
+    assert!(t.frame().await.is_ok());
+    assert!(began.elapsed() < std::time::Duration::from_millis(200));
+    // Never handed back: the wait is bounded and the look goes on.
+    *s.own_focus.lock().unwrap() = u32::MAX;
+    let began = tokio::time::Instant::now();
+    assert!(t.frame().await.is_err());
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn denied_first_view_blocks_keys_until_a_fresh_frame_arrives() {
     let (mut t, s) = tools(true);
     *s.capture_error.lock().unwrap() = true;

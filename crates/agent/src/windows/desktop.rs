@@ -304,6 +304,13 @@ impl Desktop for WindowsDesktop {
         self.grab(marks, false).await
     }
 
+    async fn own_focus(&mut self) -> bool {
+        self.win32
+            .focused()
+            .and_then(|id| self.win32.owner(id))
+            .is_some_and(highdive_core::is_client)
+    }
+
     async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
         let cue = pointing(authorized)?;
         self.cue(cue);

@@ -709,6 +709,13 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         self.scenes.focused_id().await.ok()
     }
 
+    async fn own_focus(&mut self) -> bool {
+        self.scenes.toplevels().await.is_ok_and(|all| {
+            all.iter()
+                .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
+        })
+    }
+
     fn screens(&mut self) -> Option<Screens> {
         self.shown.as_ref()?;
         let window = pixels(self.layout.streams().first()?.logical);

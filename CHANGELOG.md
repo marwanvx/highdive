@@ -5,6 +5,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [Unreleased]
 
 - On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.
+- A typed request no longer starts blind because Highdive still had the keyboard when it first looked at the screen.
 
 ## [0.2.3] - 2026-12-27
 

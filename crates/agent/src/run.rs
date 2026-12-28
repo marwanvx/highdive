@@ -1866,10 +1866,13 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// A window that opens or closes leaves nothing focused for a moment, and what is read then
-    /// belongs to no window: nothing in it could be clicked.
+    /// belongs to no window: nothing in it could be clicked. A request typed in the bar can arrive
+    /// before the keyboard is back where it was.
     async fn await_focus(&mut self) -> Result<(), String> {
         let end = VerificationTime::now() + LATE;
-        while self.focused_window_id().await?.is_none() && VerificationTime::now() < end {
+        while (self.focused_window_id().await?.is_none() || self.desktop.own_focus().await)
+            && VerificationTime::now() < end
+        {
             tokio::time::sleep(CHECK_POLL).await;
         }
         Ok(())
