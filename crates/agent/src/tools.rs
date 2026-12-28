@@ -545,7 +545,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "script",
-            "Run a short Rhai program on this computer, for work over many files or items (rename, sort, total, search) or computing over text; not for one or two clicks. print() is the result. Closures cannot capture variables. Paths are absolute or start with ~/. list(dir) (folders end in /), read(path), write(path, text), append(path, text), mkdir(path), copy(from, to), move(from, to), delete(path), info(path) (() if missing, else #{size, modified, dir}), tool(name, #{args}) runs another tool or a do op and returns its text. copy, move and delete also take arrays: one approval for all. Example: for n in list(\"~/x\") { if n.ends_with(\".log\") { print(n) } }",
+            "Run a short Rhai program on this computer, for work over many files or items (rename, sort, total, search) or computing over text; not for one or two clicks. print() is the result. Closures cannot capture variables. \\n is a new line in \"...\" only, not in backticks. Paths are absolute or start with ~/. list(dir) (folders end in /), read(path), write(path, text), append(path, text), mkdir(path), copy(from, to), move(from, to), delete(path), info(path) (() if missing, else #{size, modified, dir}), tool(name, #{args}) runs another tool or a do op and returns its text. copy, move and delete also take arrays: one approval for all. Example: for n in list(\"~/x\") { if n.ends_with(\".log\") { print(n) } }",
             object(
                 json!({"code": {"type": "string", "minLength": 1, "maxLength": MAX_SCRIPT}}),
                 &["code"],
@@ -558,7 +558,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "done",
-            "Finish with a concise summary, after looking at the result. Set success=true only when all requested outcomes are verified. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
+            "Finish, after looking at the result. summary is your reply to the user. Set success=true only when all requested outcomes are verified. For partial work set success=false, say in a few words what is done in summary, and in one sentence what is missing and why in remaining. For failure omit remaining.",
             object(
                 json!({"summary": string(), "success": {"type": "boolean"}, "remaining": string()}),
                 &["summary", "success"],

@@ -3114,7 +3114,7 @@ impl<D: Desktop> Tools<D> {
                 remaining,
             } => {
                 if let Some(gap) = remaining {
-                    self.ended = Some(End::Partial(format!("{summary} Remaining work: {gap}")));
+                    self.ended = Some(End::Partial(format!("{summary} {gap}")));
                     return said("partial result");
                 }
                 if !success {
