@@ -5,7 +5,10 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [Unreleased]
 
 - A new live model, Gemini 4 Live, which you choose like the others. It is not yet tested against Google's service.
+- Live conversation is turned on in one place: pick the model, paste its key if none is saved and press **Turn on**. It has its own row on the first page of Settings and is in the setup guide.
+- Settings says which live models can see your screen. Turning such a model on for the first time shows it your screen, with the switch in the same place; a choice you made stays.
 - A live model can no longer be saved as the model for typed tasks, which failed with "only available through the Interactions API". If one is saved, Settings leads you to Live conversation.
+- A refused key or an unavailable live model is said on the same page, with what to do.
 - Live conversation can click, hover and scroll at a place on the screen, not only at a control it can name.
 - With the screen shared, Gemini Live also gets a full-size picture when you start to speak and after each step it takes.
 - Gemini Live Duplex takes one step at a time, is told to check the screen before it says something worked, and no longer shows as speaking while it is silent.

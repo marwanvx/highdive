@@ -287,7 +287,7 @@ test("the home page's Model row says what to do first, or what is set", () => {
 })
 
 test("the model page and the provider list go back the way they were opened", () => {
-    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", ...from })
+    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", liveFrom: "", ...from })
     assert.equal(above("model", {}), "")
     assert.equal(above("model", { modelFrom: "ai" }), "ai")
     assert.equal(above("model", { modelFrom: "voice" }), "voice")
@@ -303,6 +303,29 @@ test("a live model saved for typed tasks is not ready and says where it belongs"
     const [ready, next] = setup("compatible", "ready", { wrongModel: { id: "manual" } })
     assert.equal(ready, false)
     assert.match(next, /manual is for live conversation/)
+})
+
+test("a key pasted for a live model is saved first and then turns it on, only if it was saved", () => {
+    const live = source("LiveSettings")
+    for (const [savingFirst, activeKeyRequest, keyStateKind, turned] of [
+        [true, "", "saved", 1], [true, "", "unavailable", 0], [true, "key-2", "saved", 0], [false, "", "saved", 0],
+    ]) {
+        let turns = 0
+        evaluate(live, "function keyAnswered()", { choice: { provider: "gemini" }, savingFirst,
+            keyOf: () => ({ activeKeyRequest, keyStateKind }), turnOn: () => ++turns })
+        assert.equal(turns, turned, `${savingFirst} ${activeKeyRequest} ${keyStateKind}`)
+    }
+})
+
+test("the screen switch is on the first time and keeps a choice already made", () => {
+    const expression = source("LiveSettings").match(/property bool screenDefault: ([\s\S]*?)\n    \/\/ /)[1]
+    const shown = (live_screen, current) => Function("cfg", "current", "return " + expression)({ live_screen }, current)
+    // Never chosen: on, unless a model that can see is on without it.
+    assert.equal(shown(null, undefined), true)
+    assert.equal(shown(null, { screen: false }), true)
+    assert.equal(shown(null, { screen: true }), false)
+    assert.equal(shown(false, undefined), false)
+    assert.equal(shown(true, { screen: true }), true)
 })
 
 test("the home page says what Highdive does with sound", () => {

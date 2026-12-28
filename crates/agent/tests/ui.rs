@@ -1186,9 +1186,9 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
     let has = |ui: &Ui, what: &str, line: &str| {
         until(what, || ui.config_text().contains(line).then_some(()));
     };
-    // The home page in order: Model, AI provider, Voice, Reply text. There: Night, Black (chosen), Sun and Paper,
+    // The home page in order: Model, AI provider, Voice, Live conversation, Reply text. There: Night, Black (chosen), Sun and Paper,
     // then the size. A look is one readable pair, saved together.
-    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "dark text", "subtitle_color = \"#161c26\"");
     has(&ui, "on white", "subtitle_background = \"#ffffff\"");
@@ -1366,12 +1366,13 @@ fn hold_to_talk_is_one_setting_on_two_pages() {
     let (_dir, mut ui) = bar_with_stub("voice_model = \"whisper\"\n", PAGES_STUB);
     let (c, root, _, _) = connect();
     let page = open_settings(&mut ui, &c, root);
-    // Keyboard shortcuts is the fifth row; Hold to talk comes first there.
-    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
+    // Keyboard shortcuts is the sixth row; Hold to talk comes first there.
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
     saved(&ui, r#"talk_hotkey = "F9""#);
-    // Voice and microphone, two rows up: Off, On this computer, the speech model, Deepgram, Astra, then
+    // Voice and microphone, three rows up: Off, On this computer, the speech model, Deepgram, Astra, then
     // the same key, which can be recorded again here.
     type_keys(&c, &[ESCAPE]);
+    shift_tab(&c);
     shift_tab(&c);
     shift_tab(&c);
     type_keys(&c, &[RETURN]);
@@ -1404,10 +1405,10 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'https://highdive.invalid/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The home page: its nine rows, "Ask before risky actions", then the switch of the limit, off on a new
+    // The home page: its ten rows, "Ask before risky actions", then the switch of the limit, off on a new
     // install, and its field. Tab out saves.
     pause(2000);
-    type_keys(&c, &[TAB; 11]);
+    type_keys(&c, &[TAB; 12]);
     type_keys(&c, &text_keys(" "));
     until("a limit, once turned on", || {
         ui.config_text()
@@ -2178,7 +2179,7 @@ esac
     let page = open_settings(&mut ui, &c, root);
     assert!(!called("update"), "a start asks nothing yet");
     // Past the rows of the home page to "Check for updates", which then is "Install".
-    type_keys(&c, &[TAB; 11]);
+    type_keys(&c, &[TAB; 12]);
     type_keys(&c, &text_keys(" "));
     until("the check", || called("update check").then_some(()));
     pause(500);
@@ -3282,7 +3283,7 @@ fn live_stub() -> String {
         r#"case "$*" in
 "listen --bar") while read -r line; do echo "$line" >> "$D/lines"; done ;;
 "setup live-check --json-progress")
-    if [ -e "$D/fail" ]; then echo "highdive: Google rejected the key. Check it under Model in Settings." >&2; exit 1; fi ;;
+    if [ -e "$D/fail" ]; then echo "highdive: Google rejected the key. Paste a new one in Settings, under Live conversation." >&2; exit 1; fi ;;
 "#,
         1,
     )
@@ -3334,16 +3335,25 @@ fn walk_live_settings(ui: &mut Ui, dir: &std::path::Path, prefix: &str) {
     );
     std::fs::remove_file(dir.join("fail")).unwrap();
     type_keys(&c, &text_keys(" "));
+    // The first time, a model that can see is turned on seeing.
     saved(ui, r#"live_model = "gemini-live-1""#);
+    saved(ui, "live_screen = true");
     pause(900);
-    assert!(!ui.config_text().contains("live_screen = true"));
-    // Back onto the list, and on to the switch below it.
+    // Back onto the list, then to the check and the screen switch below it.
     shift_tab(&c);
     shot("5-ready");
-    type_keys(&c, &[TAB]);
+    type_keys(&c, &[TAB, TAB]);
     type_keys(&c, &text_keys(" "));
-    saved(ui, "live_screen = true");
-    shot("6-sees-screen");
+    saved(ui, "live_screen = false");
+    shot("6-screen-off");
+    // A key refused later is replaced on the same page, and Live stays as it was.
+    let before = ui.config_text();
+    std::fs::write(dir.join("fail"), "").unwrap();
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    pause(1500);
+    shot("7-did-not-connect");
+    assert_eq!(ui.config_text(), before);
 }
 
 #[test]
@@ -3361,6 +3371,43 @@ fn live_conversation_settings_fit_large_text() {
         bar_with_stub_seen("voice_language = \"en\"\n", &live_stub(), Some(LARGE_TEXT));
     let runtime = ui._runtime.path().to_owned();
     walk_live_settings(&mut ui, &runtime, "large-settings-");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn live_conversation_keeps_a_screen_choice_already_made() {
+    let (_dir, mut ui) = bar_with_stub(
+        "voice_language = \"en\"\nlive_screen = false\n",
+        &live_stub(),
+    );
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    c.configure_window(page, &ConfigureWindowAux::new().width(400))
+        .unwrap();
+    c.flush().unwrap();
+    // The home page's own row, then Gemini Live and its "Turn on".
+    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN]);
+    pause(900);
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    pause(600);
+    shift_tab(&c);
+    shift_tab(&c);
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, r#"live_model = "gemini-live-1""#);
+    pause(900);
+    shoot_page(&c, root, page, "narrow-screen-kept-off");
+    c.configure_window(page, &ConfigureWindowAux::new().width(900).height(720))
+        .unwrap();
+    c.flush().unwrap();
+    pause(600);
+    shoot_page(&c, root, page, "wide-screen-kept-off");
+    assert!(
+        ui.config_text().contains("live_screen = false"),
+        "{}",
+        ui.config_text()
+    );
 }
 
 #[test]

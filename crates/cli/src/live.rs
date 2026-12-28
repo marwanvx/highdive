@@ -32,7 +32,7 @@ fn key(model: &Model) -> Result<String> {
         .map(str::to_owned)
         .ok_or_else(|| {
             format!(
-                "No {} key is saved. Add it under Model in Settings.",
+                "No {} key is saved. Paste it in Settings, under Live conversation.",
                 model.maker
             )
             .into()

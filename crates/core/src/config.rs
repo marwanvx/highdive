@@ -225,8 +225,9 @@ pub(crate) struct Config {
     debug_log: bool,
     /// The model of live conversation (see `live::MODELS`); empty: off, the normal way to talk.
     live_model: String,
-    /// Whether a live model that takes pictures also sees the focused window.
-    live_screen: bool,
+    /// Whether a live model that takes pictures also sees the focused window. Absent until
+    /// chosen, so that Settings can offer it on without changing a choice.
+    live_screen: Option<bool>,
 }
 
 pub const POINTER_SPEEDS: [(&str, Duration); 4] = [
@@ -278,7 +279,7 @@ impl Default for Config {
             update_automatically: true,
             debug_log: false,
             live_model: String::new(),
-            live_screen: false,
+            live_screen: None,
         }
     }
 }
@@ -707,6 +708,8 @@ pub fn change_settings(changes: &[(String, String)]) -> io::Result<()> {
 fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<()> {
     let mut known = toml::Table::try_from(Config::default()).map_err(io::Error::other)?;
     known.insert("codex_path".into(), String::new().into());
+    // Absent from the defaults, as it is until chosen.
+    known.insert("live_screen".into(), false.into());
     let mut values = vec![];
     for (key, raw) in changes {
         let current = known
@@ -751,7 +754,7 @@ pub fn live_settings() -> io::Result<Option<LiveSettings>> {
     Ok(
         crate::live::model(&config.live_model).map(|model| LiveSettings {
             model,
-            screen: config.live_screen && model.screen,
+            screen: config.live_screen == Some(true) && model.screen,
         }),
     )
 }
@@ -963,6 +966,19 @@ mod tests {
         change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
         save("").unwrap();
         assert_eq!(load_from(home.path()).unwrap().model, "");
+    }
+
+    #[test]
+    fn the_live_screen_choice_is_absent_until_made() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || load_from(home.path()).unwrap();
+        assert_eq!(read().live_screen, None);
+        let shown = settings_value(&read(), |_| false);
+        assert!(shown["config"]["live_screen"].is_null());
+        for chosen in ["false", "true"] {
+            change_settings_in(home.path(), &[("live_screen".into(), chosen.into())]).unwrap();
+            assert_eq!(read().live_screen, Some(chosen == "true"));
+        }
     }
 
     #[test]

@@ -117,18 +117,18 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 
 ### Live conversation
 
-Talk and be answered aloud, as on a phone call. It does small things itself, hands longer work to your AI model, and you can talk over it. It is off until you turn it on. It is new and has only been tested against imitations of the services, so expect rough edges, and tell us what breaks.
+Talk and be answered aloud, and let a model that can see watch your screen while you talk. It is off until you turn it on. It is new and has only been tested against imitations of the services, so expect rough edges, and tell us what breaks.
 
-1. In **Settings → Voice and microphone**, open **Live conversation → Talk with** and pick a model. Each shows its maker and price per minute. It uses your Google Gemini or OpenAI key, the same one as under **Model**; if none is saved, you can paste it there.
-2. Read what leaves your computer: your voice, for the whole conversation. On its free plan Google may use it to improve its products. It costs money for every minute and counts toward your daily spending limit.
-3. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not. If the check fails, nothing changes.
-4. Optional, for the Google models: **Let it see your screen** sends a picture of the window in front about once a second while you talk. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. It is off until you turn it on.
+1. In Settings, open **Live conversation** and pick a model. Each says whether it can see your screen, and its maker and price.
+2. It uses your Google Gemini or OpenAI key, the same one as under **AI provider and key**. If none is saved, paste it there.
+3. Read what leaves your computer, beside the button: your voice for the whole conversation and, with **Let it see your screen** on, a picture of the window in front about once a second. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. The switch is on the first time for a model that can see; a choice you made stays. It costs money for every minute and counts toward your daily spending limit. On its free plan Google may use what you send to improve its products.
+4. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not and what to do. If the check fails, Live stays as it was.
 
-To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. You can talk over the model. It does small things itself and hands longer work to your AI model. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
 
 It can click by the name of a control, or at a place on the picture it sees. Gemini Live Duplex takes one step at a time.
 
-To go back to the normal way of talking, choose **Off** in the same list.
+On the same page, **Check connection** tries a model that is on again, and lets you replace a key it refuses. To go back to the normal way of talking, choose **Off**. A live model cannot do typed tasks, so it is not offered under **Model**.
 
 ## Custom instructions
 

@@ -36,6 +36,7 @@ Window {
     property string aiFrom: ""
     property string modelFrom: ""
     property string providersFrom: ""
+    property string liveFrom: ""
     property var openers: ({})
 
     // The first-start guide: the step shown, or "" outside it. A step reuses the settings pages.
@@ -46,7 +47,7 @@ Window {
     // Only GNOME Wayland has something to allow. X11 and Windows have no such step.
     readonly property var guideSteps: controlsPage.gnomeWayland ? ["ai", "permissions", "voice", "try"] : ["ai", "voice", "try"]
     readonly property int guideAt: guideSteps.indexOf(guide)
-    readonly property bool guideDeeper: ["model", "speech", "languages"].includes(view) || (view === "providers" && providersFrom === "model")
+    readonly property bool guideDeeper: ["model", "speech", "languages", "live"].includes(view) || (view === "providers" && providersFrom === "model")
     // Whether this step needs nothing more, so that going on skips nothing.
     readonly property bool stepDone: guide === "ai" ? setupComplete
         : guide === "permissions" ? controlsPage.ready
@@ -81,6 +82,7 @@ Window {
             if (to === "ai") aiFrom = from
             if (to === "model") modelFrom = from
             if (to === "providers") providersFrom = from
+            if (to === "live") liveFrom = from
             openers[to] = opener
         }
         if (step !== undefined) guide = step
@@ -94,7 +96,7 @@ Window {
         if (!reduced && from !== to) { slide.from = deeper ? 28 : -28; arrive.restart() }
     }
     function above(of) {
-        return ({ languages: "voice", speech: "voice", live: "voice", ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
+        return ({ languages: "voice", speech: "voice", live: liveFrom, ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
     }
     function back() {
         if (view === "") visible = false
@@ -134,7 +136,7 @@ Window {
     property var config: ({
         engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base", gguf_model: "",
-        live_model: "", live_screen: false,
+        live_model: "", live_screen: null,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
@@ -328,6 +330,13 @@ Window {
                 Math.max(0, scroller.contentHeight - scroller.height),
                 scroller.contentY + bottom - scroller.height + padding)
     }
+    // What a click opened further down is brought into view, its title first.
+    function reveal(item) {
+        if (!item.visible || !insideBody(item)) return
+        const top = item.mapToItem(body, 0, 0).y
+        const want = Math.min(top - 16, top + item.height + 16 - scroller.height)
+        if (want > scroller.contentY) scroller.contentY = want
+    }
     onActiveFocusItemChanged: {
         byKeys = Date.now() - pressed > 400
         revealFocus()
@@ -337,7 +346,7 @@ Window {
         // Asked for again while it is open, it stays where the user is.
         const afresh = !visible || !!section
         if (section) guide = ""
-        if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
+        if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = liveFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
         // In the middle, where the logo was: Windows and GNOME would leave a new window in a corner or at a side.
         if (!visible) {
             // On X11 the available height is that of all the screens together.
@@ -570,6 +579,7 @@ Window {
             target.keyOp = ""
             target.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
             target.keyProblem = why
+            if (live) livePage.keyAnswered()
             // The AI's own key was saved from the live page.
             if (live && changed && provider === page.config.engine) {
                 page.keyCheckedFor = ""
@@ -825,6 +835,13 @@ Window {
                             hint: voicePage.does
                             wanting: voicePage.missing !== ""
                             onOpened: page.go("voice")
+                        }
+                        NavRow {
+                            glyph: "spark"
+                            title: qsTr("Live conversation")
+                            value: livePage.current ? livePage.current.name : qsTr("Off")
+                            hint: livePage.does
+                            onOpened: page.go("live")
                         }
                         NavRow {
                             glyph: "bubble"

@@ -103,12 +103,20 @@ impl Failure {
     /// The sentence for the user.
     pub fn sentence(self, maker: &str) -> String {
         match self {
-            Self::Key => format!("{maker} rejected the key. Check it under Model in Settings."),
+            Self::Key => format!(
+                "{maker} rejected the key. Paste a new one in Settings, under Live conversation."
+            ),
             Self::Credit => {
-                format!("The {maker} account has no credit or reached its spending limit.")
+                format!(
+                    "The {maker} account has no credit or reached its spending limit. Add credit with {maker}."
+                )
             }
-            Self::Model => format!("This live model is not available to your {maker} account."),
-            Self::Region => format!("{maker} does not offer live conversation in your country."),
+            Self::Model => format!(
+                "This live model is not available to your {maker} account. Choose another one."
+            ),
+            Self::Region => format!(
+                "{maker} does not offer live conversation in your country. Choose another company's model."
+            ),
             Self::Limit => format!("{maker}'s usage limit is reached. Try again later."),
             Self::Busy => format!("{maker} is not available right now. Try again."),
             Self::Network => format!("No connection to {maker}. Check your network."),
