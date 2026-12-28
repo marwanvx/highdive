@@ -78,7 +78,7 @@ fn a_file_with_the_wrong_text_or_a_copy_that_replaced_the_original_fails() {
         "Thursday, Tuesday, regards, ana",
     )
     .unwrap();
-    assert!(judge(task, &env, "").unwrap_err().contains("still has"));
+    assert!(judge(task, &env, "").is_err());
 
     let task = by("files-copy");
     let (_dir, env) = session(task);
@@ -125,6 +125,70 @@ fn an_answer_is_a_whole_number_or_word_and_not_part_of_another() {
         "The title is Pelican Harbour  Tide Table",
         "pelican harbour tide table"
     ));
+}
+
+/// Wrong results that once passed, from an outside review of 0.2.3.
+#[test]
+fn a_result_close_to_the_right_one_fails() {
+    for (id, file, good, bad) in [
+        (
+            "web-follow-link",
+            "",
+            "It leaves at 7:45 AM.",
+            "It leaves at 7:45 PM.",
+        ),
+        (
+            "web-follow-link",
+            "",
+            "It leaves at 07:45.",
+            "It leaves at 7:45 p.m.",
+        ),
+        ("calc-divide", "", "0.015625", "-0.015625"),
+        ("calc-power", "", "7^9 = 40353607", "40353607.5"),
+        (
+            "editor-append-line",
+            "shopping.txt",
+            "milk\neggs\nbread\n",
+            "bread\nmilk\neggs\n",
+        ),
+        (
+            "editor-replace-word",
+            "letter.txt",
+            "Dear Sam,\nThe meeting is on Thursday. Please confirm that Thursday works.\nRegards, Ana\n",
+            "Thursday\nRegards, Ana\n",
+        ),
+        (
+            "browser-collect-facts",
+            "prices.txt",
+            "Alder: €118\nBirch: €94\nCedar: €137",
+            "Alder 94\nBirch 137\nCedar 118",
+        ),
+        ("bulk-total", "total.txt", "1108\n", "11080\n"),
+        (
+            "office-sheet-csv",
+            "sheet.csv",
+            "42,\"total\"\n",
+            "total,42\n",
+        ),
+        (
+            "real-hockey-table",
+            "bruins.csv",
+            "year,wins,losses\n1990,44,24\n1991,36,32\n1992, 51, 26\n1993,42,29\n1994,27,18",
+            "1990,24,44\n1991,32,36\n1992,26,51\n1993,29,42\n1994,18,27",
+        ),
+    ] {
+        let task = APP_TASKS.iter().find(|t| t.id == id).unwrap();
+        let (_dir, env) = session(task);
+        let judged = |result: &str| {
+            if file.is_empty() {
+                return judge(task, &env, result);
+            }
+            write(&env.at(&format!("Documents/{file}")), result).unwrap();
+            judge(task, &env, "The total is 200.")
+        };
+        assert_eq!(judged(good), Ok(()), "{id}");
+        assert!(judged(bad).is_err(), "{id} accepts {bad:?}");
+    }
 }
 
 #[test]

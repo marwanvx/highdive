@@ -191,8 +191,8 @@ Item {
         }
     }
 
-    // Highdive's own pointer: it shows where the agent acts and never touches the system's, which stays on
-    // top of it. Its tip is exactly at the spot; the body leans out to the right of a system arrow.
+    // Highdive's own pointer: it shows where the agent acts and never touches the system's. It stays there
+    // while the borrowed real pointer goes back to the user. Its tip is exactly at the spot; the body leans out to the right of a system arrow.
     // Without a compositor the daemon sends no pointer: this window's clear parts would be black.
     // shortcut: the drawings' window still is there; shape it to the ink if someone runs such a desktop.
     Window {
@@ -241,7 +241,7 @@ Item {
                 acrossX.to = to.x
                 acrossY.to = to.y
                 acrossX.duration = acrossY.duration = ms
-                // A longer time is the real pointer's glide, which eases both ends: go with it.
+                // A long travel (a slow pointer_speed, or a drag) eases both ends.
                 acrossX.easing.type = acrossY.easing.type = ms > 180 ? Easing.InOutSine : Easing.OutCubic
                 up = true
                 if (ms > 0) glide.start()

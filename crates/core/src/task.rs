@@ -98,6 +98,8 @@ pub enum Phase {
     EncodeFailed,
     ResponseFlushed,
     FirstInbound,
+    /// The model sent nothing for too long and was asked again.
+    NoAnswer,
     LaunchTimeout,
     InventoryUnavailable,
     HandlerUnknown,

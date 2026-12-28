@@ -1,6 +1,6 @@
 //! Local X11 root pixels and Linux evdev keycodes. Dispatch only through the executor.
 use crate::{
-    adapters::{Button, Capture, Input, InputEvent},
+    adapters::{Button, Capture, Input, InputEvent, Loan, TAKEN, released},
     coords::{Layout, Rect, Stream},
     keymap::{Active, Keymap, Step},
     text::type_text,
@@ -26,6 +26,7 @@ pub struct X11 {
     conn: std::sync::Arc<RustConnection>,
     root: Window,
     layout: Layout,
+    loan: Option<Loan>,
 }
 
 pub struct Frame {
@@ -88,7 +89,37 @@ impl X11 {
             conn: conn.into(),
             root,
             layout: Layout::default(),
+            loan: None,
         })
+    }
+
+    /// Where the pointer is, and whether a mouse button is down.
+    fn pointer(&self) -> io::Result<((i32, i32), bool)> {
+        let at = self
+            .conn
+            .query_pointer(self.root)
+            .map_err(Error::other)?
+            .reply()
+            .map_err(Error::other)?;
+        let buttons = KeyButMask::BUTTON1 | KeyButMask::BUTTON2 | KeyButMask::BUTTON3;
+        let held = u16::from(at.mask) & u16::from(buttons) != 0;
+        Ok(((at.root_x.into(), at.root_y.into()), held))
+    }
+
+    fn motion(&self, (x, y): (i32, i32)) -> io::Result<()> {
+        let within = |v: i32| v.clamp(0, i16::MAX.into()) as i16;
+        self.send(MOTION_NOTIFY_EVENT, 0, within(x), within(y))
+    }
+
+    /// Put the pointer back where the user had it, as the last thing done with it. What cannot be
+    /// put back stays where it is: the input it was borrowed for is done either way.
+    pub fn release_pointer(&mut self) {
+        if let Some(loan) = self.loan.take()
+            && let Ok((now, _)) = self.pointer()
+            && let Some(back) = loan.back(now)
+        {
+            let _ = self.motion(back);
+        }
     }
 
     fn geometry(&self) -> io::Result<GetGeometryReply> {
@@ -595,16 +626,54 @@ impl Input for X11 {
         let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
             return Err(ErrorKind::InvalidInput.into());
         };
+        // There is one pointer and it is the user's: a click or a scroll borrows it and gives it back.
+        let pressed = matches!(
+            event,
+            InputEvent::Click(_) | InputEvent::DoubleClick(_) | InputEvent::Scroll { .. }
+        );
+        let starts = matches!(event, InputEvent::Move { .. })
+            && !self.loan.is_some_and(|loan| loan.is_drag());
+        if pressed || starts {
+            released(|| self.pointer().map(|(_, held)| held)).await?;
+        }
+        if pressed && let Some(mut loan) = self.loan {
+            loan.used();
+            self.loan = Some(loan);
+            tokio::time::sleep(loan.notice(matches!(event, InputEvent::Scroll { .. }))).await;
+            let (now, _) = self.pointer()?;
+            if now != loan.target() {
+                loan.moved_again(now);
+                self.loan = Some(loan);
+                self.motion(loan.target())?;
+            }
+        }
+        if matches!(event, InputEvent::Drag { .. })
+            && let Some(loan) = &mut self.loan
+        {
+            loan.drag();
+        }
+        // A hover lasts until the next step: keys end it once they are sent.
+        let keys = matches!(event, InputEvent::Chord(_) | InputEvent::Text(_));
+        let sent = self.inject(event);
+        if (pressed || keys) && self.loan.is_some() {
+            tokio::time::sleep(TAKEN).await;
+            self.release_pointer();
+        }
+        sent
+    }
+}
+
+impl X11 {
+    fn inject(&mut self, event: InputEvent) -> io::Result<Option<crate::adapters::HeldButton>> {
         let hold = matches!(event, InputEvent::Hold(_));
         match event {
             InputEvent::Move { x, y } => {
                 let g = self.geometry()?;
-                self.send(
-                    MOTION_NOTIFY_EVENT,
-                    0,
-                    coordinate(x, g.width)?,
-                    coordinate(y, g.height)?,
-                )?;
+                let (x, y) = (coordinate(x, g.width)?, coordinate(y, g.height)?);
+                if let Ok((now, _)) = self.pointer() {
+                    self.loan = Some(Loan::moving(self.loan, now, (x.into(), y.into())));
+                }
+                self.send(MOTION_NOTIFY_EVENT, 0, x, y)?;
             }
             InputEvent::Click(b) | InputEvent::DoubleClick(b) => {
                 let button = number(b);

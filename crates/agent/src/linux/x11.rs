@@ -3,7 +3,9 @@ use crate::serve::Link;
 use crate::{
     desktop::{Desktop, Screens, Trail, View, drawing, focus_id, pixels, pointing, uncovered},
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
+    linux::elements::{
+        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+    },
 };
 use highdive_core::{
     action::{Authorized, Context},
@@ -12,7 +14,7 @@ use highdive_core::{
 };
 use highdive_desktop::{
     adapters::{Capture, Input},
-    capture::filter::{Rect, blank},
+    capture::filter::{Rect, blank, denied},
     coords::{self, Limit, Stream},
     elements::{
         Element, Operability, Outcome,
@@ -89,15 +91,13 @@ impl X11Desktop {
                 break frame;
             }
             if retries == 0 || scene.window != after.window || scene.focused != after.focused {
-                return Err(io::Error::other(
-                    "the focused window or its coverage changed during capture",
-                ));
+                return Err(denied("changed_occluders"));
             }
             retries -= 1;
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             scene = self.x11.model_scene(generation)?;
             if scene.window != after.window || scene.focused != after.focused {
-                return Err(io::Error::other("focus changed while retrying the frame"));
+                return Err(denied("changed_window"));
             }
         };
         // The root may have been resized or a monitor moved between the layout read and the capture.
@@ -109,9 +109,7 @@ impl X11Desktop {
             || i64::from(origin.0) + i64::from(size.0) > i64::from(frame.width)
             || i64::from(origin.1) + i64::from(size.1) > i64::from(frame.height)
         {
-            return Err(io::Error::other(
-                "the screen layout changed while capturing",
-            ));
+            return Err(denied("changed_transform"));
         }
         // Copy only the focused area, so unrelated pixels never enter the candidate model image.
         let (width, height) = (size.0 as usize, size.1 as usize);
@@ -122,7 +120,7 @@ impl X11Desktop {
         let (left, right) = (clamp_x(f.x), clamp_x(f.x.saturating_add(f.width)));
         let (top, bottom) = (clamp_y(f.y), clamp_y(f.y.saturating_add(f.height)));
         if left >= right || top >= bottom {
-            return Err(io::Error::other("empty focused window"));
+            return Err(denied("crop_empty"));
         }
         let stride = usize::from(frame.width);
         for y in top..bottom {
@@ -201,9 +199,13 @@ impl X11Desktop {
 impl Desktop for X11Desktop {
     type FrameTarget = FrameTarget;
 
+    async fn can_read(&mut self) -> bool {
+        crate::ocr::has_language().await
+    }
+
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
-        if !highdive_voice::models::ocr_available() {
+        if !self.can_read().await {
             return None;
         }
         let top = self
@@ -273,6 +275,13 @@ impl Desktop for X11Desktop {
 
     async fn focused_window(&mut self) -> Option<u64> {
         self.x11.focused_id().ok()
+    }
+
+    async fn own_focus(&mut self) -> bool {
+        self.x11.toplevels().ok().is_some_and(|all| {
+            all.iter()
+                .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
+        })
     }
 
     fn screens(&mut self) -> Option<Screens> {
@@ -378,7 +387,7 @@ impl Desktop for X11Desktop {
             win.app = w.app;
         }
         if let Ok(tops) = self.x11.toplevels()
-            && let Some(top) = tops.iter().rev().find(|t| t.focused)
+            && let Some(top) = pointed_toplevel(&tops, at)
         {
             ctx.element = self.values.target(top, at).await;
         }
@@ -425,7 +434,23 @@ impl Desktop for X11Desktop {
         &mut self,
         authorized: Authorized,
     ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
-        self.x11.dispatch(authorized).await
+        // A wait for the user's mouse button ends with Stop.
+        let supervisor = self.overlay.as_ref().map(|link| link.supervisor.clone());
+        let stopped = async {
+            match supervisor {
+                Some(supervisor) => supervisor.stopped().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            () = stopped => Err(io::Error::other("stopped by the user")),
+            sent = self.x11.dispatch(authorized) => sent,
+        }
+    }
+
+    async fn release_pointer(&mut self) {
+        self.x11.release_pointer();
     }
 
     async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {

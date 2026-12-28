@@ -50,7 +50,7 @@ A view larger than the chosen model sees is shrunk before it is sent, because th
 
 ### Which window gets the input
 
-Looking never fails because of focus: the view shows whatever has it, and that window becomes the target. The last view shown binds pointer and keyboard input to its window. If focus differs at input time, the input is refused and the reply carries a new view. Within one group or script, the next step may follow a window that takes focus within 3 s of the agent's own input, or return to the one it left. Nothing depends on the kind of window.
+Looking never refuses over which window has the focus: the view shows whatever has it, and that window becomes the target. It first waits up to half a second while no window has the keyboard, or one of Highdive's own still does, as just after a request typed in the bar. The last view shown binds pointer and keyboard input to its window. If focus differs at input time, the input is refused and the reply carries a new view. Within one group or script, the next step may follow a window that takes focus within 3 s of the agent's own input, or return to the one it left. Nothing depends on the kind of window.
 
 ### Opening things
 

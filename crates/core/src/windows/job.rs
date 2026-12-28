@@ -6,28 +6,33 @@ use ::windows::{
         Foundation::{HANDLE, STILL_ACTIVE},
         System::{
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT,
+                JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
                 SetInformationJobObject,
             },
-            Threading::GetExitCodeProcess,
+            Threading::{CREATE_BREAKAWAY_FROM_JOB, GetExitCodeProcess},
         },
     },
     core::PCWSTR,
 };
 use std::{
     io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+    os::windows::{
+        io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+        process::CommandExt,
+    },
+    process::{Child, Command},
     sync::OnceLock,
 };
 
-fn create() -> io::Result<OwnedHandle> {
+fn create(limit: JOB_OBJECT_LIMIT) -> io::Result<OwnedHandle> {
     // SAFETY: no name and no attributes, so the handle is private and not inherited.
     let job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }.map_err(io::Error::other)?;
     // SAFETY: the call succeeded, so this is an open handle that nothing else closes.
     let job = unsafe { OwnedHandle::from_raw_handle(job.0) };
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | limit;
     // SAFETY: the pointer and size describe `limits`, the structure this class takes.
     unsafe {
         SetInformationJobObject(
@@ -50,17 +55,24 @@ pub fn end_with_highdive(process: RawHandle) -> io::Result<()> {
     let job = match JOB.get() {
         Some(job) => job,
         None => {
-            let new = create()?;
+            // Only what asks to leave does: see `start_apart`.
+            let new = create(JOB_OBJECT_LIMIT_BREAKAWAY_OK)?;
             JOB.get_or_init(|| new)
         }
     };
     assign(job, process)
 }
 
+/// Start a program that is to outlive Highdive: the installer, which ends Highdive to replace it.
+/// Fails, starting nothing, when a job this process is in lets nothing leave.
+pub fn start_apart(command: &mut Command) -> io::Result<Child> {
+    command.creation_flags(CREATE_BREAKAWAY_FROM_JOB.0).spawn()
+}
+
 /// A job of its own for one helper, inside Highdive's: dropping it ends the helper and whatever it
 /// started, which ending the helper alone does not.
 pub(crate) fn job_of_its_own(process: RawHandle) -> io::Result<OwnedHandle> {
-    let job = create()?;
+    let job = create(JOB_OBJECT_LIMIT::default())?;
     assign(&job, process)?;
     Ok(job)
 }
@@ -132,6 +144,63 @@ mod tests {
             .map(Result::unwrap)
             .find_map(|line| line.split_once(mark).map(|(_, rest)| rest.to_owned()))
             .expect("the line never came")
+    }
+
+    // Neither stand-in waits for its children: they are ended first.
+    #[allow(clippy::zombie_processes)]
+    #[test]
+    fn only_what_is_started_apart_outlives_highdive() {
+        const ROLE: &str = "HIGHDIVE_TEST_APART";
+        let stand_in = |role: &str| {
+            let mut test = Command::new(std::env::current_exe().unwrap());
+            test.args([
+                "--exact",
+                "windows::job::tests::only_what_is_started_apart_outlives_highdive",
+                "--nocapture",
+            ])
+            .env(ROLE, role)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+            test
+        };
+        match std::env::var(ROLE).as_deref() {
+            // The bar: once it is in the job, it starts the installer and another helper.
+            Ok("bar") => {
+                std::io::stdin().read_line(&mut String::new()).unwrap();
+                let installer = start_apart(&mut sleeper()).unwrap();
+                let helper = sleeper().spawn().unwrap();
+                println!("pids {} {}", installer.id(), helper.id());
+                std::io::stdout().flush().unwrap();
+                std::thread::sleep(Duration::from_secs(60));
+                return;
+            }
+            Ok(_) => {
+                let mut bar = stand_in("bar").spawn().unwrap();
+                end_with_highdive(bar.as_raw_handle()).unwrap();
+                bar.stdin.take().unwrap().write_all(b"go\n").unwrap();
+                println!("pids {}", after("pids ", bar.stdout.take().unwrap()));
+                std::io::stdout().flush().unwrap();
+                std::thread::sleep(Duration::from_secs(60));
+                return;
+            }
+            Err(_) => {}
+        }
+        let mut highdive = stand_in("highdive").spawn().unwrap();
+        let pids = after("pids ", highdive.stdout.take().unwrap());
+        let [installer, helper]: [OwnedHandle; 2] = pids
+            .split_whitespace()
+            .map(|pid| open(pid.parse().unwrap()))
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        highdive.kill().unwrap();
+        highdive.wait().unwrap();
+        let ended = ends_within(&helper, Duration::from_secs(5));
+        let stayed = !ends_within(&installer, Duration::from_secs(1));
+        // SAFETY: the handle was opened with the right to terminate.
+        let _ = unsafe { TerminateProcess(HANDLE(installer.as_raw_handle()), 0) };
+        assert!(ended, "a helper outlived Highdive");
+        assert!(stayed, "the installer was ended with Highdive");
     }
 
     // The stand-in never waits for its children: it is ended first.

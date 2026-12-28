@@ -811,6 +811,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                                 ));
                             }
                             retried = true;
+                            host.progress(Phase::NoAnswer);
                             // The thread keeps what ran, so it must not be asked to start over.
                             if called {
                                 input = vec![json!({"type": "text", "text": "[No answer arrived. Continue from the current state; do not repeat actions that ran.]", "text_elements": []})];

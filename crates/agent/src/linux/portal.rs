@@ -6,7 +6,9 @@ use crate::{
         uncovered, window,
     },
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
+    linux::elements::{
+        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+    },
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},
@@ -627,9 +629,13 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         Ok(())
     }
 
+    async fn can_read(&mut self) -> bool {
+        crate::ocr::has_language().await
+    }
+
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
-        if !highdive_voice::models::ocr_available() {
+        if !self.can_read().await {
             return None;
         }
         let top = self
@@ -707,6 +713,13 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn focused_window(&mut self) -> Option<u64> {
         self.scenes.focused_id().await.ok()
+    }
+
+    async fn own_focus(&mut self) -> bool {
+        self.scenes.toplevels().await.is_ok_and(|all| {
+            all.iter()
+                .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
+        })
     }
 
     fn screens(&mut self) -> Option<Screens> {
@@ -839,7 +852,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             win.app = w.app;
         }
         if let Ok(tops) = self.scenes.toplevels().await
-            && let Some(top) = tops.iter().rev().find(|t| t.focused)
+            && let Some(top) = pointed_toplevel(&tops, at)
         {
             ctx.element = self.values.target(top, at).await;
         }

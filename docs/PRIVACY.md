@@ -15,7 +15,7 @@ Choose it in **Settings → AI provider and key**. Codex goes through the signed
 - the name and version of your operating system and the name of your desktop (no computer name, user name or hardware);
 - with more than one screen, their number and sizes and which one holds the pictured window;
 - where your Documents and Downloads folders are, with your home folder written as `~` (a folder whose path holds your account name elsewhere is left out);
-- images of the focused window, control labels and text read from the screen;
+- images of the focused window (or the [whole monitor](#what-the-images-hide)), control labels and text read from the screen;
 - the kind and name of the field you are in when you ask, never for a password or payment field;
 - the text you have selected there when you ask, at most 1,000 characters, never from a password or payment field;
 - tool results, and the model's notes of facts it found;
@@ -42,7 +42,7 @@ Off by default. While a session is open (from the mic button until it ends), eve
 
 ## What the images hide
 
-A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. This is filtering, not a guarantee:
+A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. When the desktop, the taskbar or a panel has the focus (on GNOME also when no window has it), the frame is the whole monitor, so every window on it is seen; Highdive's own windows are still blacked out, and password fields are looked for only in the focused one. This is filtering, not a guarantee:
 
 - On GNOME, password fields and notifications are masked where accessibility reports them. **If the password-field scan times out (after one longer retry), or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider without password masks.** After a timeout the next tool result says the check was skipped. A password field that is found but cannot be masked blocks the frame. A password field, or a notification only accessibility reports, that appears or moves between the scan and the picture is not masked.
 - On native X11 **password fields are not masked**.
@@ -81,7 +81,7 @@ Each service has its own terms. Check them for your account before sharing.
 
 Off unless you turn on **Settings → Record problems** (`debug_log` in the config file, or `highdive debug log on`). Highdive then writes one file a day, `debug-YYYY-MM-DD.jsonl`, to `~/.local/state/highdive/` (`%LOCALAPPDATA%\highdive\` on Windows). Your user account alone can read it, a day's file stops at 5 MB, and files older than a week are removed when a new one starts. Highdive sends it nowhere.
 
-It holds the time, the Highdive version, system and processor type, the provider and model ID, when tasks and their steps started and ended and how long they took, token counts, the kind of each action (click, type, open) and whether it worked, that you were asked something and what you answered (yes or no), errors as a category and status code, whether the conversation was kept, the names of settings you changed, and when a voice turn started, how long it was and why it ended.
+It holds the time, when Highdive started and ended normally, the Highdive version, system and processor type, the provider and model ID, when tasks and their steps started and ended and how long they took, token counts, the kind of each action (click, type, open) and whether it worked, that you were asked something and what you answered (yes or no), errors as a category and status code, why a picture of the screen could not be taken, that an opened app did not take focus (all as fixed words, never the message), whether the conversation was kept, the names of settings you changed, and when a voice turn started, how long it was and why it ended.
 
 It never holds what you said or typed, replies, screen content, window titles, control names, file names or paths, addresses, clipboard text, pictures, audio or keys. A model ID that looks like a path, address or key is written as `other`.
 

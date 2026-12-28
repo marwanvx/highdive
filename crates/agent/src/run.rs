@@ -105,6 +105,18 @@ const STEP_SETTLE: Duration = Duration::from_millis(150);
 
 const FOCUS_MOVED: &str = "another window took focus";
 
+const NO_OCR: &str = "the app gives no text here, and no OCR language is installed to read the picture. Use zoom. The user can install Tesseract and run `highdive setup ocr download`.";
+
+/// Why a capture failed, told to the model and kept in the debug log as the same fixed word.
+fn no_picture(error: io::Error) -> String {
+    let why = highdive_desktop::capture::filter::reason(&error);
+    // A still screen sends no frame, which a wait takes as holding still.
+    if why != "acquisition_timeout" {
+        highdive_core::debuglog::record(highdive_core::debuglog::Entry::CaptureError { why });
+    }
+    why.to_owned()
+}
+
 const INTERRUPTED: &str = "action sent, then stopped or paused by the user.";
 
 /// Don't start an adapter call after the deadline or accept a sample that completed late.
@@ -129,7 +141,7 @@ const FOCUS_WINDOW_DEADLINE: Duration = Duration::from_secs(3);
 const MAX_WINDOW_INVENTORY: usize = 64;
 /// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
 const CURSOR: f64 = 24.;
-/// One step of a pointer glide: about a display frame.
+/// One step of a drag: about a display frame.
 const GLIDE_STEP_MS: u128 = 16;
 /// The least a drag takes: apps need moves in between to see one.
 const DRAG: Duration = Duration::from_millis(200);
@@ -455,7 +467,8 @@ pub struct Tools<D> {
     own_pointer: Option<(i32, i32)>,
     /// Where the element being operated without the pointer is, for the checks around its approval.
     aim: Option<(f64, f64)>,
-    /// How long a pointer move takes to travel (config `pointer_speed`); zero jumps.
+    /// How long Highdive's drawn pointer takes to travel (config `pointer_speed`); zero for the short
+    /// default. The real pointer goes straight to its target and no action waits for ours.
     glide: Duration,
     pointer: Option<(f64, f64)>,
 }
@@ -1375,8 +1388,7 @@ impl<D: Desktop> Tools<D> {
         let (view, target) = tokio::select! {
             biased;
             _=self.supervisor.stopped()=>Err("stopped".into()),
-            result=self.desktop.capture(vec![])=>result
-                .map_err(|e|highdive_desktop::capture::filter::reason(&e).to_owned()),
+            result=self.desktop.capture(vec![])=>result.map_err(no_picture),
         }?;
         self.check_frame(&view)?;
         Ok((view, target))
@@ -1914,13 +1926,12 @@ impl<D: Desktop> Tools<D> {
             } else {
                 vec![]
             };
-            let deny = |e: io::Error| highdive_desktop::capture::filter::reason(&e).to_owned();
             self.desktop.clear_frame();
             // Hidden for the grab alone: any longer and the user sees it blink.
             self.hide_own_pointer(true).await;
             let taken = self.desktop.capture(marks).await;
             self.hide_own_pointer(false).await;
-            let (view, target) = taken.map_err(deny)?;
+            let (view, target) = taken.map_err(no_picture)?;
             self.check_frame(&view)?;
             self.show(target);
             // A window that opened after the map was read has the numbers of the one before it.
@@ -1932,10 +1943,13 @@ impl<D: Desktop> Tools<D> {
     }
 
     /// A window that opens or closes leaves nothing focused for a moment, and what is read then
-    /// belongs to no window: nothing in it could be clicked.
+    /// belongs to no window: nothing in it could be clicked. A request typed in the bar can arrive
+    /// before the keyboard is back where it was.
     async fn await_focus(&mut self) -> Result<(), String> {
         let end = VerificationTime::now() + LATE;
-        while self.focused_window_id().await?.is_none() && VerificationTime::now() < end {
+        while (self.focused_window_id().await?.is_none() || self.desktop.own_focus().await)
+            && VerificationTime::now() < end
+        {
             tokio::time::sleep(CHECK_POLL).await;
         }
         Ok(())
@@ -2354,7 +2368,6 @@ impl<D: Desktop> Tools<D> {
 
     async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
         self.point(spot, false).await;
-        self.glide_to(spot).await?;
         let event = InputEvent::Move {
             x: spot.0,
             y: spot.1,
@@ -2387,9 +2400,9 @@ impl<D: Desktop> Tools<D> {
         self.point_in(spot, click, self.glide).await;
     }
 
-    /// `travel`: how long the real pointer takes, so ours goes with it; zero when it jumps.
+    /// `travel`: how long ours takes to get there; zero for the short default.
     async fn point_in(&mut self, (x, y): (f64, f64), click: bool, travel: Duration) {
-        // On its first appearance it starts where the travelling real pointer does.
+        // On its first appearance a slow one starts where the user's pointer is.
         if self.own_pointer.is_none()
             && !travel.is_zero()
             && let Ok(Some(from)) = self.desktop.pointer_position().await
@@ -2436,9 +2449,10 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
-    async fn follow(&mut self, route: &[(f64, f64)]) -> Result<(), String> {
+    /// The moves of a drag, `each` long: apps need moves in between to see one.
+    async fn follow(&mut self, route: &[(f64, f64)], each: Duration) -> Result<(), String> {
         for &(x, y) in route {
-            self.glide_to((x, y)).await?;
+            self.glide_to((x, y), each).await?;
             self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
                 .await?;
             self.pointer = Some((x, y));
@@ -2448,10 +2462,7 @@ impl<D: Desktop> Tools<D> {
 
     /// Ends just short of the target: the move onto it follows, with its full context. Each step
     /// goes through the executor, so a stop ends the glide at the next step.
-    async fn glide_to(&mut self, spot: (f64, f64)) -> Result<(), String> {
-        if self.glide.is_zero() {
-            return Ok(());
-        }
+    async fn glide_to(&mut self, spot: (f64, f64), time: Duration) -> Result<(), String> {
         let from = match self.pointer {
             Some(p) => Some(p),
             None => self
@@ -2464,7 +2475,7 @@ impl<D: Desktop> Tools<D> {
             return Ok(());
         };
         let distance = (spot.0 - from.0).hypot(spot.1 - from.1);
-        let steps = (self.glide.as_millis() / GLIDE_STEP_MS) as u32;
+        let steps = (time.as_millis() / GLIDE_STEP_MS) as u32;
         if distance < 8. || steps < 2 {
             return Ok(());
         }
@@ -2480,9 +2491,9 @@ impl<D: Desktop> Tools<D> {
             self.input(Target::Pointer, event, None).await?;
             tokio::select! {
                 _ = self.supervisor.stopped() => return Err("interrupted during pointer movement".into()),
-                _ = sleep_until(start + self.glide * i / steps) => {}
+                _ = sleep_until(start + time * i / steps) => {}
             }
-            // A step slower than a display frame skips ahead, so the glide keeps its time.
+            // A step slower than a display frame skips ahead, so the drag keeps its time.
             let due = start.elapsed().as_millis() / GLIDE_STEP_MS;
             i = (i + 1).max(due as u32 + 1);
         }
@@ -2796,7 +2807,7 @@ impl<D: Desktop> Tools<D> {
                 let button = button.unwrap_or_default().button();
                 let held = self.hold_keys(keys).await?;
                 // Ours goes with the drag, and is on its way before the sample is taken.
-                self.point_in((x, y), false, self.glide.max(DRAG)).await;
+                self.point_in((x, y), false, DRAG).await;
                 let before = self.baseline().await;
                 if let Some(button) = self
                     .input_on(
@@ -2807,12 +2818,9 @@ impl<D: Desktop> Tools<D> {
                     )
                     .await?
                 {
-                    let glide = self.glide;
-                    self.glide = (glide.max(DRAG) / route.len() as u32)
+                    let each = (DRAG / route.len() as u32)
                         .max(Duration::from_millis(2 * GLIDE_STEP_MS as u64));
-                    let moved = self.follow(&route).await;
-                    self.glide = glide;
-                    moved?;
+                    self.follow(&route, each).await?;
                     button.release().map_err(|e| e.to_string())?;
                 }
                 keys::let_go(held)?;
@@ -3037,6 +3045,7 @@ impl<D: Desktop> Tools<D> {
                     .map_err(|e| e.to_string())?;
                 let (source,text)=match text {
                     Some(t) if ocr!=Some(true)&&!t.trim().is_empty()=>("",t),
+                    _ if !self.desktop.can_read().await => return Err(NO_OCR.into()),
                     _=>("OCR ", self.ocr(area).await.filter(|s|!s.trim().is_empty()).ok_or("no text available. Inspect the region with zoom or navigate to another view.")?),
                 };
                 let shown: String = text.chars().take(MAX_TEXT).collect();

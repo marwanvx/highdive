@@ -18,7 +18,10 @@ use highdive_desktop::{
     Injector, KeyWatch, Notice, Screen, Win32,
     adapters::{HeldButton, Input},
     blocked::Block,
-    capture::filter::{ModelFrame, Rect, Scene},
+    capture::{
+        filter::{ModelFrame, Rect, Scene, denied},
+        stack::Unseen,
+    },
     coords::{Layout, Limit, ModelPoint},
     elements::{Element, FieldQuery, FieldSample, Operability, Outcome, Values},
     open_windows::Window,
@@ -131,9 +134,7 @@ impl WindowsDesktop {
     }
 
     fn front(&self) -> io::Result<u64> {
-        self.win32
-            .focused()
-            .ok_or_else(|| io::Error::other("no window has the keyboard"))
+        self.win32.focused().ok_or_else(|| Unseen::NoWindow.into())
     }
 
     async fn scene(&self) -> io::Result<Scene> {
@@ -204,8 +205,9 @@ impl WindowsDesktop {
                     }
                     if !local && after {
                         if fields.is_none() {
-                            let gone = |_| io::Error::other("the password search stopped");
-                            fields = Some(searched.recv().map_err(gone)??);
+                            let failed = || denied("password_scan");
+                            let found = searched.recv().map_err(|_| failed())?;
+                            fields = Some(found.map_err(|_| failed())?);
                         }
                         scene.passwords.extend(fields.iter().flatten());
                     }
@@ -223,7 +225,7 @@ impl WindowsDesktop {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {
-                    return Err(io::Error::other("the focused window keeps changing"));
+                    return Err(Unseen::Restless.into());
                 }
                 taken => break taken?,
             }
@@ -270,9 +272,13 @@ impl Desktop for WindowsDesktop {
         Ok(Some((x.into(), y.into())))
     }
 
+    async fn can_read(&mut self) -> bool {
+        crate::ocr::has_language().await
+    }
+
     async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
         use crate::ocr::{self, Area};
-        if !highdive_voice::models::ocr_available() {
+        if !self.can_read().await {
             return None;
         }
         let front = self.win32.focused()?;
@@ -302,6 +308,13 @@ impl Desktop for WindowsDesktop {
     async fn capture(&mut self, marks: Vec<(u32, Rect)>) -> io::Result<(View, FrameTarget)> {
         self.unblocked().await;
         self.grab(marks, false).await
+    }
+
+    async fn own_focus(&mut self) -> bool {
+        self.win32
+            .focused()
+            .and_then(|id| self.win32.owner(id))
+            .is_some_and(highdive_core::is_client)
     }
 
     async fn draw_pointer(&mut self, authorized: Authorized) -> io::Result<()> {
@@ -474,7 +487,11 @@ impl Desktop for WindowsDesktop {
             identity.dialog = self.values.dialog(id).await;
             ctx.window = Some(identity);
         }
-        ctx.element = self.values.target(id, at).await;
+        // On the whole screen, as from the taskbar, the point can be on another program's window.
+        let under = at
+            .and_then(|(x, y)| self.win32.window_at(x as i32, y as i32))
+            .filter(|&under| self.win32.owner(under) != self.win32.owner(id));
+        ctx.element = self.values.target(under.unwrap_or(id), at).await;
         if self.context(at).await.window.map(|w| w.id) != Some(id) {
             return Context::default();
         }
