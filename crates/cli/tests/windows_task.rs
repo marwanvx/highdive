@@ -354,7 +354,7 @@ impl Rig {
             highdive_core::ask(
                 &request,
                 |event| {
-                    if let TaskEvent::Risky { text } | TaskEvent::Waiting { text } = event {
+                    if let TaskEvent::Risky { text } | TaskEvent::Waiting { text, .. } = event {
                         eprintln!("bar: {text}");
                     }
                     let _ = seen.send(event.clone());
@@ -1125,7 +1125,7 @@ fn administrator_window(rig: &Rig) {
             turn.answer.send(vec![("screenshot", json!({}))]).unwrap();
         }
         task.events.try_iter().find_map(|event| match event {
-            TaskEvent::Waiting { text } if text.contains("administrator") => Some(text),
+            TaskEvent::Waiting { text, .. } if text.contains("administrator") => Some(text),
             _ => None,
         })
     });

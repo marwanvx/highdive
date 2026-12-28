@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- On Windows, while Highdive waits for a window that runs as administrator, the bar offers **Restart as administrator**. Apps it then opens still start with normal rights.
 - Far fewer safety questions. Highdive asks only at a sign of danger: a word for sending, paying, deleting or installing, a destructive button or an alert. A language or script it has no words for, a plain Delete key, Ctrl+Enter in an ordinary field, the default button of a form and typing into the Start menu, a search or an address bar no longer ask. Shift+Delete, terminals and the Run box still do. Dutch, Polish, Korean, Hebrew, Thai and Persian now have words of their own.
 - Highdive no longer stops at a field because it is named like a password or a card: it fills in what you gave it and asks when it lacks it. Typing into a field your system marks as a hidden password asks first; **Full access** skips the question.
 - A slow or failed search for password fields no longer costs the screenshot: after half a second the picture goes without the masks not found yet, and the assistant is told.

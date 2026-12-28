@@ -218,6 +218,7 @@ mod tests {
             });
             send(TaskEvent::Waiting {
                 text: "SECRETwaiting".into(),
+                administrator: false,
             });
             send(TaskEvent::Approve {
                 text: "Click the SECRETcontrol button in /home/SECRETpath".into(),

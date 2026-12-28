@@ -129,8 +129,15 @@ pub async fn launch(authorized: Authorized) -> io::Result<()> {
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
     let folder = folder.or_else(std::env::home_dir);
-    tokio::task::spawn_blocking(move || on_sta(move || execute(&target, folder.as_deref())))
-        .await??
+    tokio::task::spawn_blocking(move || {
+        // What this process starts itself would get its administrator rights.
+        if highdive_core::was_elevated() {
+            highdive_core::open_unelevated(&target, folder.as_deref())
+        } else {
+            on_sta(move || execute(&target, folder.as_deref()))?
+        }
+    })
+    .await?
 }
 
 fn execute(target: &str, folder: Option<&Path>) -> io::Result<()> {

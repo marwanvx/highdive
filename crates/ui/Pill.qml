@@ -45,6 +45,9 @@ Item {
     signal settings
     signal quit
     signal carryOn
+    // Offered while the task waits for an administrator's window.
+    property bool restartable: false
+    signal restartElevated
     signal allow
     signal deny
 
@@ -58,6 +61,8 @@ Item {
     // "Held": the task goes on, but only once the user has done something.
     readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held", "Live"].includes(phase)
     readonly property bool voiced: phase === "Listening" || phase === "Speaking"
+    // The one button that stands in the body beside the state: carry on, or restart.
+    readonly property bool offered: phase === "Paused" || restartable && phase !== "Waiting"
     readonly property bool working: phase === "Thinking" || phase === "Acting"
     readonly property bool planned: current > 0 && current <= milestones.length
     property color tone: contrast ? "#ffe34d"
@@ -90,7 +95,7 @@ Item {
             : phase === "Listening" ? Math.max(170, spoken.implicitWidth + tall + 30) + (tooled ? tools.length * 34 : 0)
             : Math.max(busy ? 150 : 140, unnoted.implicitWidth + tall + 30
                 + (!tooled && phase === "Acting" && planned ? 9 * milestones.length + 15 : 0)
-                + (phase === "Paused" ? carry.implicitWidth + 4 : 0)
+                + (offered ? carry.implicitWidth + 4 : 0)
                 + (tooled ? tools.length * 34 : 0)))
     }
     readonly property real natural: wide(tooled)
@@ -487,7 +492,7 @@ Item {
                 readonly property bool noted: pill.note !== "" && ["Idle", "Thinking", "Acting", "Held"].includes(pill.phase)
                 x: pill.tall + 4; y: pill.tall / 2 - height / 2 - (seeing.visible ? 7 : 0)
                 width: Math.max(0, inside.span - pill.tall - 4
-                    - (pill.phase === "Paused" ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
+                    - (pill.offered ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
                     : pill.tooled ? pill.tools.length * 34 + 14
                     : marks.visible ? marks.implicitWidth + 26 : 16))
                 // Only its first line, so that a long message with line breaks still fits.
@@ -548,11 +553,11 @@ Item {
                 id: carry
                 x: inside.span - 9 - width - (pill.tooled ? pill.tools.length * 34 + 6 : 0)
                 y: (pill.tall - height) / 2
-                visible: pill.phase === "Paused"
-                label: pill.labels.carryOn
+                visible: pill.offered
+                label: (pill.restartable ? pill.labels.restartAdmin : pill.labels.carryOn) ?? ""
                 strong: true
                 reduced: pill.reduced
-                onClicked: pill.carryOn()
+                onClicked: pill.restartable ? pill.restartElevated() : pill.carryOn()
             }
 
             Row {

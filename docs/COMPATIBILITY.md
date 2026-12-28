@@ -30,7 +30,7 @@ CI on Windows Server 2025 runs whole tasks with a scripted model, not a real pro
 
 **Known limits:**
 
-- Highdive cannot act in an administrator window, on a permission prompt or on the lock screen, and waits until you leave it.
+- Highdive cannot act on a permission prompt or on the lock screen, and waits until you leave it. In an administrator window it waits too, unless you [restart it as administrator](USING.md#windows).
 - On Windows 10, a window that draws its own see-through parts gives no picture.
 - Approvals have [known gaps](SAFETY.md#known-gaps) on Windows too.
 ## Native X11

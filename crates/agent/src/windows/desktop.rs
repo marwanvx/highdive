@@ -102,8 +102,15 @@ pub(crate) struct WindowsDesktop {
     pub(crate) limit: Option<Limit>,
 }
 
-fn waiting(block: Block) -> &'static str {
-    match block {
+/// What to say while `block` lasts, and whether restarting as administrator would end it.
+fn waiting(block: Block, can_elevate: bool) -> (&'static str, bool) {
+    let text = match block {
+        Block::HigherRights if can_elevate => {
+            return (
+                "Waiting: the app in front runs as administrator, and Windows does not let Highdive control it. Do that step yourself, or press Restart as administrator on the bar, which ends this task. The task goes on when you switch to another window.",
+                true,
+            );
+        }
         Block::HigherRights => {
             "Waiting: the app in front runs as administrator, and Windows does not let Highdive control it. Do that step yourself, or close the app and start it again without administrator rights. The task goes on when you switch to another window."
         }
@@ -111,7 +118,8 @@ fn waiting(block: Block) -> &'static str {
             "Waiting: Windows is showing a permission prompt or another protected screen. Answer it and the task goes on."
         }
         Block::LockScreen => "Waiting: the screen is locked. Unlock it and the task goes on.",
-    }
+    };
+    (text, false)
 }
 
 impl WindowsDesktop {
@@ -120,7 +128,8 @@ impl WindowsDesktop {
     async fn unblocked(&self) {
         let mut wait = self.link.waiting();
         while let Some(block) = self.win32.blocked(self.win32.focused()) {
-            wait.tell(waiting(block));
+            let (text, administrator) = waiting(block, highdive_core::can_elevate());
+            wait.tell(text, administrator);
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }

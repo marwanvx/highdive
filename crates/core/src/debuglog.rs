@@ -165,7 +165,7 @@ fn of(task: u64, round: u32, ms: u64, event: &TaskEvent) -> Entry {
         },
         TaskEvent::Risky { .. } => told("risk_notice"),
         TaskEvent::Answer { .. } => told("answer"),
-        TaskEvent::Waiting { text } if text.is_empty() => told("waiting_over"),
+        TaskEvent::Waiting { text, .. } if text.is_empty() => told("waiting_over"),
         TaskEvent::Waiting { .. } => told("waiting"),
         TaskEvent::Approve { .. } => told("approval_asked"),
         TaskEvent::Annotate { .. } => told("drawing"),
