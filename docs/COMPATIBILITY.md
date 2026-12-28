@@ -1,6 +1,6 @@
 # Desktops and languages
 
-On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](../README.md#from-source). Windows is a [preview](#windows).
+On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](DEVELOPMENT.md#build-from-source). Windows is a [preview](#windows).
 
 ## Desktops
 
