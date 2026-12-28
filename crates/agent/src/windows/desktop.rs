@@ -489,7 +489,11 @@ impl Desktop for WindowsDesktop {
             identity.dialog = self.values.dialog(id).await;
             ctx.window = Some(identity);
         }
-        ctx.element = self.values.target(id, at).await;
+        // On the whole screen, as from the taskbar, the point can be on another program's window.
+        let under = at
+            .and_then(|(x, y)| self.win32.window_at(x as i32, y as i32))
+            .filter(|&under| self.win32.owner(under) != self.win32.owner(id));
+        ctx.element = self.values.target(under.unwrap_or(id), at).await;
         if self.context(at).await.window.map(|w| w.id) != Some(id) {
             return Context::default();
         }

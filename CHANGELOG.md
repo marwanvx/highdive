@@ -9,6 +9,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - **Stop** now closes a paused task instead of leaving the bar stuck on **Carry on**.
 - **Record problems** now says why a look or an action failed, and when Highdive ended normally.
 - Reading text in pictures now works with Tesseract's own language data, without Highdive's download, and the assistant is told when no language is installed.
+- With the desktop, the taskbar or a panel focused, a look now shows the whole screen instead of only that.
 
 ## [0.2.3] - 2026-12-27
 

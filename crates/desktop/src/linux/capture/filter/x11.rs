@@ -36,12 +36,23 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
             .map_err(io::Error::other)?
             .reply()
             .map_err(io::Error::other)?;
-        if node == tree.root {
+        // Nobody works in the desktop or a panel: the whole screen is shown, with only ours masked.
+        let shell = node != tree.root && shell_surface(conn, node)?;
+        if node == tree.root || shell {
             let root = conn
-                .get_geometry(node)
+                .get_geometry(tree.root)
                 .map_err(io::Error::other)?
                 .reply()
                 .map_err(io::Error::other)?;
+            if shell {
+                occluders.clear();
+                focused = Some(Rect {
+                    x: 0,
+                    y: 0,
+                    width: root.width.into(),
+                    height: root.height.into(),
+                });
+            }
             return Ok(Scene {
                 generation,
                 window: focus.into(),
@@ -156,6 +167,32 @@ pub(crate) fn compositor_runs(conn: &impl Connection, root: u32) -> io::Result<b
         .map_err(io::Error::other)?
         .owner;
     Ok(owner != 0)
+}
+
+fn shell_surface(conn: &impl Connection, id: u32) -> io::Result<bool> {
+    let atom = |name: &str| -> io::Result<u32> {
+        Ok(conn
+            .intern_atom(false, name.as_bytes())
+            .map_err(io::Error::other)?
+            .reply()
+            .map_err(io::Error::other)?
+            .atom)
+    };
+    let kind = atom("_NET_WM_WINDOW_TYPE")?;
+    let Ok(reply) = conn
+        .get_property(false, id, kind, AtomEnum::ATOM, 0, 8)
+        .map_err(io::Error::other)?
+        .reply()
+    else {
+        return Ok(false);
+    };
+    let shell = [
+        atom("_NET_WM_WINDOW_TYPE_DESKTOP")?,
+        atom("_NET_WM_WINDOW_TYPE_DOCK")?,
+    ];
+    Ok(reply
+        .value32()
+        .is_some_and(|mut kinds| kinds.any(|k| shell.contains(&k))))
 }
 
 fn pid_atom(conn: &impl Connection) -> io::Result<u32> {
@@ -577,6 +614,35 @@ mod tests {
         let model = scene.filter(&desktop.frame()).unwrap();
         assert!(has_colour(&model.bgr, GREEN));
         assert!(!has_colour(&model.bgr, YELLOW));
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb on PATH"]
+    fn a_focused_panel_or_desktop_gives_the_whole_screen_without_ours() {
+        let desktop = Desktop::start();
+        let _app = desktop.window(rect(100, 100, 300, 200), RED, false);
+        let panel = desktop.window(rect(0, 0, 640, 30), BLUE, false);
+        let atom = |name: &str| {
+            let cookie = desktop.conn.intern_atom(false, name.as_bytes()).unwrap();
+            cookie.reply().unwrap().atom
+        };
+        desktop
+            .conn
+            .change_property32(
+                xproto::PropMode::REPLACE,
+                panel,
+                atom("_NET_WM_WINDOW_TYPE"),
+                AtomEnum::ATOM,
+                &[atom("_NET_WM_WINDOW_TYPE_DOCK")],
+            )
+            .unwrap();
+        desktop.focus(panel);
+        let ours = rect(500, 400, 100, 50);
+        let scene = snapshot(&desktop.conn, 1, vec![ours]).unwrap();
+        assert_eq!(scene.focused, rect(0, 0, 640, 480));
+        assert_eq!((scene.overlays.as_slice(), scene.occluders.len()), (&[ours][..], 0));
+        let model = scene.filter(&desktop.frame()).unwrap();
+        assert!(has_colour(&model.bgr, RED) && has_colour(&model.bgr, BLUE));
     }
 
     #[test]

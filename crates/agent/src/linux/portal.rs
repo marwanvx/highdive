@@ -6,7 +6,7 @@ use crate::{
         uncovered, window,
     },
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
+    linux::elements::{field_toplevel, focused_elements, pointed_toplevel, operation, set_value, users_toplevel},
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},
@@ -850,7 +850,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             win.app = w.app;
         }
         if let Ok(tops) = self.scenes.toplevels().await
-            && let Some(top) = tops.iter().rev().find(|t| t.focused)
+            && let Some(top) = pointed_toplevel(&tops, at)
         {
             ctx.element = self.values.target(top, at).await;
         }

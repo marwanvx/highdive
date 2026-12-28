@@ -154,6 +154,8 @@ pub struct Layer {
     pub switchable: bool,
     /// Excluded from screen capture, so a picture shows what is behind it.
     pub hidden: bool,
+    /// The desktop or the taskbar.
+    pub shell: bool,
     pub click_through: bool,
     pub opacity: Opacity,
     pub reach: Reach,
@@ -288,8 +290,8 @@ pub fn popup(layer: &Layer, apps: &[u32]) -> bool {
     layer.owned || (!layer.switchable && apps.contains(&layer.pid))
 }
 
-/// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order,
-/// and `apps` the processes that make up its program. `there` asks the system whether a window takes the pointer
+/// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order
+/// (all other windows when it is the shell), and `apps` the processes that make up its program. `there` asks the system whether a window takes the pointer
 /// at a point, and `program` names a process's program.
 pub fn scene(
     generation: u64,
@@ -303,6 +305,26 @@ pub fn scene(
     let visible = shared(focused.rect, monitor).ok_or(Unseen::OffScreen)?;
     if focused.ours {
         return Err(Unseen::Own.into());
+    }
+    let whole = |overlays, occluders, shown| Scene {
+        generation,
+        window: focused.id,
+        transform: Transform {
+            logical: monitor,
+            rotation: Rotation::Upright,
+        },
+        focused: shown,
+        overlays,
+        occluders,
+        notifications: vec![],
+        passwords: vec![],
+        marks: vec![],
+    };
+    // Nobody works in the desktop or the taskbar: the whole screen is shown then, with only ours
+    // masked. What hides from capture is left out of the picture by Windows itself.
+    if focused.shell {
+        let ours = above.iter().filter(|l| l.ours).map(|l| l.rect).collect();
+        return Ok(whole(ours, vec![], monitor));
     }
     if focused.hidden {
         return Err(Unseen::Hidden.into());
@@ -343,20 +365,7 @@ pub fn scene(
         let worst = culprits.iter().max().map_or(0, |&(_, pid)| pid);
         return Err(Unseen::Covered(program(worst)).into());
     }
-    Ok(Scene {
-        generation,
-        window: focused.id,
-        transform: Transform {
-            logical: monitor,
-            rotation: Rotation::Upright,
-        },
-        focused: focused.rect,
-        overlays,
-        occluders,
-        notifications: vec![],
-        passwords: vec![],
-        marks: vec![],
-    })
+    Ok(whole(overlays, occluders, focused.rect))
 }
 
 #[cfg(test)]
@@ -559,6 +568,24 @@ mod tests {
             &[rect(0, 0, 1, 1)],
         );
         assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 4, 9, 9, 9, 9]);
+    }
+
+    #[test]
+    fn the_desktop_and_the_taskbar_give_the_whole_screen_without_ours() {
+        let monitor = rect(0, 0, 1000, 800);
+        let taskbar = Layer {
+            shell: true,
+            ..layer(rect(0, 760, 1000, 40), 1)
+        };
+        let app = layer(rect(100, 100, 600, 500), 2);
+        let ours = Layer {
+            ours: true,
+            ..layer(rect(300, 10, 100, 40), 3)
+        };
+        let scene = seen(taskbar, &[app, ours], monitor).unwrap();
+        assert_eq!(scene.focused, monitor);
+        assert_eq!(scene.overlays, [ours.rect]);
+        assert!(scene.occluders.is_empty());
     }
 
     #[test]

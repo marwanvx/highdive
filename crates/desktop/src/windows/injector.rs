@@ -122,7 +122,8 @@ fn belongs(desktop: &Win32, window: u64, x: i32, y: i32) -> bool {
             GetWindowThreadProcessId(w, Some(&mut pid));
             pid
         };
-        GetAncestor(there, GA_ROOTOWNER) == GetAncestor(hwnd(window), GA_ROOTOWNER)
+        desktop.is_shell(window)
+            || GetAncestor(there, GA_ROOTOWNER) == GetAncestor(hwnd(window), GA_ROOTOWNER)
             || program(there) == program(hwnd(window))
     }
 }

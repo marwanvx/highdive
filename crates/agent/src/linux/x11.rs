@@ -3,7 +3,7 @@ use crate::serve::Link;
 use crate::{
     desktop::{Desktop, Screens, Trail, View, drawing, focus_id, pixels, pointing, uncovered},
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
+    linux::elements::{field_toplevel, focused_elements, pointed_toplevel, operation, set_value, users_toplevel},
 };
 use highdive_core::{
     action::{Authorized, Context},
@@ -384,7 +384,7 @@ impl Desktop for X11Desktop {
             win.app = w.app;
         }
         if let Ok(tops) = self.x11.toplevels()
-            && let Some(top) = tops.iter().rev().find(|t| t.focused)
+            && let Some(top) = pointed_toplevel(&tops, at)
         {
             ctx.element = self.values.target(top, at).await;
         }
