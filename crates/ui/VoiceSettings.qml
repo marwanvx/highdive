@@ -220,8 +220,6 @@ Column {
         // Windows has voices of its own: the page about replies says when one is missing.
         if (!row.voice.published && Qt.platform.os !== "windows")
             notes.push(qsTr("There is no voice for %1 yet, so replies stay on screen.").arg(row.name))
-        if (!row.ocr.installed && !row.ocr.pinned)
-            notes.push(qsTr("To read %1 text on screen, install its Tesseract data with your system packages.").arg(row.name))
         if (!row.reflexes)
             notes.push(qsTr("While it works, say stop, cancel, yes and no in English."))
         return notes
@@ -627,18 +625,6 @@ Column {
             hint: qsTr("What you speak, and what it reads aloud.")
             value: root.languageTitle
             onOpened: root.controller.go("languages")
-        }
-
-        DownloadRow {
-            visible: !!root.languageRow && root.languageRow.ocr.pinned && !root.languageRow.ocr.installed
-            name: qsTr("Reading %1 on screen").arg(root.languageRow ? root.languageRow.name : "")
-            why: qsTr("For apps that only show pictures of text")
-            bytes: root.languageRow ? root.languageRow.ocr.bytes : 0
-            size: root.controller.sizeText(bytes)
-            command: ["ocr", "download", root.languageInfo.language]
-            jobs: root.jobs
-            onStart: command => root.startDownload(command)
-            onCancel: command => root.cancelDownload(command)
         }
     }
 

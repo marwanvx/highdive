@@ -31,11 +31,6 @@ QtObject {
             } else if (state === "listening") {
                 daemon.push(true)
                 daemon.level(60)
-                daemon.partial("Öffne die Datei von gestern…")
-            } else if (state === "listening-long") {
-                daemon.push(true)
-                daemon.level(100)
-                daemon.partial("Please open the spreadsheet with last month's numbers, fix the total in the third column and then send it to Zoë")
             } else if (state === "reply-mixed") {
                 daemon.status("€. The total is now 1 234,50 مرحبا and it is saved.\nتم حفظ الملف Report 2026.docx الآن.\n📝 12 apps, שלום עולם.", "done")
             } else if (state === "drawing") {

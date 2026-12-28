@@ -35,7 +35,9 @@ pub struct Supervisor(
 #[derive(Debug, Default)]
 struct Look {
     wanted: Option<Instant>,
-    picture: Option<(Instant, Arc<Vec<u8>>)>,
+    picture: Option<(Instant, u64, Arc<Vec<u8>>)>,
+    /// Pictures published so far; each one's number.
+    count: u64,
 }
 
 /// How long after a request a view is still wanted, and how old a given one may be.
@@ -70,18 +72,27 @@ impl Supervisor {
         self.look().wanted.is_some_and(|at| at.elapsed() < LOOKING)
     }
 
-    /// A JPEG of what a provider would be shown: already filtered.
-    pub fn viewed(&self, jpeg: Vec<u8>) {
-        self.look().picture = Some((Instant::now(), Arc::new(jpeg)));
+    /// A JPEG of what a provider would be shown: already filtered. Gives its number, by which a
+    /// position on it is found again.
+    pub fn viewed(&self, jpeg: Vec<u8>) -> u64 {
+        let mut look = self.look();
+        look.count += 1;
+        let count = look.count;
+        look.picture = Some((Instant::now(), count, Arc::new(jpeg)));
+        count
     }
 
-    pub fn view(&self) -> Option<Arc<Vec<u8>>> {
+    pub fn views(&self) -> u64 {
+        self.look().count
+    }
+
+    pub fn view(&self) -> Option<(u64, Arc<Vec<u8>>)> {
         let look = self.look();
         let fresh = look
             .picture
             .as_ref()
-            .filter(|(at, _)| at.elapsed() < LOOKING);
-        fresh.map(|(_, jpeg)| jpeg.clone())
+            .filter(|(at, ..)| at.elapsed() < LOOKING);
+        fresh.map(|(_, number, jpeg)| (*number, jpeg.clone()))
     }
 
     fn change(&self, from: State, to: State) {

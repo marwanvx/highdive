@@ -162,13 +162,19 @@ enum Request {
     /// A live model's `act`: `do` steps the daemon replays with no model (see `door`).
     Do {
         steps: Vec<serde_json::Value>,
+        /// The picture that positions in the steps are on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<u64>,
     },
     /// A live model's `task`: as `ask`, but its words are never read as a stop or an answer.
     Live {
         request: String,
     },
-    /// The filtered view of the focused window as JPEG, at most once a second.
-    View {},
+    /// The filtered view of the focused window as JPEG, at most once a second unless `fresh`.
+    View {
+        #[serde(default)]
+        fresh: bool,
+    },
     Record {
         timeline: Timeline,
     },
@@ -235,7 +241,8 @@ pub(crate) async fn serve(
         foreground: tokio::sync::Mutex::new(()),
         prompt: Mutex::new(None),
         click_only: AtomicBool::new(false),
-        viewed: Mutex::new(None),
+        viewed: tokio::sync::Mutex::new(None),
+        paused: AtomicBool::new(false),
         speech,
     });
     let history = Arc::new(Mutex::new(History::default()));
@@ -335,7 +342,7 @@ async fn handle(
                     }
                 }
             }
-            Ok(Request::Do { steps }) => match door::check(&steps) {
+            Ok(Request::Do { steps, view }) => match door::check(&steps, view) {
                 // Queued, it would land on whatever is on screen minutes later.
                 Ok(_) if events.running.load(Ordering::SeqCst) > 0 => door::BUSY_ACT,
                 Ok(args) => {
@@ -381,9 +388,9 @@ async fn handle(
                     continue;
                 }
             }
-            Ok(Request::View {}) => {
-                let picture = events.view(&jobs).await;
-                door::write_picture(&mut writer, picture.as_deref().map(Vec::as_slice)).await?;
+            Ok(Request::View { fresh }) => {
+                let picture = events.view(&jobs, fresh).await;
+                door::write_picture(&mut writer, picture).await?;
                 continue;
             }
             Ok(Request::Composing { open }) => {
@@ -587,9 +594,6 @@ pub enum VoiceEvent {
     Level {
         percent: u8,
     },
-    Partial {
-        text: String,
-    },
     Speaking {
         active: bool,
     },
@@ -616,7 +620,8 @@ pub enum VoiceEvent {
     },
     /// What the agent is doing, for the bar. `state` is working, done, paused, stopped, failed or
     /// question; `answer` carries the agent's words while its task goes on, and `waiting` what the
-    /// task waits for the user to do (empty once that is over).
+    /// task waits for the user to do (empty once that is over). `administrator` is a wait that
+    /// restarting Highdive as administrator would end.
     Status {
         state: String,
         text: String,
@@ -713,7 +718,9 @@ struct VoiceBus {
     /// The open prompt came from a live model's request: see `From`.
     click_only: AtomicBool,
     /// When the last picture was given out.
-    viewed: Mutex<Option<std::time::Instant>>,
+    viewed: tokio::sync::Mutex<Option<std::time::Instant>>,
+    /// The bar was last told that a task is paused.
+    paused: AtomicBool,
 }
 
 /// Requests in flight: the running task plus one waiting behind it. More are refused, so
@@ -871,6 +878,13 @@ impl VoiceBus {
         // so it never waits for the count.
         if !pause {
             self.supervisor.stop();
+            // A paused task has already ended, so nothing else would take it off the bar.
+            if self.paused.swap(false, Ordering::SeqCst) && !acting {
+                let _ = self.tx.send(VoiceEvent::Status {
+                    state: "stopped".into(),
+                    text: String::new(),
+                });
+            }
         } else if acting {
             self.supervisor.pause();
         }
@@ -1167,7 +1181,12 @@ impl VoiceBus {
             TaskEvent::Call { text } | TaskEvent::Risky { text } => ("working", text.clone()),
             TaskEvent::Progress { .. } | TaskEvent::Result { .. } => return,
             TaskEvent::Answer { text } => ("answer", text.clone()),
-            TaskEvent::Waiting { text } => ("waiting", text.clone()),
+            // The bar offers its "Restart as administrator" button on this one.
+            TaskEvent::Waiting {
+                text,
+                administrator: true,
+            } => ("administrator", text.clone()),
+            TaskEvent::Waiting { text, .. } => ("waiting", text.clone()),
             TaskEvent::Approve { text, .. } => ("question", format!("Allow? {text}")),
             TaskEvent::End(e) => match (e.kind, e.succeeded()) {
                 (Asked, _) => ("question", e.text.clone()),
@@ -1183,6 +1202,7 @@ impl VoiceBus {
                 _ => ("failed", e.text.clone()),
             },
         };
+        self.paused.store(state == "paused", Ordering::SeqCst);
         let _ = self.tx.send(VoiceEvent::Status {
             state: state.into(),
             text: clip(&text),
@@ -1219,7 +1239,6 @@ impl VoiceBus {
                     | VoiceEvent::TalkTimedOut
                     | VoiceEvent::Push { .. }
                     | VoiceEvent::Live { .. }
-                    | VoiceEvent::Partial { .. }
                     | VoiceEvent::Level { percent: 0..=100 }
             ) {
                 break;
@@ -1851,7 +1870,8 @@ mod tests {
             foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
             click_only: AtomicBool::new(false),
-            viewed: Mutex::new(None),
+            viewed: tokio::sync::Mutex::new(None),
+            paused: AtomicBool::new(false),
             speech: None,
         };
         let mut bar = bus.tx.subscribe();
@@ -1900,9 +1920,34 @@ mod tests {
             foreground: tokio::sync::Mutex::new(()),
             prompt: Mutex::new(None),
             click_only: AtomicBool::new(false),
-            viewed: Mutex::new(None),
+            viewed: tokio::sync::Mutex::new(None),
+            paused: AtomicBool::new(false),
             speech: None,
         })
+    }
+
+    #[tokio::test]
+    async fn stop_takes_a_paused_task_off_the_bar_and_says_nothing_otherwise() {
+        let events = bus();
+        let mut bar = events.tx.subscribe();
+        events.show(&TaskEvent::End(Ended {
+            kind: crate::task::EndKind::Paused,
+            text: "Paused. Say continue.".into(),
+            success: false,
+        }));
+        assert!(matches!(
+            bar.try_recv(),
+            Ok(VoiceEvent::Status { state, .. }) if state == "paused"
+        ));
+        events.halt(true);
+        assert!(bar.try_recv().is_err(), "a pause changes nothing");
+        assert_eq!(events.halt(false), IDLE);
+        assert!(matches!(
+            bar.try_recv(),
+            Ok(VoiceEvent::Status { state, .. }) if state == "stopped"
+        ));
+        events.halt(false);
+        assert!(bar.try_recv().is_err(), "a reply on screen stays");
     }
 
     #[tokio::test]
@@ -2347,6 +2392,7 @@ mod tests {
             r#"[{"op":"check","target":"~/.ssh/id"}]"#.into(),
             r#"[{"op":"script","code":"1"}]"#.into(),
             r#"[{"op":"click","at":{"x":1,"y":2}}]"#.into(),
+            // A position needs the picture it is on, both numbers, and no name beside it.
             r#"[{"op":"click","x":1,"y":2}]"#.into(),
         ] {
             let line = format!("{{\"command\":\"do\",\"steps\":{steps}}}\n");
@@ -2355,6 +2401,17 @@ mod tests {
                 serde_json::from_slice(&read_line(&mut client).await.unwrap()).unwrap();
             assert!(matches!(end, TaskEvent::End(e) if !e.success), "{steps}");
         }
+        for steps in [
+            r#"[{"op":"click","x":1001,"y":2}]"#,
+            r#"[{"op":"click","x":1}]"#,
+            r#"[{"op":"click","x":1,"y":2,"element":"Save"}]"#,
+            r#"[{"op":"set","x":1,"y":2,"number":1}]"#,
+        ] {
+            assert!(door::check(&serde_json::from_str::<Vec<_>>(steps).unwrap(), Some(1)).is_err());
+        }
+        let steps = r#"[{"op":"click","x":500,"y":0},{"op":"scroll","x":1,"y":1000}]"#;
+        let args = door::check(&serde_json::from_str::<Vec<_>>(steps).unwrap(), Some(7)).unwrap();
+        assert!(args.contains(r#""view":7"#), "{args}");
         assert!(worker.try_recv().is_err());
         events.running.fetch_add(1, Ordering::SeqCst);
         let line = format!("{{\"command\":\"do\",\"steps\":[{wait}]}}\n");
@@ -2367,14 +2424,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_view_is_given_at_most_once_a_second() {
+    async fn a_view_is_taken_at_most_once_a_second_and_asked_again_it_is_the_same() {
         let events = bus();
         let (jobs, mut worker) = mpsc::unbounded_channel();
         events.running.fetch_add(1, Ordering::SeqCst);
-        events.supervisor.viewed(vec![1, 2, 3]);
-        assert_eq!(events.view(&jobs).await.as_deref(), Some(&vec![1, 2, 3]));
-        assert!(events.view(&jobs).await.is_none());
+        let number = events.supervisor.viewed(vec![1, 2, 3]);
+        let first = events.view(&jobs, false).await.unwrap();
+        assert_eq!(
+            (first.0, first.1.as_slice()),
+            (number, [1, 2, 3].as_slice())
+        );
+        // The video has just taken its picture: a look still gets it.
+        events.supervisor.viewed(vec![4]);
+        let again = events.view(&jobs, false).await.expect("the recent picture");
+        assert_eq!(again.1.as_slice(), [4]);
+        // After an action only a new one will do, and a running task takes none here.
+        assert!(events.view(&jobs, true).await.is_none());
         assert!(worker.try_recv().is_err());
+        // Idle, a new one is asked for at once.
+        events.running.store(0, Ordering::SeqCst);
+        let after = tokio::spawn({
+            let events = events.clone();
+            async move { events.view(&jobs, true).await }
+        });
+        let job = worker.recv().await.unwrap();
+        assert_eq!(job.kind, JobKind::View);
+        events.supervisor.viewed(vec![5]);
+        let done = Ended {
+            kind: crate::task::EndKind::Done,
+            text: String::new(),
+            success: true,
+        };
+        job.events.send(TaskEvent::End(done)).unwrap();
+        assert_eq!(after.await.unwrap().unwrap().1.as_slice(), [5]);
     }
 
     #[tokio::test]

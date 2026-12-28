@@ -3,15 +3,20 @@
 //! (see docs/architecture/voice.md).
 use serde_json::Value;
 
+pub mod bidi;
 pub mod devices;
 pub mod echo;
 pub mod gemini;
 pub mod openai;
 pub mod prompt;
+pub mod rtc;
+#[cfg(test)]
+mod rtc_tests;
 pub mod session;
 pub mod socket;
 #[cfg(test)]
 mod tests;
+pub mod video;
 #[cfg(test)]
 mod wire_tests;
 
@@ -26,11 +31,21 @@ pub struct Call {
 /// What the session tells the model, apart from its audio.
 #[derive(Debug, PartialEq)]
 pub enum Command {
+    /// The next frame of video.
     Picture(Vec<u8>),
+    /// A full picture and words about it as a message of its own, for a model that takes one
+    /// ([`Protocol::stills`]). With `silent` the model does not answer it.
+    Show {
+        jpeg: Option<Vec<u8>>,
+        text: String,
+        silent: bool,
+    },
     Result {
         call: Call,
         ok: bool,
         text: String,
+        /// A [`Command::Show`] follows, which is what the model should answer.
+        shows: bool,
     },
     /// An update about a task: `speak` asks the model to say it, else it only knows.
     News {
@@ -57,6 +72,10 @@ pub enum Event {
     Delegated(String),
     /// What the maker's usage counts come to so far in this session, in nano-USD.
     Cost(u64),
+    /// The model's turn ended with nothing in it, though an answer was due.
+    Lost,
+    /// The screen cannot be shown to it after all, and why; the talk goes on with sound.
+    Blind(String),
 }
 
 /// One frame from the server, decoded.
@@ -90,12 +109,20 @@ impl Failure {
     /// The sentence for the user.
     pub fn sentence(self, maker: &str) -> String {
         match self {
-            Self::Key => format!("{maker} rejected the key. Check it under Model in Settings."),
+            Self::Key => format!(
+                "{maker} rejected the key. Paste a new one in Settings, under Live conversation."
+            ),
             Self::Credit => {
-                format!("The {maker} account has no credit or reached its spending limit.")
+                format!(
+                    "The {maker} account has no credit or reached its spending limit. Add credit with {maker}."
+                )
             }
-            Self::Model => format!("This live model is not available to your {maker} account."),
-            Self::Region => format!("{maker} does not offer live conversation in your country."),
+            Self::Model => format!(
+                "This live model is not available to your {maker} account. Choose another one."
+            ),
+            Self::Region => format!(
+                "{maker} does not offer live conversation in your country. Choose another company's model."
+            ),
             Self::Limit => format!("{maker}'s usage limit is reached. Try again later."),
             Self::Busy => format!("{maker} is not available right now. Try again."),
             Self::Network => format!("No connection to {maker}. Check your network."),
@@ -186,6 +213,10 @@ pub trait Protocol: Send {
     fn pictures(&self) -> bool {
         true
     }
+    /// Whether it takes [`Command::Show`].
+    fn stills(&self) -> bool {
+        false
+    }
     /// Whether an update can reach the model outside a tool result.
     fn takes_news(&self) -> bool {
         true
@@ -233,6 +264,23 @@ pub(crate) fn pcm_from(data: &str) -> Vec<i16> {
         .collect()
 }
 
+/// Connect to the model of a setting. GPT-Live sees the screen only over WebRTC
+/// ([`rtc`]); everything else goes over [`socket`].
+pub fn open(
+    model: &highdive_core::live::Model,
+    key: String,
+    setup: Setup,
+    screen: bool,
+    base: Option<&str>,
+) -> session::Link {
+    if screen && model.screen && model.delegates() {
+        let gpt = openai::GptLive::new(model.id, key, setup, base);
+        rtc::open(gpt, video::fetch)
+    } else {
+        socket::open(protocol(model, key, setup, base))
+    }
+}
+
 /// The model of a setting, ready to connect with `key`. `base` replaces the maker's address in
 /// tests, and only with a made-up key.
 pub fn protocol(
@@ -243,6 +291,8 @@ pub fn protocol(
 ) -> Box<dyn Protocol> {
     if model.provider == "openai" {
         Box::new(openai::GptLive::new(model.id, key, setup, base))
+    } else if model.id == "gemini-4-live" {
+        Box::new(bidi::GeminiBidi::new(model.id, key, setup, base))
     } else {
         Box::new(gemini::Gemini::new(model.id, key, setup, base))
     }

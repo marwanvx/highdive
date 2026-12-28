@@ -575,7 +575,7 @@ fn provider_specific_requests_follow_the_vendor_formats() {
     assert_eq!(b[1].to_string().matches("Image attached (").count(), 1);
 }
 
-async fn thinking_bodies(engine: &str, model: &str, base: &str, speed: Speed) -> Vec<Value> {
+async fn thinking_bodies(engine: &str, model: &str, base: &str, thinking: Thinking) -> Vec<Value> {
     let all = providers();
     let p = all.iter().find(|p| p.engine == engine).unwrap();
     let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
@@ -586,7 +586,7 @@ async fn thinking_bodies(engine: &str, model: &str, base: &str, speed: Speed) ->
     };
     let mut keyed =
         Keyed::with_transport(&consent, Key::new(SECRET), "Use the tools.", http.clone()).unwrap();
-    keyed.set_speed(speed);
+    keyed.set_thinking(thinking);
     stream(&mut keyed, Input::Request("hi".into()))
         .await
         .unwrap();
@@ -595,79 +595,98 @@ async fn thinking_bodies(engine: &str, model: &str, base: &str, speed: Speed) ->
     http.bodies()
 }
 
-/// `field` of every faster body is `want` (null: not sent), and smarter never sends it.
-async fn assert_thinking(engine: &str, model: &str, base: &str, field: &str, want: Value) {
-    for body in thinking_bodies(engine, model, base, Speed::Faster).await {
-        assert_eq!(body[field], want, "{engine} {model} {field}");
-    }
-    for body in thinking_bodies(engine, model, base, Speed::Smarter).await {
-        assert!(body.get(field).is_none(), "{engine} {model} {field}");
+/// `field` of every body is `want` of the level's name; None: not sent at any level.
+async fn assert_thinking(
+    engine: &str,
+    model: &str,
+    base: &str,
+    field: &str,
+    want: Option<fn(&str) -> Value>,
+) {
+    for level in Thinking::ALL {
+        for body in thinking_bodies(engine, model, base, level).await {
+            let sent = body.get(field).cloned();
+            assert_eq!(
+                sent,
+                want.map(|want| want(level.name())),
+                "{engine} {model} {field}"
+            );
+        }
     }
 }
 
 #[tokio::test]
-async fn openai_requests_carry_the_least_effort_the_model_accepts() {
-    for (model, want) in [
-        ("gpt-6.2-sol", json!({"effort": "low"})),
-        ("gpt-6-luna", json!({"effort": "none"})),
-        ("gpt-4.1", Value::Null),
-    ] {
-        assert_thinking("openai", model, "", "reasoning", want).await;
-    }
-}
-
-#[tokio::test]
-async fn anthropic_requests_lower_effort_and_thinking_where_accepted() {
-    let low = json!({"effort": "low"});
-    for (model, effort, thinking) in [
+async fn requests_carry_the_chosen_level_where_the_model_takes_one() {
+    let effort: fn(&str) -> Value = |level| json!({"effort": level});
+    let google: fn(&str) -> Value = |level| json!({"thinkingConfig": {"thinkingLevel": level}});
+    for (engine, model, field, want) in [
+        ("openai", "gpt-6.2-sol", "reasoning", Some(effort)),
+        ("openai", "gpt-6-luna", "reasoning", Some(effort)),
+        ("openai", "gpt-4.1", "reasoning", None),
         (
+            "anthropic",
             "claude-sonnet-5-5",
-            low.clone(),
-            json!({"type": "between_tools"}),
+            "output_config",
+            Some(effort),
         ),
-        ("claude-haiku-5-5", low.clone(), json!({"type": "disabled"})),
-        ("claude-opus-5-6", low, Value::Null),
-        ("claude-haiku-4-5", Value::Null, Value::Null),
+        // Thinking is never turned off.
+        ("anthropic", "claude-sonnet-5-5", "thinking", None),
+        ("anthropic", "claude-haiku-4-5", "output_config", None),
+        (
+            "gemini",
+            "gemini-3.5-flash-lite",
+            "generationConfig",
+            Some(google),
+        ),
+        ("gemini", "gemini-2.5-flash", "generationConfig", None),
     ] {
-        assert_thinking("anthropic", model, "", "output_config", effort).await;
-        assert_thinking("anthropic", model, "", "thinking", thinking).await;
-    }
-}
-
-#[tokio::test]
-async fn gemini_requests_carry_the_lowest_level_the_model_accepts() {
-    let level = |l: &str| json!({"thinkingConfig": {"thinkingLevel": l}});
-    for (model, want) in [
-        ("gemini-3.8-flash", level("low")),
-        ("gemini-3.5-flash-lite", level("minimal")),
-        ("gemini-2.5-flash", Value::Null),
-    ] {
-        assert_thinking("gemini", model, "", "generationConfig", want).await;
+        assert_thinking(engine, model, "", field, want).await;
     }
 }
 
 #[tokio::test]
 async fn only_known_compatible_endpoints_get_a_thinking_field() {
-    let low = json!("low");
-    for (base, want) in [
-        ("https://api.deepseek.com", low.clone()),
-        ("https://api.deepseek.com/v1/", low),
-        ("https://api.deepseek.com.example/v1", Value::Null),
-        ("https://llm.example/v1", Value::Null),
-    ] {
-        assert_thinking(
-            "compatible",
+    // DeepSeek has no medium.
+    let deepseek: fn(&str) -> Value = |level| match level {
+        "low" => json!("low"),
+        _ => json!("high"),
+    };
+    let effort: fn(&str) -> Value = |level| json!({"effort": level});
+    let router = "https://openrouter.ai/api/v1";
+    for (model, base, field, want) in [
+        (
             "deepseek-flash",
-            base,
+            "https://api.deepseek.com",
             "reasoning_effort",
-            want,
-        )
-        .await;
+            Some(deepseek),
+        ),
+        (
+            "deepseek-flash",
+            "https://api.deepseek.com/v1/",
+            "reasoning_effort",
+            Some(deepseek),
+        ),
+        (
+            "deepseek-flash",
+            "https://api.deepseek.com.example/v1",
+            "reasoning_effort",
+            None,
+        ),
+        (
+            "deepseek-flash",
+            "https://llm.example/v1",
+            "reasoning_effort",
+            None,
+        ),
+        ("openai/gpt-6.2-sol", router, "reasoning", Some(effort)),
+        ("unknown/model", router, "reasoning", None),
+    ] {
+        assert_thinking("compatible", model, base, field, want).await;
     }
     // A turn in which the model did not think still carries the field.
     let base = "https://api.deepseek.com";
-    for speed in [Speed::Faster, Speed::Smarter] {
-        let bodies = thinking_bodies("compatible", "deepseek-flash", base, speed).await;
+    for level in Thinking::ALL {
+        let bodies = thinking_bodies("compatible", "deepseek-flash", base, level).await;
         assert_eq!(bodies[1]["messages"][2]["reasoning_content"], "");
     }
 }
@@ -1801,7 +1820,7 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
             .request(
                 catalogue(),
                 &[Msg::User("observe".into(), view)],
-                Speed::Smarter,
+                Thinking::High,
             )
             .body;
         let mut found = vec![];
@@ -1816,7 +1835,7 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
 fn only_claude_through_openrouter_gets_a_cache_mark() {
     let request = |model: &str, base: &str| {
         let chat = compat::Chat::new(model, None, "rules", base).unwrap();
-        chat.request(catalogue(), &[], Speed::Smarter)
+        chat.request(catalogue(), &[], Thinking::High)
     };
     let session = |r: &Request| r.headers.iter().any(|(name, _)| *name == "x-session-id");
     let router = "https://openrouter.ai/api/v1";
@@ -2034,7 +2053,7 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         }
         let body = state
             .wire
-            .request(catalogue(), &state.history, Speed::Smarter)
+            .request(catalogue(), &state.history, Thinking::High)
             .body
             .to_string();
         let pixels = |n| base64(&frame(n).url().unwrap()).to_owned();
@@ -2047,7 +2066,7 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         let other = other.state.lock().unwrap();
         let fresh = other
             .wire
-            .request(catalogue(), &other.history, Speed::Smarter)
+            .request(catalogue(), &other.history, Thinking::High)
             .body;
         assert!(!fresh.to_string().contains(FACT), "{}", p.engine);
     }

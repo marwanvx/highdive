@@ -36,11 +36,11 @@ mod doctor;
 #[cfg(any(target_os = "linux", windows))]
 pub use config::{
     Approvals, LiveSettings, MAX_INSTRUCTIONS, POINTER_SPEEDS, Personal, ProviderConsent,
-    RequestSettings, Speed, VoiceSettings, WHISPER_SIZES, change_settings, change_subtitle_style,
-    codex_consent, daily_spend_cap_cents, debug_log_on, double_escape, engine_name, is_loopback,
-    live_settings, personal_settings, phrases, plan_audio_models, provider_consent, put_in_place,
-    reply_place, request_settings, settings_json, sign_in_to_codex, subtitle_style, tiers,
-    voice_settings, while_held,
+    RequestSettings, Thinking, VoiceSettings, WHISPER_SIZES, change_settings,
+    change_subtitle_style, codex_consent, daily_spend_cap_cents, debug_log_on, double_escape,
+    engine_name, is_loopback, live_settings, personal_settings, phrases, plan_audio_models,
+    provider_consent, put_in_place, reply_place, request_settings, settings_json, sign_in_to_codex,
+    subtitle_style, voice_settings, while_held,
 };
 #[cfg(any(target_os = "linux", windows))]
 pub use doctor::doctor;
@@ -59,7 +59,11 @@ pub use control::{
     task_at, timing,
 };
 #[cfg(windows)]
-pub use windows::{job::end_with_highdive, security::elevated};
+pub use windows::{
+    job::{end_with_highdive, start_apart},
+    security::{can_elevate, elevated, was_elevated},
+    shell::{open_unelevated, run_elevated},
+};
 pub mod action;
 pub mod appearance;
 #[cfg(any(target_os = "linux", windows))]

@@ -205,7 +205,7 @@ async fn thread_registers_only_the_catalogue_and_is_reused() {
         "one"
     );
     // The tier is read per turn: the warm thread is kept and the next turn thinks harder.
-    codex.set_speed(crate::Speed::Smarter);
+    codex.set_thinking(crate::Thinking::High);
     assert_eq!(codex.run("again", None, &mut host).await.unwrap(), "two");
     drop(codex);
     server.await.unwrap();
@@ -489,17 +489,27 @@ async fn stop_ends_a_turn_the_model_never_answers_and_the_thread_stays_usable() 
 
 #[tokio::test(start_paused = true)]
 async fn a_silent_model_is_asked_once_more_and_then_given_up_on() {
-    struct Plain;
+    #[derive(Default)]
+    struct Plain(Vec<crate::task::Phase>);
     impl ToolHost for Plain {
+        fn progress(&mut self, phase: crate::task::Phase) {
+            self.0.push(phase);
+        }
         async fn call(&mut self, _: &str, _: Value) -> super::super::ToolOutput {
             unreachable!()
         }
     }
     let (mut codex, server) = session(include_str!("transcripts/silent_turn.jsonl")).await;
-    let reply = codex.run("scroll down", None, &mut Plain).await;
+    let mut host = Plain::default();
+    let reply = codex.run("scroll down", None, &mut host).await;
     assert_eq!(reply.unwrap(), "two", "the second try answered");
+    assert!(
+        host.0.contains(&crate::task::Phase::NoAnswer),
+        "{:?}",
+        host.0
+    );
     let error = codex
-        .run("scroll down", None, &mut Plain)
+        .run("scroll down", None, &mut Plain::default())
         .await
         .unwrap_err();
     assert!(error.to_string().contains("did not answer"), "{error}");

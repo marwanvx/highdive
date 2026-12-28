@@ -11,11 +11,11 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 | Key | Default | Values and effect |
 |---|---|---|
 | `engine` | `""` | A [provider](#providers). Empty sends nothing. |
-| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. |
+| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. Settings does not take a model of [live conversation](#voice) here. |
 | `base_url` | `""` | Your own server only. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
 | `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
 | `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, `/usr/local/bin`, then the copy inside the ChatGPT app (on Windows, the folders of npm, Codex's installer and the Codex app instead). |
-| `speed` | `"faster"` | `faster` or `smarter` (how much the model reasons). |
+| `thinking` | `"low"` | `low`, `medium` or `high`: how long the model thinks before each step. Settings shows it for models that let it be chosen. The older `speed` still loads: `faster` is `low`, `smarter` is `high`. |
 | `daily_spend_cap_cents` | `-1` | Daily limit for API use, in US cents, per UTC day. `-1` is no limit; `0` allows no paid request. |
 
 What a daily limit covers:
@@ -57,7 +57,7 @@ What a daily limit covers:
 | `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `update_automatically` | `true` | Look for a new release once a day and download it. You choose when to install it. A copy built from source never updates itself. |
-| `pointer_speed` | `"instant"` | `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). |
+| `pointer_speed` | `"instant"` | How long Highdive's arrow takes to travel: `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). The real pointer always goes straight to its target, so no action is slower. |
 | `debug_log` | `false` | Write what happened, without any content, to a file in the state folder. See [Privacy](PRIVACY.md#debug-log). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
@@ -67,7 +67,7 @@ What a daily limit covers:
 | Key | Default | Values and effect |
 |---|---|---|
 | `voice_model` | `""` | `""` (off), `gguf` (the model in `gguf_model`), `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). `tiny`, `small` and `medium` still load, but the engine they named is gone: the microphone does not start until you choose a model again. |
-| `voice_language` | `""` | Language for recognition, screen text, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
+| `voice_language` | `""` | Language for recognition, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
 | `gguf_model` | `""` | Absolute path of the `.gguf` speech model that `voice_model = "gguf"` runs. |
 | `voice_activation` | `"hands-free"` | No effect. `hands-free` or `push-to-talk` are accepted so that older files load. |
@@ -78,8 +78,8 @@ Live conversation:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `live_model` | `""` | `""` (off), `gemini-live-1`, `gpt-live-1.2` or `gemini-live-duplex-1`. It uses the Gemini or OpenAI key saved under Model, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
-| `live_screen` | `false` | Show the model the focused window while talking (Gemini models only). |
+| `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2` or `gemini-live-duplex-1`. It uses the Gemini or OpenAI key saved for that provider, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
+| `live_screen` | `false` | `true` shows a model that can see the focused window while talking. **Turn on** in Settings sets it to `true` unless you switch it off there. For GPT-Live, Highdive downloads Cisco's [video library](USING.md#live-conversation) by itself. |
 
 `highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.
 
@@ -87,8 +87,8 @@ Live conversation:
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `subtitle_color` | `"#f5f8ff"` | Colour of replies on the screen, `#rrggbb`. |
-| `subtitle_background` | `"#161c26"` | Its background. Contrast with the text must be at least 4.5:1. |
+| `subtitle_color` | `"#ffffff"` | Colour of replies on the screen, `#rrggbb`. |
+| `subtitle_background` | `"#000000"` | Its background. Contrast with the text must be at least 4.5:1. |
 | `subtitle_size` | `24` | 14 to 48 pixels. Rolling the wheel over a reply changes it. |
 | `reply_place` | `""` | Where you dragged the replies: "x y" in thousandths of the screen area without panels. Empty: under the bar. |
 | `bar_place` | `""` | Where you dragged the bar, in the same way. Empty: at the top, in the middle. |
@@ -119,14 +119,13 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `setup voice download <parakeet\|engine\|tts> [language]` | Download Parakeet and transcribe.cpp, transcribe.cpp alone, or a reply voice. |
 | `setup voice languages [--json]` | List voice languages and what is installed. |
 | `setup whisper download <size>` | Download a Whisper model, or with `program` in place of a size, the Whisper program. |
-| `setup ocr download [language]` | Download screen-text data for a language and English. |
 | `models` | Ask the chosen provider for its models. |
 | `debug log [on\|off\|path]` | Turn the [debug log](PRIVACY.md#debug-log) on or off, or print its folder. Without a word: say whether it is on, and where. |
 | `memory [clear]` | List what is remembered, or delete all of it. |
 | `setup update check [--json]`, `setup update download`, `setup update install` | Look for a new release, download it, install it. |
 | `timing` | List the steps of the latest request with times. |
 
-Models, voices and OCR data are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and the other `debug` commands are in [Development](DEVELOPMENT.md).
+Models and voices are downloaded only by `setup` commands and the Settings download buttons; releases also by [`update_automatically`](#behaviour). `bench` and the other `debug` commands are in [Development](DEVELOPMENT.md).
 
 ## Environment variables
 
@@ -151,7 +150,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `~/.local/state/highdive/debug-*.jsonl` | The [debug log](PRIVACY.md#debug-log), while it is on. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
 | `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
-| `~/.cache/highdive/` | Speech models, reply voices and screen-text data. |
+| `~/.cache/highdive/` | Speech models, reply voices and GPT-Live's video library. |
 | `~/.local/share/highdive/` | transcribe.cpp and the Whisper program. |
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
 | System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If your login does not unlock that keyring, your desktop asks for its password when Highdive first needs a key. |
@@ -163,7 +162,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech and screen-text files. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech files. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 
 The control channel there is a named pipe. [Privacy](PRIVACY.md) says what leaves your computer.

@@ -11,7 +11,7 @@ use highdive_agent::{
         report,
     },
 };
-use highdive_core::Speed;
+use highdive_core::Thinking;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex|compatible] [--model <id>] [--speed faster|smarter] [--only <id>] [--repeat <n>] [--json <file>] [--strict] [--list]";
+const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex|compatible] [--model <id>] [--thinking low|medium|high] [--only <id>] [--repeat <n>] [--json <file>] [--strict] [--list]";
 
 struct Args {
     engine: String,
@@ -32,7 +32,7 @@ struct Args {
     json: PathBuf,
     strict: bool,
     list: bool,
-    speed: Speed,
+    thinking: Thinking,
     repeat: u32,
     /// Internal: run this one task in the session around this process, and write its row to the file.
     one: Option<(String, PathBuf)>,
@@ -46,11 +46,11 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         json: "target/bench-apps.json".into(),
         strict: false,
         list: false,
-        speed: Speed::default(),
+        thinking: Thinking::default(),
         repeat: 1,
         one: None,
     };
-    let (mut id, mut result, mut speed) = (None, None, None);
+    let (mut id, mut result, mut thinking) = (None, None, None);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let flag = flag.to_str().ok_or("option name must be UTF-8")?;
@@ -64,12 +64,11 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
             "--result" => result = Some(PathBuf::from(value()?)),
             "--strict" => out.strict = true,
             "--list" => out.list = true,
-            "--speed" => {
-                speed = Some(match value()?.to_str() {
-                    Some("faster") => Speed::Faster,
-                    Some("smarter") => Speed::Smarter,
-                    _ => return Err("--speed is faster or smarter".into()),
-                });
+            "--thinking" => {
+                thinking = value()?.to_str().and_then(Thinking::named);
+                if thinking.is_none() {
+                    return Err("--thinking is low, medium or high".into());
+                }
             }
             "--repeat" => {
                 out.repeat = value()?
@@ -91,10 +90,10 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
     if out.one.is_none() && (out.engine == "compatible") == out.model.is_empty() {
         return Err("--engine compatible needs --model, and only it takes one".into());
     }
-    if speed.is_some() && out.engine == "fake" {
-        return Err("--speed is a real engine's thinking level: add --engine".into());
+    if thinking.is_some() && out.engine == "fake" {
+        return Err("--thinking is a real engine's thinking level: add --engine".into());
     }
-    out.speed = speed.unwrap_or_default();
+    out.thinking = thinking.unwrap_or_default();
     Ok(out)
 }
 
@@ -103,7 +102,7 @@ fn limit(engine: &str) -> Duration {
 }
 
 /// Refuses to run anywhere but the private X server of `session`.
-fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
+fn one(engine: &str, thinking: Thinking, id: &str, result: &Path) -> ExitCode {
     let Some(task) = selected(Some(id)).find(|t| t.id == id) else {
         eprintln!("highdive: no task {id}");
         return ExitCode::from(2);
@@ -139,14 +138,14 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
     let row = runtime.block_on(async {
         match engine {
             "fake" => run_session(task, Reference::new(task), &options).await,
-            "compatible" => match compatible(speed) {
+            "compatible" => match compatible(thinking) {
                 Ok(drive) => run_session(task, drive, &options).await,
                 Err(e) => {
                     eprintln!("highdive: {e}");
                     std::process::exit(2);
                 }
             },
-            _ => run_session(task, CodexDrive(speed), &options).await,
+            _ => run_session(task, CodexDrive(thinking), &options).await,
         }
     });
     match fs::write(result, report(engine, &[row]).to_string()) {
@@ -160,13 +159,13 @@ fn one(engine: &str, speed: Speed, id: &str, result: &Path) -> ExitCode {
 
 /// The endpoint of the session's config.toml. Its key arrives on stdin, so neither the apps nor the
 /// session folder ever hold it.
-fn compatible(speed: Speed) -> std::io::Result<Keyed> {
+fn compatible(thinking: Thinking) -> std::io::Result<Keyed> {
     let consent = highdive_core::provider_consent()?
         .ok_or_else(|| std::io::Error::other("no compatible endpoint in the session"))?;
     let mut key = String::new();
     std::io::stdin().read_line(&mut key)?;
     let mut engine = Keyed::new(&consent, Key::new(key), INSTRUCTIONS)?;
-    engine.set_speed(speed);
+    engine.set_thinking(thinking);
     Ok(engine)
 }
 
@@ -265,7 +264,7 @@ fn reap(marker: &str) {
 }
 
 fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value {
-    let (engine, speed) = (args.engine.as_str(), args.speed);
+    let (engine, thinking) = (args.engine.as_str(), args.thinking);
     let base = match tempfile::Builder::new().prefix("hd-apps-").tempdir() {
         Ok(b) => b,
         Err(e) => return failed(task, format!("no session folder: {e}")),
@@ -389,7 +388,7 @@ fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value 
         .arg(&result)
         .args(
             (engine != "fake")
-                .then_some(["--speed", name(speed)])
+                .then_some(["--thinking", thinking.name()])
                 .into_iter()
                 .flatten(),
         )
@@ -433,13 +432,6 @@ fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value 
     .unwrap_or_else(|why| failed(task, why));
     reap(&base.path().display().to_string());
     row
-}
-
-fn name(speed: Speed) -> &'static str {
-    match speed {
-        Speed::Faster => "faster",
-        Speed::Smarter => "smarter",
-    }
 }
 
 /// A count as the reader wants it; unknown is "?", never zero.
@@ -543,7 +535,7 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
         }
     };
     if let Some((id, result)) = &parsed.one {
-        return one(&parsed.engine, parsed.speed, id, result);
+        return one(&parsed.engine, parsed.thinking, id, result);
     }
     if parsed.list {
         for t in selected(parsed.only.as_deref()) {
@@ -602,7 +594,7 @@ pub fn run_apps(args: &[OsString]) -> ExitCode {
     let summary = json!({"engine": parsed.engine, "passed": passed, "failed": failed, "skipped": skipped,
         "ran": ran, "pass_rate": rate, "wall_seconds": wall, "rows": rows,
         "model": parsed.model,
-        "speed": (!fake).then(|| name(parsed.speed)),
+        "thinking": (!fake).then(|| parsed.thinking.name()),
         "tasks": tasks.into_iter().map(|(_, task)| task).collect::<Vec<_>>()});
     if let Some(dir) = parsed.json.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = fs::create_dir_all(dir);
@@ -642,11 +634,11 @@ mod tests {
     }
 
     #[test]
-    fn speed_needs_a_real_engine_and_repeat_is_at_least_one() {
+    fn thinking_needs_a_real_engine_and_repeat_is_at_least_one() {
         let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
-        let smart = parse(&args(&["--engine", "codex", "--speed", "smarter"])).unwrap();
-        assert_eq!(smart.speed, Speed::Smarter);
-        assert!(parse(&args(&["--speed", "smarter"])).is_err());
+        let smart = parse(&args(&["--engine", "codex", "--thinking", "high"])).unwrap();
+        assert_eq!(smart.thinking, Thinking::High);
+        assert!(parse(&args(&["--thinking", "high"])).is_err());
         assert!(parse(&args(&["--repeat", "0"])).is_err());
     }
 

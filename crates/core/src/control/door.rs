@@ -26,9 +26,12 @@ const OPS: [&str; 11] = [
 ];
 const MAX_PICTURE: usize = 4 << 20;
 
+const AIMING: &str =
+    "aim by a control's name, or give x and y from 0 to 1000 on a click, hover or scroll";
+
 /// The `do` arguments for these steps. The worker checks them against the `do` schema as it does a
-/// model's; this only narrows what a live model may send.
-pub(super) fn check(steps: &[Value]) -> Result<String, String> {
+/// model's; this only narrows what a live model may send. `view` is the picture that x and y are on.
+pub(super) fn check(steps: &[Value], view: Option<u64>) -> Result<String, String> {
     if !(1..=MAX_STEPS).contains(&steps.len()) {
         return Err(format!("1 to {MAX_STEPS} steps"));
     }
@@ -38,17 +41,31 @@ pub(super) fn check(steps: &[Value]) -> Result<String, String> {
         if !OPS.contains(&op) {
             return Err(format!("each step needs op, one of {OPS:?}"));
         }
-        // The model saw an older picture than the one the steps would land on.
-        let point = ["at", "x", "y", "from", "to", "path"];
         // "path" is also a file to open.
-        if point
+        if ["at", "from", "to", "path"]
             .iter()
             .any(|key| step.contains_key(*key) && !(op == "open" && *key == "path"))
         {
-            return Err("aim by a control's name, not at a point".into());
+            return Err(AIMING.into());
+        }
+        if step.contains_key("x") || step.contains_key("y") {
+            let inside = |key| {
+                let at = step.get(key).and_then(Value::as_f64);
+                at.is_some_and(|at| (0. ..=1000.).contains(&at))
+            };
+            if !matches!(op, "click" | "hover" | "scroll")
+                || !inside("x")
+                || !inside("y")
+                || step.contains_key("element")
+            {
+                return Err(AIMING.into());
+            }
+            if view.is_none() {
+                return Err("you have no picture of the screen yet: call look first".into());
+            }
         }
     }
-    Ok(serde_json::json!({ "steps": steps }).to_string())
+    Ok(serde_json::json!({ "steps": steps, "view": view }).to_string())
 }
 
 pub(super) fn refused(why: &str) -> String {
@@ -66,10 +83,15 @@ fn failed(text: &str) -> Ended {
 
 pub(super) async fn write_picture(
     writer: &mut (impl AsyncWrite + Unpin),
-    jpeg: Option<&[u8]>,
+    picture: Option<(u64, Arc<Vec<u8>>)>,
 ) -> io::Result<()> {
-    let jpeg = jpeg.filter(|j| j.len() <= MAX_PICTURE).unwrap_or_default();
-    let head = format!("{{\"picture\":{}}}\n", jpeg.len());
+    let (view, jpeg) = picture.unwrap_or_default();
+    let jpeg = if jpeg.len() <= MAX_PICTURE {
+        &jpeg[..]
+    } else {
+        &[]
+    };
+    let head = format!("{{\"picture\":{},\"view\":{view}}}\n", jpeg.len());
     timeout(Duration::from_secs(5), async {
         writer.write_all(head.as_bytes()).await?;
         writer.write_all(jpeg).await
@@ -90,19 +112,32 @@ impl VoiceBus {
         taken
     }
 
-    pub(super) async fn view(&self, jobs: &mpsc::UnboundedSender<Job>) -> Option<Arc<Vec<u8>>> {
-        {
-            let mut last = self.viewed.lock().unwrap();
-            if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
-                return None;
-            }
-            *last = Some(Instant::now());
+    /// The view and its number, taken at most once a second and else the last one again. `fresh`
+    /// is for the screen after an action: it takes one now and gives nothing older.
+    pub(super) async fn view(
+        &self,
+        jobs: &mpsc::UnboundedSender<Job>,
+        fresh: bool,
+    ) -> Option<(u64, Arc<Vec<u8>>)> {
+        // Held while the picture is taken, so a second asker gets it instead of the one before.
+        let mut last = self.viewed.lock().await;
+        if !fresh && last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return self.supervisor.view();
         }
+        *last = Some(Instant::now());
         self.supervisor.want_view();
-        // A running task publishes what it sees; an idle worker is asked for one view.
-        if self.running.load(Ordering::SeqCst) == 0
-            && let Ok(_foreground) = self.foreground.try_lock()
-        {
+        let before = self.supervisor.views();
+        // A running task publishes what it sees; an idle worker is asked for one view. The action
+        // just answered may still hold the foreground for a moment.
+        let idle = self.running.load(Ordering::SeqCst) == 0;
+        let foreground = match idle {
+            true if fresh => timeout(Duration::from_secs(2), self.foreground.lock())
+                .await
+                .ok(),
+            true => self.foreground.try_lock().ok(),
+            false => None,
+        };
+        if foreground.is_some() {
             let (events, mut lines) = mpsc::unbounded_channel();
             let (_answer, answers) = mpsc::unbounded_channel();
             let (_cancel, cancelled) = oneshot::channel();
@@ -128,7 +163,8 @@ impl VoiceBus {
                 return None;
             }
         }
-        self.supervisor.view()
+        let view = self.supervisor.view();
+        view.filter(|(number, _)| !fresh || *number > before)
     }
 }
 
@@ -156,13 +192,14 @@ async fn run_at(
     }
 }
 
-/// Run `do` steps with no model.
+/// Run `do` steps with no model. `view` is the number of the picture the model last got.
 pub async fn act_at(
     path: &Path,
     steps: Vec<Value>,
+    view: Option<u64>,
     on_event: impl FnMut(&TaskEvent),
 ) -> io::Result<Ended> {
-    run_at(path, Request::Do { steps }, on_event).await
+    run_at(path, Request::Do { steps, view }, on_event).await
 }
 
 /// Hand a request to the chosen provider, or add it to the running task.
@@ -190,10 +227,11 @@ pub async fn context_at(path: &Path) -> io::Result<super::InputContext> {
     Ok(serde_json::from_slice(&reply.await??)?)
 }
 
-/// The filtered view of the focused window as JPEG, or None: not now, or none to be had.
-pub async fn picture_at(path: &Path) -> io::Result<Option<Vec<u8>>> {
+/// The filtered view of the focused window as JPEG with its number, or None: not now, or none to
+/// be had. `fresh` asks for one taken after this call.
+pub async fn picture_at(path: &Path, fresh: bool) -> io::Result<Option<(u64, Vec<u8>)>> {
     let mut stream = ipc::connect(path).await?;
-    let mut line = serde_json::to_vec(&Request::View {})?;
+    let mut line = serde_json::to_vec(&Request::View { fresh })?;
     line.push(b'\n');
     stream.write_all(&line).await?;
     let mut reader = BufReader::new(stream);
@@ -204,5 +242,5 @@ pub async fn picture_at(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
     let mut jpeg = vec![0; bytes];
     timeout(Duration::from_secs(5), reader.read_exact(&mut jpeg)).await??;
-    Ok(Some(jpeg))
+    Ok(Some((head["view"].as_u64().unwrap_or(0), jpeg)))
 }

@@ -354,7 +354,7 @@ impl Rig {
             highdive_core::ask(
                 &request,
                 |event| {
-                    if let TaskEvent::Risky { text } | TaskEvent::Waiting { text } = event {
+                    if let TaskEvent::Risky { text } | TaskEvent::Waiting { text, .. } = event {
                         eprintln!("bar: {text}");
                     }
                     let _ = seen.send(event.clone());
@@ -370,6 +370,17 @@ impl Rig {
     fn turn(&self) -> Turn {
         let turn = self.turns.recv_timeout(PATIENCE).unwrap_or_else(|_| {
             dump();
+            let mut code = 0;
+            // SAFETY: the child is owned by the rig, and the pointer is to a local.
+            let _ = unsafe {
+                windows::Win32::System::Threading::GetExitCodeProcess(
+                    windows::Win32::Foundation::HANDLE(
+                        std::os::windows::io::AsRawHandle::as_raw_handle(&self.daemon.0),
+                    ),
+                    &mut code,
+                )
+            };
+            eprintln!("the daemon's exit code: {code:#X} (0x103 while it runs)");
             panic!("the model was not asked")
         });
         let results = turn.results();
@@ -1125,7 +1136,7 @@ fn administrator_window(rig: &Rig) {
             turn.answer.send(vec![("screenshot", json!({}))]).unwrap();
         }
         task.events.try_iter().find_map(|event| match event {
-            TaskEvent::Waiting { text } if text.contains("administrator") => Some(text),
+            TaskEvent::Waiting { text, .. } if text.contains("administrator") => Some(text),
             _ => None,
         })
     });

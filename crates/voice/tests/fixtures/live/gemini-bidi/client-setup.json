@@ -1,0 +1,32 @@
+{
+  "setup": {
+    "model": "models/gemini-live-1",
+    "generationConfig": {
+      "responseModalities": ["AUDIO"],
+      "speechConfig": {
+        "voiceConfig": {
+          "prebuiltVoiceConfig": {
+            "voiceName": "Puck"
+          }
+        }
+      },
+      "thinkingConfig": {
+        "thinkingLevel": "LOW"
+      }
+    },
+    "tools": [{
+      "functionDeclarations": [{
+        "name": "searchFlights",
+        "description": "Searches for flights between cities.",
+        "behavior": "NON_BLOCKING",
+        "parameters": {
+          "type": "OBJECT",
+          "properties": {
+            "destination": { "type": "STRING" }
+          },
+          "required": ["destination"]
+        }
+      }]
+    }]
+  }
+}

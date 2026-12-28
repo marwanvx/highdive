@@ -15,6 +15,7 @@ public static class Scan {
     static readonly Regex Newer = new Regex(
         @"^\s+([0-9A-F]{16}): (v(?!err|erw|mcall|mclear|mlaunch|mresume|mptr|mread|mwrite|mxoff|mxon|mfunc|mload|mrun|msave|mmcall)\w+|movbe|lzcnt|rorx|mulx|pdep|pext|bzhi|shlx|sarx|shrx|andn|bextr|blsi|blsr|blsmsk)\b");
     static readonly Regex Address = new Regex(@"^\s+([0-9A-F]{16}): ");
+    public static readonly HashSet<string> Checked = new HashSet<string>();
     static byte[] exe;
     // The four bytes the program has in memory at this offset from its start, or -1.
     static long Word(long rva) {
@@ -44,6 +45,8 @@ public static class Scan {
                 var first = Address.Match(line);
                 if (first.Success) begins = long.Parse(first.Groups[1].Value, NumberStyles.HexNumber) - start;
             }
+            // The compiler's own faster copy of a loop, behind its own check of the processor.
+            if (line.Contains("__isa_available")) Checked.Add(function);
             var match = Newer.Match(line);
             if (!match.Success || InJumpTable(begins, long.Parse(match.Groups[1].Value, NumberStyles.HexNumber) - start)) continue;
             SortedSet<string> used;
@@ -66,10 +69,11 @@ foreach ($program in 'highdive', 'highdive-ui', 'start-highdive') {
     if ($LASTEXITCODE) { throw "dumpbin failed for $program" }
     $labels = (Select-String -Path $listing -Pattern '^\S.*:$' | Measure-Object).Count
     if ($labels -lt 100) { throw "$program has no symbols to name functions with ($labels)" }
+    [Scan]::Checked.Clear()
     $found = [Scan]::Functions($listing, (Resolve-Path "target\release\$program.exe"))
     Write-Host "== $program.exe: $($found.Count) of $labels functions"
     foreach ($function in $found.Keys) {
-        $chosen = $function -match $allowed
+        $chosen = $function -match $allowed -or [Scan]::Checked.Contains($function)
         if (-not $chosen) { $unexplained++ }
         Write-Host ("{0} {1}  [{2}]" -f $(if ($chosen) { 'ok  ' } else { 'WHY?' }), $function, ($found[$function] -join ' '))
     }

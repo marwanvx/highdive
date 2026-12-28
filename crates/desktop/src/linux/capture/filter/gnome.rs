@@ -151,6 +151,8 @@ const POINTER_CUE_VERSION: u32 = 11;
 /// `Meta.WindowType` of the pop-ups an XWayland application opens: menu, drop-down menu, pop-up menu,
 /// tooltip and combo box list. A Wayland application's are part of its window.
 const MENUS: [u32; 5] = [6, 9, 10, 11, 13];
+/// `Meta.WindowType` of the desktop and of a dock or panel.
+const SHELL_SURFACES: [u32; 2] = [1, 2];
 
 type Box4 = (i32, i32, i32, i32);
 /// id, pid, frame, client content, buffer, monitor, focused, opacity, window type.
@@ -494,9 +496,12 @@ impl Shell {
 
     /// Apply the same isolation checks to input as to a frame.
     pub async fn focused_id(&self, transforms: &[Transform]) -> io::Result<u64> {
-        self.opaque(transforms, &[])
-            .await
-            .map(|(scene, _)| scene.window)
+        let (scene, _) = self.opaque(transforms, &[]).await?;
+        // 0 is the whole screen with no window focused: where typed text would go is unknown.
+        if scene.window == 0 {
+            return Err(denied("focus_count"));
+        }
+        Ok(scene.window)
     }
 
     /// Draw the shapes above all windows for `seconds`, replacing an earlier drawing. Needs extension version 4.
@@ -719,8 +724,17 @@ fn scene(
 ) -> io::Result<(Scene, Toplevel)> {
     let (generation, overview, banners, monitors, windows) = reply;
     let mut focused = windows.iter().enumerate().filter(|(_, w)| w.6);
-    let (Some((top, win)), None) = (focused.next(), focused.next()) else {
+    let (found, None) = (focused.next(), focused.next()) else {
         return Err(denied("focus_count"));
+    };
+    // Nobody works in the desktop or a panel: with one of them focused, or no window at all, the
+    // whole screen is shown, with only ours and the banners masked.
+    let Some((top, win)) = found.filter(|(_, w)| !SHELL_SURFACES.contains(&w.8)) else {
+        return whole(
+            (generation, overview, banners, monitors, windows),
+            transforms,
+            overlays,
+        );
     };
     // The stream of the monitor the Shell puts this window on. A monitor with no granted stream, or
     // two granted streams for one monitor, shows nothing: the frame would be another monitor's.
@@ -781,6 +795,49 @@ fn scene(
     ))
 }
 
+/// The scene of a whole monitor: the one of the focused desktop or panel, else of the top window.
+/// With no window focused its id is 0, and nothing may be typed.
+fn whole(
+    (generation, overview, banners, monitors, windows): Reply,
+    transforms: &[Transform],
+    mut overlays: Vec<Rect>,
+) -> io::Result<(Scene, Toplevel)> {
+    let shell = windows.iter().find(|w| w.6);
+    let index = shell.or(windows.last()).map_or(0, |w| w.5);
+    let monitor = usize::try_from(index)
+        .ok()
+        .and_then(|i| monitors.get(i))
+        .map(|&(x, y, w, h, _)| rect((x, y, w, h)))
+        .ok_or_else(|| denied("focus_count"))?;
+    let mut on = transforms.iter().filter(|t| t.logical == monitor);
+    let (Some(&transform), None) = (on.next(), on.next()) else {
+        return Err(denied("monitor"));
+    };
+    if overview {
+        return Err(denied("overview"));
+    }
+    let ours = windows.iter().filter(|w| highdive_core::is_client(w.1));
+    overlays.extend(ours.map(|w| rect(w.4)));
+    Ok((
+        Scene {
+            generation,
+            window: shell.map_or(0, |w| w.0),
+            transform,
+            focused: monitor,
+            overlays,
+            notifications: banners.into_iter().map(rect).collect(),
+            passwords: vec![],
+            marks: vec![],
+            occluders: vec![],
+        },
+        Toplevel {
+            pid: shell.map(|w| w.1),
+            frame: monitor,
+            client: shell.map_or(monitor, |w| rect(w.3)),
+            focused: true,
+        },
+    ))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -908,6 +965,20 @@ mod tests {
         assert_eq!(absent.check().await, Err(BridgeError::Unavailable));
     }
 
+    #[tokio::test]
+    async fn the_desktop_a_panel_or_no_window_gives_the_whole_screen() {
+        let (mut desktop, mut none) = (reply(), reply());
+        desktop.4[1].8 = SHELL_SURFACES[0];
+        none.4[1].6 = false;
+        for (reply, id) in [(desktop, 2), (none, 0)] {
+            let shell = client(reply).await;
+            let scene = shell.snapshot(&[transform()], vec![]).await.unwrap();
+            assert_eq!((scene.window, scene.focused), (id, rect(MONITOR)));
+            assert!(scene.occluders.is_empty());
+            let typing = shell.focused_id(&[transform()]).await;
+            assert_eq!(typing.ok(), (id != 0).then_some(id));
+        }
+    }
     fn two_monitors() -> (Reply, Vec<Transform>) {
         let (left, right): (Box4, Box4) = ((0, 0, 1920, 1080), (1920, 0, 540, 960));
         let mut on_right = win(2, (2000, 100, 300, 400), true, 255);
@@ -1084,9 +1155,6 @@ mod tests {
     async fn missing_ambiguous_or_untrusted_geometry_blocks_sharing() {
         let mut bad = vec![];
         let mut r = reply();
-        r.4[1].6 = false;
-        bad.push(r);
-        let mut r = reply();
         r.4[0].6 = true;
         bad.push(r);
         let mut r = reply();
@@ -1098,13 +1166,10 @@ mod tests {
         let mut r = reply();
         r.3 = vec![(0, 0, 1920, 1080, 1.0)];
         bad.push(r);
-        for (r, code) in bad.into_iter().zip([
-            "focus_count",
-            "focus_count",
-            "overview",
-            "opacity",
-            "monitor",
-        ]) {
+        for (r, code) in bad
+            .into_iter()
+            .zip(["focus_count", "overview", "opacity", "monitor"])
+        {
             let shell = client(r).await;
             assert_eq!(
                 shell

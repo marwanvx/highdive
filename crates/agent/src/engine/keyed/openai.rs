@@ -1,8 +1,8 @@
 //! OpenAI Responses API: function tools, image input, streamed events, stateless (store: false).
 use super::{Key, Msg, Request, Round, Wire, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
-use highdive_core::Speed;
 use highdive_core::task::Reply;
+use highdive_core::{Thinking, providers};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -10,15 +10,6 @@ use std::{
 };
 
 const URL: &str = "https://api.openai.com/v1/responses";
-
-/// From the model pages at developers.openai.com/api/docs/models: a level a model lacks is a 400.
-fn least_effort(model: &str) -> Option<&'static str> {
-    match model {
-        "gpt-6-luna" | "gpt-6.1-terra" => Some("none"),
-        "gpt-6.3-astra" | "gpt-6.2-sol" | "gpt-6.1-sol" => Some("low"),
-        _ => None,
-    }
-}
 
 pub(super) struct Responses {
     model: String,
@@ -56,7 +47,7 @@ impl Wire for Responses {
         self.streamed.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
         let mut input = vec![];
         for msg in history {
             match msg {
@@ -113,8 +104,8 @@ impl Wire for Responses {
                 "stream": true,
             }),
         };
-        if let (Speed::Faster, Some(effort)) = (speed, least_effort(&self.model)) {
-            request.body["reasoning"] = json!({"effort": effort});
+        if let Some(level) = thinking.among(providers::thinking("openai", &self.model)) {
+            request.body["reasoning"] = json!({"effort": level.name()});
         }
         request
     }

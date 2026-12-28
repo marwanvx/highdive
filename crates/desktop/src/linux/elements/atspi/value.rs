@@ -9,9 +9,6 @@ pub(super) const EDITABLE: u32 = 1 << 7;
 pub(super) const FOCUSED: u32 = 1 << 12;
 const PASSWORD_TEXT: u32 = 40;
 const ALERT: u32 = 2;
-const FILE_CHOOSER: u32 = 19;
-/// Second state word: ATSPI_STATE_IS_DEFAULT (39).
-const IS_DEFAULT: u32 = 1 << 7;
 const PLAIN_TEXT: [u32; 2] = [61, 79];
 const DEFUNCT_OR_STALE: u32 = (1 << 6) | (1 << 27);
 pub(super) const TEXT: &str = "org.a11y.atspi.Text";
@@ -99,23 +96,6 @@ impl Values {
             let (dx, dy) = origin(top, win.size)?;
             let point = at.map(|(x, y)| ((x - f64::from(dx)) as i32, (y - f64::from(dy)) as i32));
             target_in(&bus, &win.app, &win.path, point).await.ok()?
-        })
-        .await
-        .ok()?
-    }
-
-    /// Only a matched active window and a non-password editable node can supply OCR bounds.
-    pub async fn field_bounds(&mut self, top: &Toplevel) -> Option<Rect> {
-        timeout(READ_BUDGET, async {
-            let bus = self.bus().await.ok()?;
-            let windows = windows(&bus, top.pid).await.ok()?;
-            let win = locate(&windows, top).filter(|w| w.active)?;
-            let (dx, dy) = origin(top, win.size)?;
-            let path = focused_path(&bus, &win.app, &win.path).await?;
-            let mut r = public_bounds(&bus, &win.app, &path).await.ok()??;
-            r.x = r.x.checked_add(dx)?;
-            r.y = r.y.checked_add(dy)?;
-            Some(r)
         })
         .await
         .ok()?
@@ -527,25 +507,6 @@ fn edit_range(text: &str, start: i32, end: i32) -> Option<Range<usize>> {
     Some(byte(start)?..byte(end)?)
 }
 
-pub(super) async fn public_bounds(
-    bus: &Connection,
-    app: &str,
-    path: &str,
-) -> zbus::Result<Option<Rect>> {
-    let role: u32 = call!(bus, app, path, "Accessible", "GetRole", &());
-    if role == PASSWORD_TEXT {
-        return Ok(None);
-    }
-    let (x, y, width, height): Extents =
-        call!(bus, app, path, "Component", "GetExtents", &(WINDOW_COORDS,));
-    Ok(Some(Rect {
-        x,
-        y,
-        width,
-        height,
-    }))
-}
-
 async fn hits(
     bus: &Connection,
     app: &str,
@@ -640,9 +601,9 @@ pub(super) async fn target_in(
     Ok(None)
 }
 
-/// What the policy can judge without knowing the label's language: the control's own locale, the
-/// default-button state, a destructive hint, and the dialog it sits in (the window itself, or a
-/// dialog under the point). Each probe is best effort: a toolkit that lacks one reads as unset.
+/// What the policy can judge without knowing the label's language: the control's own locale, a
+/// destructive hint, and whether it sits in an alert (the window itself, or one under the point).
+/// Each probe is best effort: a toolkit that lacks one reads as unset.
 async fn language_free(
     bus: &Connection,
     app: &str,
@@ -650,17 +611,15 @@ async fn language_free(
     window: &str,
     under: &[String],
 ) -> (String, highdive_core::action::Structure) {
-    let (locale, states, attributes) = tokio::join!(
+    let (locale, attributes) = tokio::join!(
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetLocale", &())) },
-        async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetState", &())) },
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetAttributes", &())) },
     );
     let locale: String = locale.unwrap_or_default();
-    let states: Vec<u32> = states.unwrap_or_default();
     let attributes: HashMap<String, String> = attributes.unwrap_or_default();
     let mut scope = vec![window.to_owned()];
     scope.extend_from_slice(under);
-    let mut container = None;
+    let mut alert = false;
     for ancestor in scope.iter().take(32) {
         let role: zbus::Result<u32> = async {
             zbus::Result::Ok(call!(
@@ -673,27 +632,18 @@ async fn language_free(
             ))
         }
         .await;
-        if let Ok(role @ (DIALOG | ALERT | FILE_CHOOSER)) = role {
-            container = Some((ancestor, role == ALERT));
+        if role.is_ok_and(|role| role == ALERT) {
+            alert = true;
             break;
         }
     }
-    let mut structure = highdive_core::action::Structure {
-        default: states.get(1).is_some_and(|s| s & IS_DEFAULT != 0),
+    let structure = highdive_core::action::Structure {
         destructive: attributes
             .iter()
             .any(|(k, v)| format!("{k} {v}").to_lowercase().contains("destructive")),
+        alert,
         ..Default::default()
     };
-    if let Some((dialog, alert)) = container {
-        structure.in_dialog = true;
-        structure.alert = alert;
-        showing(bus, app, dialog, SCOPED_NODES, |_, states, _| {
-            structure.dialog_input |= states & EDITABLE != 0;
-            structure.dialog_input
-        })
-        .await;
-    }
     (locale, structure)
 }
 

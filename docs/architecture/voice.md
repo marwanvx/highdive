@@ -62,7 +62,7 @@ Reflexes are stop, cancel, pause, yes and no, matched as the whole utterance aga
 
 A final is dropped if Stop was used or the pending question changed since the utterance began, so late speech cannot answer a different prompt.
 
-A new phrase needs a measured reason and must be unmistakable on its own. A new language needs a row in [`languages.tsv`](../../crates/core/src/languages.tsv), pinned speech and OCR files, and a [phrase table](../../crates/core/src/reflexes) registered in [`commands.rs`](../../crates/core/src/commands.rs); tests check that they agree. Add its approval words too ([safety](../SAFETY.md#what-is-detected-and-in-which-language)). Non-English tables have no native-speaker review.
+A new phrase needs a measured reason and must be unmistakable on its own. A new language needs a row in [`languages.tsv`](../../crates/core/src/languages.tsv), pinned speech files, and a [phrase table](../../crates/core/src/reflexes) registered in [`commands.rs`](../../crates/core/src/commands.rs); tests check that they agree. Add its approval words too ([safety](../SAFETY.md#what-is-detected-and-in-which-language)). Non-English tables have no native-speaker review.
 
 ## Models already on the computer
 
@@ -72,22 +72,35 @@ A picked model is first tried by `highdive setup voice try`, a process of its ow
 
 ## Model files
 
-Only setup commands and Settings buttons download; the daemon and recognizer never do. Every file is pinned by SHA-256 to what its vendor publishes: the `*.sha256` manifests beside the code, the `whisper-cli` builds in `whisper.rs`, the transcribe.cpp builds in `transcribe.rs` and the Parakeet file in `models.rs`. A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches. Locations are in [configuration](../CONFIGURATION.md#files-and-keyring).
+Only setup commands and Settings buttons download; the daemon and recognizer never do. `setup live-check` fetches Cisco's video library for GPT-Live. The one exception to the rule: a session with the screen shared that finds it missing fetches it too, so that nobody has to by hand. Every file is pinned by SHA-256 to what its vendor publishes: the `*.sha256` manifests beside the code, the `whisper-cli` builds in `whisper.rs`, the transcribe.cpp builds in `transcribe.rs`, the Parakeet file in `models.rs` and Cisco's video library in `live/video.rs`. A download goes to a `.part` file, resumes after a dropped connection and is renamed only when the hash matches. Locations are in [configuration](../CONFIGURATION.md#files-and-keyring).
 
 The model Highdive suggests is Parakeet TDT 0.6B v3 by NVIDIA, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to GGUF by [handy-computer](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf), when the spoken language is one of its 25; otherwise Whisper small on a CPU with AVX2 and Whisper base without. Highdive has not measured the accuracy or speed of these models.
 
 ## Live conversation
 
-`crates/voice/src/live/`. The microphone goes to a model that answers aloud: Gemini Live, GPT-Live or Gemini Live Duplex, chosen by `live_model`.
+`crates/voice/src/live/`. The microphone goes to a model that answers aloud: Gemini Live, Gemini 4 Live, GPT-Live or Gemini Live Duplex, chosen by `live_model`.
 
-- `gemini.rs` and `openai.rs` are each maker's wire format and do no I/O; `socket.rs` carries them (time limits, three reconnects, closing); `session.rs` acts on what they say; `devices.rs` is the microphone, speaker and jitter buffer.
+- `gemini.rs` (Gemini Live and Duplex, Google's Live Interactions API), `bidi.rs` (Gemini 4 Live, `BidiGenerateContent`) and `openai.rs` are the wire formats and do no I/O. `socket.rs` carries them (time limits, three reconnects in a row, closing), `rtc.rs` carries GPT-Live while it sees the screen, and `session.rs` acts on what either says. `devices.rs` is the microphone, speaker and jitter buffer.
 - Echo removal (`echo.rs`) takes what is played out of what is heard, so a model does not answer itself.
 - Audio leaves in 20 ms chunks with no speech gate, and waits (up to 10 s) while the session connects, so first words are kept.
-- When the user starts speaking over the model, playback is held at once, resumed after a short sound and discarded after 0.6 s of speech.
-- The models get four tools: `act` (up to five `do` steps, aimed by name), `task` (hand work to the chosen AI), `stop` and `look`. GPT-Live takes no tools: it delegates, and the request is the transcript of what the user said.
+- When the user starts speaking over the model, playback is held at once, resumed after a short sound and discarded after 0.6 s of speech. More than a second of silence from the model is not queued, as some never stop sending.
+- The models get four tools: `act` (`do` steps), `task` (hand work to the chosen AI), `stop` and `look`. GPT-Live takes no tools: it delegates, and the request is the transcript of what the user said. Duplex gets one step per `act`, the others five.
 - `act` runs the same checks as a model's `do`, takes no screenshot for keys, media, volume, open or focus, and answers as soon as its last input is sent.
+- A task that ended in words only is passed on as an answer that confirms nothing, not as finished.
+
+Pictures, while the screen is shared:
+
+- Each Google model gets about one video frame a second. A second one within a second is never sent to Duplex, which would drop it unsaid.
+- Gemini Live and Gemini 4 Live also get a full-size picture as a message of its own: after each `act` (first the plain result, then the screen 0.5 s later) and for `look`. Gemini Live gets one, not to be answered, when the user starts speaking. A picture inside a tool result would be shrunk.
+- GPT-Live takes video only over WebRTC: sound as Opus both ways, the screen as an H.264 track (`video.rs`) and the events on a data channel. It gets one frame a second at most, of at most 1280×720 pixels in all; OpenAI advises no rate or size. Its delegations carry no picture, so the agent takes its own.
+- If the video connection cannot be made, or is lost and not made again, it says so, the screen counts as not shared (also for the price) and the talk goes on over the WebSocket.
+- A `look` within a second of the last picture gets that one; the daemon takes at most one a second, and a new one right after an `act`.
+
+A position (`x`, `y` from 0 to 1000 on a click, hover or scroll) is on the last picture the model was given. The daemon numbers each picture and the worker keeps the last eight frame targets (`Tools::place`), so a position is mapped and checked like the main agent's. It is refused if that picture is older than 20 s or another window has the focus. The session does not repeat a click at the same position before the model has a new picture.
+
+- Gemini 4 Live cuts itself off at every message of ours that is a turn, so what needs no answer goes as video, and a result that a picture follows is scheduled silent. A dropped connection resumes with the server's handle. A turn that ends with nothing in it is asked for again, at most twice for a request and never after an action.
 - A session ends on the mic button, Stop, two quiet minutes, 30 s with no answer, the daily limit or a failure, always with one sentence.
-- The wire formats follow the makers' documents and SDKs and are tested only against local servers that speak their examples. No real session has been run.
+- The wire formats follow the makers' documents and SDKs and are tested only against local servers that speak their examples (`crates/voice/tests/fixtures/live/`) and, for WebRTC, a peer on the same computer (`rtc_tests.rs`). No real session has been run with this code.
 
 ## Spoken replies
 

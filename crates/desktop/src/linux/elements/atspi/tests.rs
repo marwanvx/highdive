@@ -450,14 +450,6 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
     ];
     let bus = bus(&nodes, None).await;
     let read = value::focused_in(&bus, APP, "/win").await.unwrap();
-    assert_eq!(
-        value::public_bounds(&bus, APP, "/field")
-            .await
-            .unwrap()
-            .unwrap()
-            .y,
-        30
-    );
     assert_eq!(read.as_deref(), Some("hello"));
 
     let mut secret = field("hunter2", (0, 30, 50, 20), FOCUSED_EDITABLE);
@@ -472,7 +464,6 @@ async fn the_focused_editable_field_is_read_and_a_password_field_never_is() {
         assert!(target.name.is_empty());
     }
     assert_eq!(value::focused_in(&bus, APP, "/win").await.unwrap(), None);
-    assert_eq!(value::public_bounds(&bus, APP, "/pw").await.unwrap(), None);
     let empty = self::bus(&[window(&[])], None).await;
     assert_eq!(value::focused_in(&empty, APP, "/win").await.unwrap(), None);
 }
@@ -505,7 +496,7 @@ async fn the_control_with_the_keyboard_is_named_and_a_password_field_gives_nothi
 }
 
 #[tokio::test]
-async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_field_of_the_users() {
+async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_password_field() {
     let read = async |nodes: &[(&'static str, Node)]| {
         let bus = bus(nodes, None).await;
         user::selected_in(&bus, APP, "/win").await
@@ -521,9 +512,6 @@ async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_field_of_t
     let mut password = typed.clone();
     password.role = 40;
     assert_eq!(read(&[window(&["/pw"]), ("/pw", password)]).await, None);
-    let mut card = typed.clone();
-    card.name = "Card number";
-    assert_eq!(read(&[window(&["/card"]), ("/card", card)]).await, None);
     let mut unfocused = typed.clone();
     unfocused.states = SHOWN;
     assert_eq!(read(&[window(&["/to"]), ("/to", unfocused)]).await, None);
@@ -577,7 +565,7 @@ async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_field_of_t
 }
 
 #[tokio::test]
-async fn a_control_reports_its_language_and_the_dialog_structure_without_its_label() {
+async fn a_control_reports_its_language_and_its_dangers_without_its_label() {
     let mut dialog = node(16, "", (0, 0, 400, 300));
     dialog.children = &["/entry", "/ok"];
     let mut ok = node(43, "Continuer", (10, 10, 60, 20));
@@ -599,9 +587,9 @@ async fn a_control_reports_its_language_and_the_dialog_structure_without_its_lab
     );
     assert_eq!(hit.locale, "fr_FR.UTF-8");
     let s = hit.structure;
-    assert!(s.default && s.destructive && s.in_dialog && s.dialog_input && !s.alert);
+    assert!(s.destructive && !s.alert);
 
-    // A toolkit without GetLocale, GetAttributes or a dialog reads as unset, not as an error; an
+    // A toolkit without GetLocale or GetAttributes reads as unset, not as an error; an
     // alert window is found through the focused control.
     let mut alert = window(&["/ok"]);
     alert.1.role = 2;
@@ -614,7 +602,7 @@ async fn a_control_reports_its_language_and_the_dialog_structure_without_its_lab
         .unwrap();
     assert_eq!(hit.locale, "");
     let s = hit.structure;
-    assert!(s.alert && s.in_dialog && !s.default && !s.destructive && !s.dialog_input);
+    assert!(s.alert && !s.destructive);
 }
 
 #[tokio::test]

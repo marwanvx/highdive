@@ -1,0 +1,21 @@
+{
+  "clientContent": {
+    "turns": [
+      {
+        "role": "user",
+        "parts": [
+          {
+            "inlineData": {
+              "mimeType": "image/jpeg",
+              "data": "BASE64_IMAGE"
+            }
+          },
+          {
+            "text": "Hello!"
+          }
+        ]
+      }
+    ],
+    "turnComplete": true
+  }
+}

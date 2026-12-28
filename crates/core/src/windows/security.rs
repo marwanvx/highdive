@@ -8,7 +8,8 @@ use ::windows::{
                 GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
             },
             GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-            SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation,
+            SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+            TokenElevation, TokenElevationType, TokenElevationTypeFull, TokenElevationTypeLimited,
             TokenUser,
         },
         System::Threading::{GetCurrentProcess, OpenProcessToken},
@@ -61,27 +62,47 @@ pub(crate) fn current_user() -> io::Result<String> {
     text(user.User.Sid)
 }
 
-/// Whether this process runs as administrator: `None` when Windows does not say.
-pub fn elevated() -> Option<bool> {
+/// One fixed-size fact about this process's own token.
+fn token_fact<T: Default>(class: TOKEN_INFORMATION_CLASS) -> Option<T> {
     let mut token = HANDLE::default();
     // SAFETY: the pseudo handle of this process is always valid.
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.ok()?;
     // SAFETY: the call succeeded, so this is an open handle that nothing else closes.
     let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
-    let mut elevation = TOKEN_ELEVATION::default();
+    let mut fact = T::default();
     let mut length = 0;
-    // SAFETY: the structure is as long as the length passed with it.
+    // SAFETY: the value is as long as the length passed with it.
     unsafe {
         GetTokenInformation(
             HANDLE(token.as_raw_handle()),
-            TokenElevation,
-            Some((&raw mut elevation).cast()),
-            size_of::<TOKEN_ELEVATION>() as u32,
+            class,
+            Some((&raw mut fact).cast()),
+            size_of::<T>() as u32,
             &mut length,
         )
     }
     .ok()?;
-    Some(elevation.TokenIsElevated != 0)
+    Some(fact)
+}
+
+/// Whether this process runs as administrator: `None` when Windows does not say.
+pub fn elevated() -> Option<bool> {
+    token_fact::<TOKEN_ELEVATION>(TokenElevation).map(|e| e.TokenIsElevated != 0)
+}
+
+/// An administrator's account running with normal rights: it can restart with all of them and stay
+/// the same user. A standard user would have to become another account. Only from Program Files: any program
+/// could change a copy installed elsewhere, as ours is today, and so be run as administrator with it.
+pub fn can_elevate() -> bool {
+    let protected = std::env::var_os("ProgramFiles")
+        .zip(std::env::current_exe().ok())
+        .is_some_and(|(folder, exe)| exe.starts_with(folder));
+    protected && token_fact(TokenElevationType) == Some(TokenElevationTypeLimited.0)
+}
+
+/// Started with all the rights of an account that normally runs without them.
+pub fn was_elevated() -> bool {
+    token_fact(TokenElevationType) == Some(TokenElevationTypeFull.0)
 }
 
 /// The SID that owns the kernel object behind `handle`. Without a special privilege nobody can

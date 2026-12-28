@@ -1,19 +1,19 @@
-# code<TAB>English name<TAB>native name<TAB>Tesseract id<TAB>known to Parakeet TDT 0.6B v3 (y/n)
+# code<TAB>English name<TAB>native name<TAB>known to Parakeet TDT 0.6B v3 (y/n)
 # The Parakeet column: the 25 languages on NVIDIA's model card.
-en	English	English	eng	y
-ar	Arabic	العربية	ara	n
-de	German	Deutsch	deu	y
-es	Spanish	Español	spa	y
-fr	French	Français	fra	y
-hi	Hindi	हिन्दी	hin	n
-it	Italian	Italiano	ita	y
-ja	Japanese	日本語	jpn	n
-ko	Korean	한국어	kor	n
-nl	Dutch	Nederlands	nld	y
-pt	Portuguese	Português	por	y
-ru	Russian	Русский	rus	y
-tl	Tagalog	Tagalog	fil	n
-tr	Turkish	Türkçe	tur	n
-uk	Ukrainian	Українська	ukr	y
-vi	Vietnamese	Tiếng Việt	vie	n
-zh	Chinese	中文	chi_sim	n
+en	English	English	y
+ar	Arabic	العربية	n
+de	German	Deutsch	y
+es	Spanish	Español	y
+fr	French	Français	y
+hi	Hindi	हिन्दी	n
+it	Italian	Italiano	y
+ja	Japanese	日本語	n
+ko	Korean	한국어	n
+nl	Dutch	Nederlands	y
+pt	Portuguese	Português	y
+ru	Russian	Русский	y
+tl	Tagalog	Tagalog	n
+tr	Turkish	Türkçe	n
+uk	Ukrainian	Українська	y
+vi	Vietnamese	Tiếng Việt	n
+zh	Chinese	中文	n

@@ -154,6 +154,8 @@ pub struct Layer {
     pub switchable: bool,
     /// Excluded from screen capture, so a picture shows what is behind it.
     pub hidden: bool,
+    /// The desktop or the taskbar.
+    pub shell: bool,
     pub click_through: bool,
     pub opacity: Opacity,
     pub reach: Reach,
@@ -170,6 +172,22 @@ pub enum Unseen {
     /// By the named program, when the system tells.
     Covered(String),
     Restless,
+}
+
+impl Unseen {
+    /// A fixed word for the debug log, which keeps no program names.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NoWindow => "no_window",
+            Self::Minimized => "minimized",
+            Self::OffScreen => "off_screen",
+            Self::Own => "own_window",
+            Self::Hidden => "hidden",
+            Self::SeeThrough => "see_through",
+            Self::Covered(_) => "covered",
+            Self::Restless => "restless",
+        }
+    }
 }
 
 impl fmt::Display for Unseen {
@@ -272,9 +290,9 @@ pub fn popup(layer: &Layer, apps: &[u32]) -> bool {
     layer.owned || (!layer.switchable && apps.contains(&layer.pid))
 }
 
-/// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order,
-/// and `apps` the processes that make up its program. `there` asks the system whether a window takes the pointer
-/// at a point, and `program` names a process's program.
+/// The scene of `focused` on `monitor`, in screen pixels. `above` are the windows stacked over it, in any order
+/// (all other windows when it is the shell), and `apps` the processes that make up its program. `there` asks
+/// the system whether a window takes the pointer at a point, and `program` names a process's program.
 pub fn scene(
     generation: u64,
     monitor: Rect,
@@ -287,6 +305,26 @@ pub fn scene(
     let visible = shared(focused.rect, monitor).ok_or(Unseen::OffScreen)?;
     if focused.ours {
         return Err(Unseen::Own.into());
+    }
+    let whole = |overlays, occluders, shown| Scene {
+        generation,
+        window: focused.id,
+        transform: Transform {
+            logical: monitor,
+            rotation: Rotation::Upright,
+        },
+        focused: shown,
+        overlays,
+        occluders,
+        notifications: vec![],
+        passwords: vec![],
+        marks: vec![],
+    };
+    // Nobody works in the desktop or the taskbar: the whole screen is shown then, with only ours
+    // masked. What hides from capture is left out of the picture by Windows itself.
+    if focused.shell {
+        let ours = above.iter().filter(|l| l.ours).map(|l| l.rect).collect();
+        return Ok(whole(ours, vec![], monitor));
     }
     if focused.hidden {
         return Err(Unseen::Hidden.into());
@@ -327,20 +365,7 @@ pub fn scene(
         let worst = culprits.iter().max().map_or(0, |&(_, pid)| pid);
         return Err(Unseen::Covered(program(worst)).into());
     }
-    Ok(Scene {
-        generation,
-        window: focused.id,
-        transform: Transform {
-            logical: monitor,
-            rotation: Rotation::Upright,
-        },
-        focused: focused.rect,
-        overlays,
-        occluders,
-        notifications: vec![],
-        passwords: vec![],
-        marks: vec![],
-    })
+    Ok(whole(overlays, occluders, focused.rect))
 }
 
 #[cfg(test)]
@@ -543,6 +568,35 @@ mod tests {
             &[rect(0, 0, 1, 1)],
         );
         assert_eq!(screen, [9, 9, 9, 9, 9, 9, 9, 9, 4, 4, 4, 4, 9, 9, 9, 9]);
+    }
+
+    #[test]
+    fn the_desktop_and_the_taskbar_give_the_whole_screen_without_ours() {
+        let monitor = rect(0, 0, 1000, 800);
+        let taskbar = Layer {
+            shell: true,
+            ..layer(rect(0, 760, 1000, 40), 1)
+        };
+        let app = layer(rect(100, 100, 600, 500), 2);
+        let ours = Layer {
+            ours: true,
+            ..layer(rect(300, 10, 100, 40), 3)
+        };
+        let scene = seen(taskbar, &[app, ours], monitor).unwrap();
+        assert_eq!(scene.focused, monitor);
+        assert_eq!(scene.overlays, [ours.rect]);
+        assert!(scene.occluders.is_empty());
+    }
+
+    #[test]
+    fn what_cannot_be_shown_has_a_fixed_word_without_the_program() {
+        use crate::capture::filter::reason;
+        let covered = io::Error::from(Unseen::Covered("Secret.exe".into()));
+        assert_eq!(reason(&covered), "covered");
+        assert_eq!(reason(&Unseen::Own.into()), "own_window");
+        let locked = io::Error::from(crate::blocked::Block::LockScreen);
+        assert_eq!(reason(&locked), "screen_locked");
+        assert_eq!(reason(&io::Error::other("Secret")), "unavailable");
     }
 
     #[test]

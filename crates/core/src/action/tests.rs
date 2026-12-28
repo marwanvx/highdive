@@ -321,7 +321,7 @@ fn typed_text_needs_focus_scope_and_never_prints() {
         target: Target::Focused,
         effect: Effect::Input(text()),
     };
-    // Typing is reversible where it lands on an ordinary field, and handed back on a password field.
+    // Typing is reversible where it lands on an ordinary field, and asked about on a hidden one.
     let mut executor = Executor::new(Target::Focused, action.effect.clone());
     assert!(
         executor
@@ -336,14 +336,21 @@ fn typed_text_needs_focus_scope_and_never_prints() {
         }),
         ..Context::focused(1)
     };
+    let Err(Blocked::Confirm(ask)) = executor.execute_in(action.clone(), password.clone(), |_| {
+        panic!("typed unasked")
+    }) else {
+        panic!("a password field must ask")
+    };
+    executor.approve(ask);
+    // Allowed, it is typed as a secret whatever the model called it.
+    let typed = executor.execute_in(action, password, Authorized::into_action);
     assert!(matches!(
-        executor.execute_in(action.clone(), password, |_| panic!("typed a password")),
-        Err(Blocked::HandBack)
+        typed.ok().map(|a| a.effect),
+        Some(Effect::Input(InputEvent::Text(Text {
+            sensitive: true,
+            ..
+        })))
     ));
-    assert!(
-        matches!(blocked(&mut executor, action), Blocked::Deny),
-        "handing back pauses the task"
-    );
 }
 
 fn button(name: &str) -> Context {
@@ -519,15 +526,15 @@ fn an_element_input_is_judged_like_the_pointer_input_and_is_scoped_to_clicks_and
             .execute_in(at(Target::Element, &click), button("Send"), |_| ())
             .is_ok()
     );
-    // A password field is handed back, however the text would have arrived.
+    // A password field asks, however the text arrives.
     let mut executor = Executor::new(Target::Element, text.clone());
     assert!(matches!(
         executor.execute_in(
             at(Target::Element, &text),
             named("password text", "Password"),
-            |_| panic!("handed back")
+            |_| panic!("typed unasked")
         ),
-        Err(Blocked::HandBack)
+        Err(Blocked::Confirm(_))
     ));
     // Scope: a click or text may go to an element; nothing that needs the pointer or the keys may.
     let ok = |effect: Effect| {

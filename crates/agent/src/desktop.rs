@@ -215,6 +215,7 @@ pub(crate) fn window(
     })
 }
 
+#[derive(Clone)]
 pub struct FrameTarget {
     pub(crate) stream: coords::Stream,
     /// The whole focused window, which may reach past the monitor the stream covers.
@@ -224,7 +225,8 @@ pub struct FrameTarget {
 }
 
 pub trait Desktop: Send {
-    type FrameTarget: Send;
+    /// What maps the points of one picture; kept while a live model may still aim on it.
+    type FrameTarget: Send + Clone + 'static;
 
     fn pointer_position(&self) -> impl Future<Output = io::Result<Option<(f64, f64)>>> + Send {
         async { Ok(None) }
@@ -245,10 +247,6 @@ pub trait Desktop: Send {
         authorized: Authorized,
     ) -> impl Future<Output = io::Result<String>> + Send {
         crate::clipboard::access(authorized)
-    }
-    /// Recognize only the requested crop, without changing the model’s coordinate reference.
-    fn ocr(&mut self, _area: crate::ocr::Area) -> impl Future<Output = Option<String>> + Send {
-        async { None }
     }
     /// A fresh, filtered image and its coordinate reference, without changing what points target.
     /// `marks` are element numbers to draw on the model's copy.
@@ -294,6 +292,11 @@ pub trait Desktop: Send {
     fn focused_window(&mut self) -> impl Future<Output = Option<u64>> + Send {
         async { self.context(None).await.window.map(|window| window.id) }
     }
+    /// Whether a window of Highdive's own has the keyboard, as it can for a moment after a request
+    /// typed in the bar.
+    fn own_focus(&mut self) -> impl Future<Output = bool> + Send {
+        async { false }
+    }
     /// The window as the last shown frame had it. None before a frame, or where the system does not
     /// say.
     fn screens(&mut self) -> Option<Screens> {
@@ -338,7 +341,7 @@ pub trait Desktop: Send {
     /// accessibility tree and window manager. Missing window identity blocks all input.
     /// Missing element metadata still allows ordinary keys in an identified window.
     fn context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send;
-    /// Only clicks and keyboard input need the accessibility lookup, never glide steps.
+    /// Only clicks and keyboard input need the accessibility lookup, never the steps of a drag.
     fn input_context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send {
         self.context(at)
     }

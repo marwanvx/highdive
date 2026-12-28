@@ -2,17 +2,42 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Highdive
 
-// Live conversation: its section on the voice page, and the page ("live") with the models. A model is saved
-// only for as long as `highdive setup live-check` takes, unless the check passes: it reads the saved one.
+// Live conversation: its section on the voice page, and the page ("live") with the models, where one is turned
+// on. A model is saved only for as long as `highdive setup live-check` takes, unless the check passes: it reads
+// the saved one.
 Column {
     id: root
     property var controller
     readonly property var cfg: controller.config
     readonly property var models: controller.liveModels
     readonly property var current: models.find(m => m.id === cfg.live_model)
-    // Picked in the list, not turned on yet.
+    // Picked in the list, not turned on yet; or the one on, while its connection is checked again.
     property string picked: ""
     readonly property var choice: models.find(m => m.id === picked)
+    readonly property bool again: picked !== "" && picked === (checking !== "" ? previous : cfg.live_model)
+    // What the screen switch of the pick shows. Saved only once the check passes.
+    property bool screenWanted: false
+    // On: the user sees the switch before anything is sent. Only a change from one model that can see to
+    // another keeps what is in use.
+    readonly property bool screenDefault: !(current && current.screen) || cfg.live_screen
+    // The key pasted here is being saved, and the model is turned on when it is.
+    property bool savingFirst: false
+    readonly property string does: current ? ability(current, cfg.live_screen)
+        : qsTr("Talk and be answered aloud, with your screen in view if you like.")
+    function ability(model, sees) {
+        return !model.screen ? qsTr("It hears you. It cannot see your screen.")
+            : sees ? qsTr("It hears you and sees your screen.")
+            : qsTr("It hears you. It can see your screen, which is off.")
+    }
+    // What a model gets while the screen switch is off.
+    function unseen(model) {
+        return model.provider === "openai" ? qsTr("your voice goes to %1, and no picture.").arg(model.maker)
+            : qsTr("your voice goes to %1, and a picture only when it needs to look.").arg(model.maker)
+    }
+    // Cisco's licence asks for these words where the use of its library is switched.
+    function codec(model) {
+        return model.provider === "openai" ? "\nOpenH264 Video Codec provided by Cisco Systems, Inc." : ""
+    }
     // The model being checked, and what to put back if that fails.
     property string checking: ""
     property string previous: ""
@@ -43,6 +68,7 @@ Column {
             keyRequest("openai", "check", "")
         } else {
             picked = ""
+            savingFirst = false
             problem = ""
             ready = ""
             keyRow.clear()
@@ -53,17 +79,36 @@ Column {
         if (checking !== "") return
         problem = ""
         ready = ""
+        savingFirst = false
         keyRow.clear()
         picked = id === cfg.live_model ? "" : id
+        screenWanted = screenDefault
         if (id === "" && cfg.live_model !== "") controller.apply({ live_model: "" })
     }
     function turnOn() {
         problem = ""
+        if (keyRow.visible && keyRow.text.trim() !== "") {
+            savingFirst = true
+            keyRequest(choice.provider, "save", keyRow.text)
+            keyRow.clear()
+            return
+        }
         previous = cfg.live_model
         const id = picked
         if (!controller.apply({ live_model: id })) return
         checking = id
         check.download("live-check", '["live-check"]')
+    }
+    function keyAnswered() {
+        const key = choice && keyOf(choice.provider)
+        if (!savingFirst || !key || key.activeKeyRequest !== "") return
+        savingFirst = false
+        if (key.keyStateKind === "saved") turnOn()
+    }
+    function checkAgain() {
+        picked = cfg.live_model
+        screenWanted = cfg.live_screen
+        turnOn()
     }
     function cancel() {
         // Forgotten first: a cancelled child reports as one that went well.
@@ -79,6 +124,8 @@ Column {
             const model = root.checking
             root.checking = ""
             if (why === "") {
+                if (root.models.some(m => m.id === model && m.screen))
+                    root.controller.apply({ live_screen: root.screenWanted ? "true" : "false" })
                 root.ready = model
                 root.picked = ""
             } else {
@@ -88,7 +135,7 @@ Column {
         }
     }
 
-    visible: controller.view === "live" || controller.view === "voice" && controller.guide === ""
+    visible: controller.view === "live" || controller.view === "voice"
     width: parent ? parent.width : 640
     spacing: 22
 
@@ -111,14 +158,14 @@ Column {
         NavRow {
             title: qsTr("Talk with")
             value: root.current ? root.current.name : qsTr("Off")
-            hint: qsTr("Talk and be answered aloud, as on a phone call.")
+            hint: root.does
             onOpened: root.controller.go("live")
         }
     }
 
     Note {
         visible: root.controller.view === "live"
-        text: qsTr("Talk and be answered aloud, as on a phone call.")
+        text: qsTr("Talk and be answered aloud. A model that can see can watch your screen while you talk.")
     }
 
     SettingsSection {
@@ -136,7 +183,9 @@ Column {
             delegate: OptionRow {
                 required property var modelData
                 title: modelData.name
-                subtitle: modelData.maker + ". " + modelData.price
+                subtitle: modelData.maker + ". "
+                    + (modelData.screen ? qsTr("Hears you and can see your screen.") : qsTr("Hears you. Cannot see your screen."))
+                    + " " + modelData.price
                     + (root.keyOf(modelData.provider).keyStateKind !== "missing" ? ""
                         : "\n" + qsTr("Needs your %1 key").arg(root.controller.providerName(modelData.provider)))
                 selected: root.picked !== "" ? root.picked === modelData.id : root.cfg.live_model === modelData.id
@@ -145,53 +194,94 @@ Column {
         }
     }
 
+    // Everything needed to turn the pick on.
     SettingsSection {
+        id: turnOnSection
+        onHeightChanged: Qt.callLater(root.controller.reveal, turnOnSection)
         visible: root.controller.view === "live" && !!root.choice
         width: parent.width
-        title: qsTr("Before you turn it on")
+        title: !root.choice ? "" : root.again ? root.choice.name : qsTr("Turn on %1").arg(root.choice.name)
 
-        SettingRow {
-            title: root.choice ? qsTr("Your voice goes to %1 for the whole conversation.").arg(root.choice.maker) : ""
-            hint: (root.choice && root.choice.provider === "gemini" ? qsTr("On its free plan, Google may use it to improve its products.") + " " : "")
-                + qsTr("It costs money for every minute, and counts toward your daily spending limit.")
+        SwitchRow {
+            visible: !!root.choice && root.choice.screen
+            title: qsTr("Let it see your screen")
+            hint: qsTr("A picture of the window in front, about once a second, while Live is on.")
+                + (root.choice ? root.codec(root.choice) : "")
+            checked: root.screenWanted
+            onToggled: root.screenWanted = !root.screenWanted
         }
         KeyRow {
             id: keyRow
             readonly property var key: root.keyOf(root.choice ? root.choice.provider : "gemini")
-            visible: !!root.choice && ["missing", "unavailable"].includes(key.keyStateKind)
-                || key.keyOp === "save"
+            // A refused key can be replaced here.
+            visible: !!root.choice && (["missing", "unavailable"].includes(key.keyStateKind)
+                || key.keyOp === "save" || /\bkey\b/i.test(root.problem))
+            title: root.choice ? qsTr("%1 API key").arg(root.controller.providerName(root.choice.provider)) : ""
             helpPage: (root.controller.providers.find(p => !!root.choice && p.id === root.choice.provider) || {}).key_page || ""
+            connects: false
             busy: key.activeKeyRequest !== ""
             problem: key.keyProblem
-            onSave: text => { root.keyRequest(root.choice.provider, "save", text); clear() }
+            onSave: root.turnOn()
         }
         SettingRow {
-            title: root.checking !== "" ? qsTr("Checking the connection…") : root.problem !== "" ? qsTr("It was not turned on") : qsTr("Check the connection and turn it on")
+            visible: root.problem !== ""
+            title: root.again ? qsTr("It did not connect") : qsTr("It was not turned on")
             hint: root.problem
             hintColor: "#ff8f8a"
+        }
+        SettingRow {
+            stacked: true
+            title: !root.choice ? "" : root.checking !== "" ? qsTr("Checking the connection…")
+                : root.ability(root.choice, root.screenWanted)
+            hint: !root.choice ? "" : (root.choice.screen && root.screenWanted
+                    ? qsTr("While Live is on, your voice and pictures of your screen go to %1.").arg(root.choice.maker)
+                    : root.choice.screen
+                    ? qsTr("While Live is on, %1").arg(root.unseen(root.choice))
+                    : qsTr("While Live is on, your voice goes to %1.").arg(root.choice.maker))
+                + " " + qsTr("Longer work goes to your AI model, with pictures of the window.")
+                + (root.choice.provider === "gemini" ? " " + qsTr("On its free plan, Google may use what you send to improve its products.") : "")
+                + " " + qsTr("It costs money for every minute, and counts toward your daily spending limit.")
 
             SettingsButton {
                 kind: root.checking !== "" ? "" : "primary"
-                label: root.checking !== "" ? qsTr("Cancel") : root.problem !== "" ? qsTr("Try again") : qsTr("Turn on")
+                enabled: root.checking !== "" || !keyRow.busy
+                label: root.checking !== "" ? qsTr("Cancel") : root.problem !== "" ? qsTr("Try again")
+                    : root.again ? qsTr("Check again") : qsTr("Turn on")
                 onClicked: root.checking !== "" ? root.cancel() : root.turnOn()
             }
         }
     }
 
     SettingsSection {
+        id: onSection
+        // Shown in place of the pick once it is on.
+        onHeightChanged: if (root.ready !== "") Qt.callLater(root.controller.reveal, onSection)
         visible: root.controller.view === "live" && !!root.current && !root.choice && root.checking === ""
         width: parent.width
 
         SettingRow {
             title: root.ready !== "" && root.ready === root.cfg.live_model ? qsTr("Ready") : qsTr("Live conversation is on")
-            hint: qsTr("Press the microphone button on the bar to talk. Press it again, or Stop, to end.")
+            hint: !root.current ? "" : qsTr("Press the microphone button on the bar to talk. Press it again, or Stop, to end.")
+                + " " + qsTr("While you talk, your voice goes to %1.").arg(root.current.maker)
+
+            SettingsButton {
+                label: qsTr("Check connection")
+                onClicked: root.checkAgain()
+            }
         }
         SwitchRow {
             visible: !!root.current && root.current.screen
             title: qsTr("Let it see your screen")
-            hint: root.current ? qsTr("While you talk, a picture of the window in front is sent to %1 about once a second.").arg(root.current.maker) : ""
+            hint: !root.current ? ""
+                : (root.cfg.live_screen
+                    ? qsTr("While you talk, a picture of the window in front is sent to %1 about once a second.").arg(root.current.maker)
+                    : qsTr("Off: %1").arg(root.unseen(root.current))) + root.codec(root.current)
             checked: root.cfg.live_screen
             onToggled: root.controller.apply({ live_screen: root.cfg.live_screen ? "false" : "true" })
+        }
+        SettingRow {
+            visible: !!root.current && !root.current.screen
+            title: root.current ? root.ability(root.current, false) : ""
         }
     }
 }

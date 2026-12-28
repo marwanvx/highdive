@@ -413,31 +413,6 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_password_field_ends_the_turn_and_says_what_the_user_has_to_do() {
-    let r = run(
-        vec![
-            ("press_keys", json!({"keys": ["a"]})),
-            ("screenshot", json!({})),
-        ],
-        40,
-        |s| {
-            let mut secret = highdive_core::action::Context::focused(1);
-            secret.element = Some(highdive_core::action::Element {
-                role: "password text".into(),
-                ..Default::default()
-            });
-            *s.context.lock().unwrap() = secret;
-        },
-    )
-    .await;
-    let Outcome::Paused(why) = &r.outcome else {
-        panic!("{:?}", r.outcome)
-    };
-    assert!(why.contains("fill in the password"), "{why}");
-    assert!(r.seen.interrupted, "a paused turn must not run on");
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn the_step_limit_pauses_the_task() {
     let at = json!({"at": {"x": 100, "y": 60}});
     let r = run(vec![("move", at.clone()); 3], 2, |_| ()).await;

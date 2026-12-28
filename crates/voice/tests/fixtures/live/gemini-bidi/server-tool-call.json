@@ -1,0 +1,13 @@
+{
+  "toolCall": {
+    "functionCalls": [
+      {
+        "id": "call_123",
+        "name": "searchFlights",
+        "args": {
+          "destination": "Seattle"
+        }
+      }
+    ]
+  }
+}

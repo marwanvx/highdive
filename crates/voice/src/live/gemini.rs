@@ -9,6 +9,35 @@ const HOST: &str = "generativelanguage.googleapis.com";
 /// The revision Google's SDK sends on the socket.
 const REVISION: &str = "2026-05-20";
 
+/// Nano-USD for tokens at Live 1's list prices, which Gemini 4 Live shares. Each side is its
+/// counts by modality, under `count`, and its total; what is left unsorted counts as audio.
+pub(super) fn token_cost(
+    input: (&Value, u64),
+    output: (&Value, u64),
+    thoughts: u64,
+    count: &str,
+) -> u64 {
+    let split = |(parts, all): (&Value, u64), rate: fn(&str) -> u64, rest: u64| {
+        let mut counted = 0;
+        let mut cost = 0;
+        for part in parts.as_array().into_iter().flatten() {
+            let tokens = part[count].as_u64().unwrap_or(0);
+            let modality = part["modality"].as_str().unwrap_or_default();
+            counted += tokens;
+            cost += tokens * rate(&modality.to_ascii_lowercase());
+        }
+        cost + all.saturating_sub(counted) * rest
+    };
+    // Text, audio and pictures in; text and audio out.
+    let in_rate = |m: &str| match m {
+        "text" => 750,
+        "image" | "video" => 1_000,
+        _ => 3_000,
+    };
+    let out_rate = |m: &str| if m == "text" { 4_500 } else { 12_000 };
+    split(input, in_rate, 3_000) + split(output, out_rate, 12_000) + thoughts * 4_500
+}
+
 pub struct Gemini {
     model: &'static str,
     key: String,
@@ -17,7 +46,7 @@ pub struct Gemini {
     interaction: String,
     /// The transcripts that are the user's.
     users: Vec<String>,
-    /// Token cost so far, of `usage_update` deltas.
+    /// Token cost so far: the largest usage report.
     spent: u64,
     closing: bool,
 }
@@ -40,8 +69,8 @@ impl Gemini {
         self.model.contains("duplex")
     }
 
-    /// Duplex reports cumulative seconds and tokens; Live 1 the tokens of each turn.
-    fn cost(&mut self, usage: &Value, total: bool) -> Option<u64> {
+    /// Both report totals for the session so far: Duplex seconds and tokens, Live 1 tokens.
+    fn cost(&mut self, usage: &Value) -> Option<u64> {
         let n = |key: &str| usage[key].as_f64().unwrap_or(0.) as u64;
         if self.duplex() {
             // Nano-USD: $0.09 and $0.105 a minute, $1.50 and $7.50 a million tokens.
@@ -51,44 +80,21 @@ impl Gemini {
                 + (n("total_output_tokens") + n("total_thought_tokens")) * 7_500;
             return (cost > 0).then_some(cost);
         }
-        // Text, audio and pictures in; text and audio out. Unsorted tokens count as audio.
-        let split = |key: &str, all: u64, rate: fn(&str) -> u64, rest: u64| {
-            let mut counted = 0;
-            let mut cost = 0;
-            for part in usage[key].as_array().into_iter().flatten() {
-                let tokens = part["tokens"].as_u64().unwrap_or(0);
-                let modality = part["modality"].as_str().unwrap_or_default();
-                counted += tokens;
-                cost += tokens * rate(&modality.to_ascii_lowercase());
-            }
-            cost + all.saturating_sub(counted) * rest
-        };
-        let input = split(
-            "input_tokens_by_modality",
-            n("total_input_tokens"),
-            |m| match m {
-                "text" => 750,
-                "image" | "video" => 1_000,
-                _ => 3_000,
-            },
-            3_000,
+        let total = token_cost(
+            (&usage["input_tokens_by_modality"], n("total_input_tokens")),
+            (
+                &usage["output_tokens_by_modality"],
+                n("total_output_tokens"),
+            ),
+            n("total_thought_tokens"),
+            "tokens",
         );
-        let output = split(
-            "output_tokens_by_modality",
-            n("total_output_tokens"),
-            |m| if m == "text" { 4_500 } else { 12_000 },
-            12_000,
-        );
-        let turn = input + output + n("total_thought_tokens") * 4_500;
-        if turn == 0 {
+        if total == 0 {
             return None;
         }
-        // A final report may be the session's total rather than one more turn.
-        self.spent = if total {
-            self.spent.max(turn)
-        } else {
-            self.spent + turn
-        };
+        // Adding reports up would count the first request once more with every one that follows.
+        // It stays across a reconnect, which is to the same session.
+        self.spent = self.spent.max(total);
         Some(self.spent)
     }
 
@@ -134,13 +140,13 @@ impl Gemini {
                     Value::Null if kind == "usage_update" => event,
                     usage => usage,
                 };
-                if let Some(cost) = self.cost(usage, false) {
+                if let Some(cost) = self.cost(usage) {
                     out.push(Decoded::Event(Event::Cost(cost)));
                 }
             }
             "interaction.requires_reconnection" => out.push(Decoded::Reconnect),
             "interaction.completed" | "interaction.cancelled" | "interaction.canceled" => {
-                if let Some(cost) = self.cost(&event["usage"], true) {
+                if let Some(cost) = self.cost(&event["usage"]) {
                     out.push(Decoded::Event(Event::Cost(cost)));
                 }
                 out.push(Decoded::Closed);
@@ -169,6 +175,10 @@ impl Protocol for Gemini {
     }
 
     fn takes_news(&self) -> bool {
+        !self.duplex()
+    }
+
+    fn stills(&self) -> bool {
         !self.duplex()
     }
 
@@ -232,7 +242,23 @@ impl Protocol for Gemini {
                 "mime_type": "image/jpeg",
                 "data": base64(jpeg),
             }),
-            Command::Result { call, ok, text } => json!({
+            Command::Show { jpeg, text, silent } if !self.duplex() => {
+                let mut content = Vec::new();
+                if !text.is_empty() {
+                    content.push(json!({"type": "text", "text": text}));
+                }
+                if let Some(jpeg) = jpeg {
+                    let image = base64(jpeg);
+                    content
+                        .push(json!({"type": "image", "mime_type": "image/jpeg", "data": image}));
+                }
+                let mut input = json!({"event_type": "input", "content": content});
+                if *silent {
+                    input["mode"] = "silent".into();
+                }
+                input
+            }
+            Command::Result { call, ok, text, .. } => json!({
                 "event_type": "function_result",
                 "call_id": call.id,
                 "name": call.name,
@@ -246,7 +272,7 @@ impl Protocol for Gemini {
                 "event_type": "input",
                 "content": [{"type": "text", "text": text}],
             }),
-            Command::News { .. } | Command::End => return Vec::new(),
+            Command::News { .. } | Command::Show { .. } | Command::End => return Vec::new(),
         };
         vec![message.to_string()]
     }

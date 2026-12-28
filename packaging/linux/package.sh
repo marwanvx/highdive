@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds target/package/highdive_<version>_<arch>.deb and its SHA-256 file. The package carries its own Qt and
 # ICU, whose versions differ between systems, and runs on the Ubuntu it is built on and later ones: build a
-# release on the oldest supported one. Needs the build packages from the README, dpkg-dev, patchelf,
+# release on the oldest supported one. Needs the build packages from docs/DEVELOPMENT.md, dpkg-dev, patchelf,
 # qt6-qpa-plugins and the QML modules copied below.
 set -euo pipefail
 umask 022
@@ -37,7 +37,8 @@ done
 for file in metadata.json extension.js shell.js overlay.js windows.js; do
     install -Dm644 -t "$root/usr/share/gnome-shell/extensions/$uuid" "gnome-extension/$file"
 done
-install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE README.md CHANGELOG.md
+# The library itself is not shipped: the user's computer downloads it, and its licence asks for this.
+install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE README.md CHANGELOG.md packaging/licenses/OpenH264-BINARY_LICENSE.txt
 printf 'Copyright 2026 Highdive contributors\nLicensed under Apache-2.0. The full text is in LICENSE in this folder.\nQt and ICU in /usr/lib/highdive/qt come from Ubuntu, unchanged but for their search path. Their licences are in\nlicenses/, and their source is in Ubuntu'"'"'s archive.\n' >"$root/usr/share/doc/highdive/copyright"
 python3 packaging/linux/rust-licenses.py | gzip -9n >"$root/usr/share/doc/highdive/rust-licenses.gz"
 
@@ -90,7 +91,6 @@ Architecture: $arch
 Maintainer: Highdive contributors <marwanvx@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $libraries, xkb-data, xclip, wl-clipboard, pkexec
-Recommends: tesseract-ocr, tesseract-ocr-eng
 Section: utils
 Priority: optional
 Homepage: https://github.com/marwanvx/highdive

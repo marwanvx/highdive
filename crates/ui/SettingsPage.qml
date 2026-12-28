@@ -36,6 +36,7 @@ Window {
     property string aiFrom: ""
     property string modelFrom: ""
     property string providersFrom: ""
+    property string liveFrom: ""
     property var openers: ({})
 
     // The first-start guide: the step shown, or "" outside it. A step reuses the settings pages.
@@ -46,7 +47,7 @@ Window {
     // Only GNOME Wayland has something to allow. X11 and Windows have no such step.
     readonly property var guideSteps: controlsPage.gnomeWayland ? ["ai", "permissions", "voice", "try"] : ["ai", "voice", "try"]
     readonly property int guideAt: guideSteps.indexOf(guide)
-    readonly property bool guideDeeper: ["model", "speech", "languages"].includes(view) || (view === "providers" && providersFrom === "model")
+    readonly property bool guideDeeper: ["model", "speech", "languages", "live"].includes(view) || (view === "providers" && providersFrom === "model")
     // Whether this step needs nothing more, so that going on skips nothing.
     readonly property bool stepDone: guide === "ai" ? setupComplete
         : guide === "permissions" ? controlsPage.ready
@@ -81,6 +82,7 @@ Window {
             if (to === "ai") aiFrom = from
             if (to === "model") modelFrom = from
             if (to === "providers") providersFrom = from
+            if (to === "live") liveFrom = from
             openers[to] = opener
         }
         if (step !== undefined) guide = step
@@ -94,7 +96,7 @@ Window {
         if (!reduced && from !== to) { slide.from = deeper ? 28 : -28; arrive.restart() }
     }
     function above(of) {
-        return ({ languages: "voice", speech: "voice", live: "voice", ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
+        return ({ languages: "voice", speech: "voice", live: liveFrom, ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
     }
     function back() {
         if (view === "") visible = false
@@ -132,15 +134,15 @@ Window {
 
     // Until the first read, the config.toml defaults.
     property var config: ({
-        engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
+        engine: "", thinking: "low", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base", gguf_model: "",
         live_model: "", live_screen: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
-        daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
-        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false
+        daily_spend_cap_cents: -1, subtitle_color: "#ffffff", custom_instructions: "", memory: false,
+        subtitle_background: "#000000", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false
     })
-    property var tiers: []
+    property var thinkingLevels: []
     property int maxInstructions: 4000
     property int maxRequest: 8000
     property string debugLogFolder: ""
@@ -172,6 +174,14 @@ Window {
     // The core's table of providers, and the chosen one's row.
     property var providers: []
     property var liveModels: []
+    // The live model of this id, if it is one: it answers only in live conversation.
+    function liveModel(id) { return liveModels.find(m => m.id === String(id).replace(/^models\//, "")) }
+    // Saved as the model for typed tasks by an older version or by hand.
+    readonly property var wrongModel: liveModel(config.model)
+    function setUpLive(id) {
+        go("live")
+        livePage.pick(id)
+    }
     readonly property var provider: providers.find(p => p.id === config.engine) || ({})
     // The user's own server needs an address and may need no key.
     readonly property bool custom: provider.custom === true
@@ -192,7 +202,7 @@ Window {
         if (!chosen) return false
         if (custom && config.base_url.trim() === "") return false
         if (usesKey && !custom && !keyringKeySaved) return false
-        if (needsModel && config.model.trim() === "") return false
+        if (needsModel && config.model.trim() === "" || wrongModel) return false
         if (capped && config.daily_spend_cap_cents === 0) return false
         return usesKey || modelState === "ready"
     }
@@ -210,6 +220,8 @@ Window {
             if (keyStateKind === "missing")
                 return qsTr("Paste your key to connect.")
         }
+        if (wrongModel)
+            return qsTr("%1 is for live conversation, not for typed tasks. Choose another model.").arg(config.model)
         if (needsModel && config.model.trim() === "")
             return qsTr("Choose a model that can see pictures and use tools.")
         if (capped && config.daily_spend_cap_cents === 0)
@@ -234,6 +246,7 @@ Window {
         if (working) return qsTr("Checking…")
         if (custom && config.base_url.trim() === "") return qsTr("Needs an address")
         if (usesKey && !custom && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
+        if (wrongModel) return qsTr("Choose another model")
         if (needsModel && config.model.trim() === "") return qsTr("Choose a model")
         if (capped && config.daily_spend_cap_cents === 0) return qsTr("Daily limit is $0")
         if (usesKey) return config.model !== "" ? config.model : qsTr("Recommended")
@@ -317,6 +330,13 @@ Window {
                 Math.max(0, scroller.contentHeight - scroller.height),
                 scroller.contentY + bottom - scroller.height + padding)
     }
+    // What a click opened further down is brought into view, its title first.
+    function reveal(item) {
+        if (!item.visible || !insideBody(item)) return
+        const top = item.mapToItem(body, 0, 0).y
+        const want = Math.min(top - 16, top + item.height + 16 - scroller.height)
+        if (want > scroller.contentY) scroller.contentY = want
+    }
     onActiveFocusItemChanged: {
         byKeys = Date.now() - pressed > 400
         revealFocus()
@@ -326,7 +346,7 @@ Window {
         // Asked for again while it is open, it stays where the user is.
         const afresh = !visible || !!section
         if (section) guide = ""
-        if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
+        if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = liveFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
         // In the middle, where the logo was: Windows and GNOME would leave a new window in a corner or at a side.
         if (!visible) {
             // On X11 the available height is that of all the screens together.
@@ -366,7 +386,7 @@ Window {
         config = snapshot.config
         envKey = snapshot.environment_key_name
         environmentKeyInBar = snapshot.environment_key_available
-        tiers = snapshot.tiers
+        thinkingLevels = snapshot.thinking_levels
         maxInstructions = snapshot.max_instructions
         maxRequest = snapshot.max_request
         debugLogFolder = snapshot.debug_log_folder
@@ -559,6 +579,7 @@ Window {
             target.keyOp = ""
             target.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
             target.keyProblem = why
+            if (live) livePage.keyAnswered()
             // The AI's own key was saved from the live page.
             if (live && changed && provider === page.config.engine) {
                 page.keyCheckedFor = ""
@@ -816,6 +837,13 @@ Window {
                             onOpened: page.go("voice")
                         }
                         NavRow {
+                            glyph: "spark"
+                            title: qsTr("Live conversation")
+                            value: livePage.current ? livePage.current.name : qsTr("Off")
+                            hint: livePage.does
+                            onOpened: page.go("live")
+                        }
+                        NavRow {
                             glyph: "bubble"
                             title: qsTr("Reply text")
                             value: replyPage.summary
@@ -876,7 +904,7 @@ Window {
                             readonly property bool asks: page.config.approvals === "dangerous"
                             title: qsTr("Ask before risky actions")
                             hint: asks ? qsTr("Sending, deleting and buying wait for your yes.")
-                                : qsTr("Off: it sends, deletes and buys without asking. Passwords and payment fields are still left to you.")
+                                : qsTr("Off: it sends, deletes, buys and types into hidden password fields without asking.")
                             hintColor: asks ? "#8f96a4" : "#ffbe6b"
                             checked: asks
                             onToggled: page.apply({ approvals: asks ? "never" : "dangerous" })

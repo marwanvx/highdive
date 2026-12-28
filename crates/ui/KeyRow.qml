@@ -11,6 +11,8 @@ SettingRow {
     property string placeholder: qsTr("Paste your key")
     // Where the provider says how to get one.
     property string helpPage
+    // False where another button on the page saves the key.
+    property bool connects: true
     readonly property alias text: field.text
     signal save(string key)
     signal remove
@@ -30,7 +32,7 @@ SettingRow {
 
         Field {
             id: field
-            width: parent.width - connect.width - 8
+            width: parent.width - (connect.visible ? connect.width + 8 : 0)
             secret: true
             label: qsTr("API key")
             placeholder: row.placeholder
@@ -38,6 +40,7 @@ SettingRow {
         }
         SettingsButton {
             id: connect
+            visible: row.connects
             x: parent.width - width
             height: 40
             label: row.busy ? qsTr("Connecting…") : qsTr("Connect")

@@ -6,7 +6,9 @@ use crate::{
         uncovered, window,
     },
     image::Image,
-    linux::elements::{field_toplevel, focused_elements, operation, set_value, users_toplevel},
+    linux::elements::{
+        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+    },
 };
 use highdive_core::{
     action::{Authorized, Context, Effect, InputEvent},
@@ -21,7 +23,7 @@ use highdive_desktop::{
             gnome::{BridgeError, Shell},
         },
     },
-    coords::{Layout, Limit, ModelPoint, Rect},
+    coords::{Layout, Limit, ModelPoint},
     eis::EisInput,
     elements::{
         Element, Operability, Outcome, Toplevel,
@@ -310,11 +312,9 @@ impl SceneSource for Gnome {
         let started = Instant::now();
         match self.bus.get(atspi::connect).await {
             Some(bus) => {
-                let masked = accessibility::protect(&mut scene, &bus, &top).await;
-                if masked.is_err() {
+                if !accessibility::protect(&mut scene, &bus, &top).await {
                     self.bus.forget();
                 }
-                masked?;
             }
             None => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
         }
@@ -627,49 +627,6 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         Ok(())
     }
 
-    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
-        use crate::ocr::{self, Area};
-        if !highdive_voice::models::ocr_available() {
-            return None;
-        }
-        let top = self
-            .scenes
-            .toplevels()
-            .await
-            .ok()?
-            .into_iter()
-            .rev()
-            .find(|t| t.focused)?;
-        let area = match area {
-            Area::Focused => Area::Element(self.values.field_bounds(&top).await?),
-            other => other,
-        };
-        let (view, target) = self.grab(vec![], false).await.ok()?;
-        let area = area.on_buffer(&target.stream);
-        let image = view.full.unwrap_or(view.image);
-        let logical = target.stream.logical;
-        // Cropping a turned buffer by the window's upright rectangle would read the wrong pixels.
-        if target.stream.rotation != highdive_desktop::coords::Rotation::None {
-            return None;
-        }
-        if logical
-            != Rect::new(
-                top.frame.x.into(),
-                top.frame.y.into(),
-                top.frame.width.into(),
-                top.frame.height.into(),
-            )
-        {
-            return None;
-        }
-        if !self.scenes.toplevels().await.ok()?.contains(&top) {
-            return None;
-        }
-        let field = ocr::crop(&image, area, logical, top.frame)?;
-        drop(image);
-        ocr::read(field).await
-    }
-
     async fn capture(
         &mut self,
         marks: Vec<(u32, Bounds)>,
@@ -707,6 +664,13 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 
     async fn focused_window(&mut self) -> Option<u64> {
         self.scenes.focused_id().await.ok()
+    }
+
+    async fn own_focus(&mut self) -> bool {
+        self.scenes.toplevels().await.is_ok_and(|all| {
+            all.iter()
+                .any(|t| t.focused && t.pid.is_some_and(highdive_core::is_client))
+        })
     }
 
     fn screens(&mut self) -> Option<Screens> {
@@ -839,7 +803,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
             win.app = w.app;
         }
         if let Ok(tops) = self.scenes.toplevels().await
-            && let Some(top) = tops.iter().rev().find(|t| t.focused)
+            && let Some(top) = pointed_toplevel(&tops, at)
         {
             ctx.element = self.values.target(top, at).await;
         }
@@ -934,7 +898,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use highdive_desktop::capture::filter::Rect as R;
+    use highdive_desktop::{capture::filter::Rect as R, coords::Rect};
 
     fn scene(window: u64, width: i32) -> Scene {
         let r = R {

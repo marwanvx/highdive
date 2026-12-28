@@ -1,11 +1,45 @@
 # Development
 
-How to build, test and debug Highdive. Build and run packages are in the [README](../README.md). The tests also need these ([ci.yml](../.github/workflows/ci.yml) is authoritative):
+How to build, test and debug Highdive. The packages to build and run it are [below](#build-from-source). The tests also need these ([ci.yml](../.github/workflows/ci.yml) is authoritative):
 
 ```sh
 sudo apt install gjs nodejs libglib2.0-bin gsettings-desktop-schemas xvfb xauth x11-xkb-utils \
   dbus-daemon at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0
 ```
+
+## Build from source
+
+For work on Highdive, or for an Ubuntu version or distribution without a package. Packages are named as on Ubuntu.
+
+1. Install the packages and [rustup](https://rustup.rs). The pinned Rust version downloads on the first build.
+
+   ```sh
+   # build
+   sudo apt install build-essential pkg-config git curl cmake python3 libasound2-dev \
+     libpipewire-0.3-dev libclang-dev qt6-base-dev qt6-declarative-dev
+   # run
+   sudo apt install libxkbcommon0 xkb-data qt6-qpa-plugins qml6-module-qtquick \
+     qml6-module-qtquick-window qml6-module-qtquick-shapes \
+     qml6-module-qtqml-workerscript qml6-module-qt-labs-platform xclip wl-clipboard
+   ```
+
+2. Get the code and build it.
+
+   ```sh
+   git clone https://github.com/marwanvx/highdive.git
+   cd highdive
+   ./run --version
+   ```
+
+3. On GNOME Wayland, link the extension, then log out and back in:
+
+   ```sh
+   extensions="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+   mkdir -p "$extensions"
+   ln -s "$PWD/gnome-extension" "$extensions/highdive@marwanvx.github.io"
+   ```
+
+4. Start it with `./run` and keep that terminal open. Then follow the [README](../README.md#start-in-3-steps), with `./run` in place of `highdive` in commands.
 
 ## Build and check
 
@@ -63,7 +97,7 @@ isolated cargo test --locked -p highdive-agent --test ui -- --ignored
 
 The [Windows workflow](../.github/workflows/windows.yml) runs on Windows Server 2025, with the same documentation-only filter on pull requests, as three jobs side by side:
 
-- **Windows**: Clippy and `cargo test` without the bar, a run with German formats, the core, agent and CLI tests again as a standard user with a Unicode name ([windows-standard-user.ps1](../.github/windows-standard-user.ps1), which creates and removes a local account: CI only), and real images read with a pinned Tesseract.
+- **Windows**: Clippy and `cargo test` without the bar, a run with German formats, the core, agent and CLI tests again as a standard user with a Unicode name ([windows-standard-user.ps1](../.github/windows-standard-user.ps1), which creates and removes a local account: CI only).
 - **Desktop**: capture, input, key watch, UI Automation and whole-task tests on the runner's own desktop, set to 1920x1080.
 - **Bar (Qt)**: builds the bar and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifact. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
 
@@ -106,12 +140,11 @@ Processors without AVX are not emulated: [windows-package-cpu.ps1](../.github/wi
 | Double Escape on X11 | `isolated cargo test --locked -p highdive-desktop --test keys -- --ignored` and `isolated cargo test --locked -p highdive-agent --lib double_escape -- --ignored` | |
 | Setting values in real toolkits | `isolated cargo test --locked -p highdive-desktop --test set gtk3 -- --ignored` (or `gtk4`, one toolkit per run; see [set.rs](../crates/desktop/tests/set.rs) for the others) | the toolkit, at-spi2-core |
 | Element positions | `cargo build --locked -p highdive-cli`, then `isolated node crates/desktop/tests/manual/elements.mjs` | Chrome, GTK 4, Node |
-| OCR | `cargo test --locked -p highdive-agent --lib recognizes_english_fields -- --ignored`, then `isolated cargo test --locked -p highdive-agent --test ocr -- --ignored` | Tesseract, `tesseract-ocr-eng`, `highdive setup ocr download` |
 | Real Secret Service | `isolated sh -c 'echo x \| gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test --locked --lib a_real_keyring -- --ignored'` | gnome-keyring |
 | Installed Codex offers only Highdive's tools | `cargo test --locked --lib installed_codex -- --ignored` | Codex CLI; calls no model |
 | Speech timing and Piper | `cargo test --locked -p highdive-voice <name> -- --ignored --nocapture` with `paced_commands`, `partials_vs_final`, `english_pcm`, or `loaded_finals` (add `--release`) | the installed models |
 
-Run the keyring line only through `isolated`: on your own session it writes to your keyring. The OCR unit test (`recognizes_english_fields`) and the speech tests read the models installed in your own home, so they run outside `isolated`; `--test ocr` opens a window, so it runs inside and uses the system's Tesseract data. The pipeline colour-latency test ([capture.rs](../crates/desktop/tests/capture.rs)) needs a private PipeWire node built from `tests/manual/colour.c`; there is no ready recipe for it.
+Run the keyring line only through `isolated`: on your own session it writes to your keyring. The speech tests read the models installed in your own home, so they run outside `isolated`. The pipeline colour-latency test ([capture.rs](../crates/desktop/tests/capture.rs)) needs a private PipeWire node built from `tests/manual/colour.c`; there is no ready recipe for it.
 
 ### Tests that spend money or quota
 
@@ -217,7 +250,7 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 
 - **Ubuntu**: script tests, format, clippy, `cargo test`, replay budgets.
 - **X11**: the X11 suites above.
-- **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, Tesseract on an English image, whisper.cpp transcription of a file). Not a packaged install, microphone or desktop test.
+- **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, whisper.cpp transcription of a file). Not a packaged install, microphone or desktop test.
 
 Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the build setup changed, to save a build cache for later pull requests. Only `main` saves caches.
 

@@ -192,10 +192,15 @@ fn run(file: &Path) -> Result<()> {
 /// The installer ends this copy, replaces it and starts the new one.
 #[cfg(windows)]
 fn run(file: &Path) -> Result<()> {
-    std::process::Command::new(file)
-        .args(["/SILENT", "/RELAUNCH=1"])
-        .spawn()
-        .map_err(|e| format!("could not start the installer: {e}"))?;
+    let mut installer = std::process::Command::new(file);
+    installer.args(["/SILENT", "/RELAUNCH=1"]);
+    // Apart from Highdive's job, which ends with Highdive, and the installer ends that first.
+    highdive_core::start_apart(&mut installer).map_err(|e| {
+        format!(
+            "could not start the installer ({e}). Quit Highdive, then run {}",
+            file.display()
+        )
+    })?;
     Ok(())
 }
 

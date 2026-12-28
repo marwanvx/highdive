@@ -3,7 +3,7 @@
 use super::value::{FOCUSED, Values, focused_window};
 use super::*;
 use crate::elements::{SELECTED_CHARS, Toplevel};
-use highdive_core::{action::Element as Control, risk};
+use highdive_core::action::Element as Control;
 use std::{
     pin::Pin,
     sync::atomic::{AtomicUsize, Ordering},
@@ -11,8 +11,6 @@ use std::{
 
 const PASSWORD_TEXT: u32 = 40;
 const TERMINAL: u32 = 60;
-/// Editable lines and boxes of text.
-const FIELDS: [u32; 2] = [61, 79];
 /// A page or other document of a browser.
 const WEB_DOCUMENT: u32 = 95;
 /// Text that its parent's text already holds.
@@ -77,16 +75,6 @@ fn selected<'a>(
         }
         // None: the object holds no text.
         let own = own_selection(bus, app, &path).await.ok();
-        if own.as_ref().is_some_and(|own| !own.is_empty()) && FIELDS.contains(&node.role) {
-            let field = Control {
-                role: "textbox".into(),
-                name: accessible_name(bus, app, &path).await.unwrap_or_default(),
-                ..Default::default()
-            };
-            if risk::private_field(&field) {
-                return nothing;
-            }
-        }
         // A browser's page reports a selection whenever something in it is selected: without one
         // there is nothing to walk a big page for.
         if node.role == WEB_DOCUMENT && own.as_ref().is_some_and(String::is_empty) {

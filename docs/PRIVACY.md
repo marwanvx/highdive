@@ -15,9 +15,9 @@ Choose it in **Settings → AI provider and key**. Codex goes through the signed
 - the name and version of your operating system and the name of your desktop (no computer name, user name or hardware);
 - with more than one screen, their number and sizes and which one holds the pictured window;
 - where your Documents and Downloads folders are, with your home folder written as `~` (a folder whose path holds your account name elsewhere is left out);
-- images of the focused window, control labels and text read from the screen;
-- the kind and name of the field you are in when you ask, never for a password or payment field;
-- the text you have selected there when you ask, at most 1,000 characters, never from a password or payment field;
+- images of the focused window (or the [whole monitor](#what-the-images-hide)), control labels and text read from the screen;
+- the kind and name of the field you are in when you ask, never for a hidden password field;
+- the text you have selected there when you ask, at most 1,000 characters, never from a hidden password field;
 - tool results, and the model's notes of facts it found;
 - the names of installed and running apps (not the titles of other windows);
 - clipboard text, if a read is allowed;
@@ -38,15 +38,15 @@ To end an active stream, turn the microphone off. To remove the saved key, use *
 
 ## Live conversation
 
-Off by default. While a session is open (from the mic button until it ends), everything the microphone hears is streamed to Google or OpenAI, the maker of the chosen live model, including other people and sounds nearby. With **live screen** on, a picture of the focused window goes too, at most once a second; without it, one goes only when the model asks to look. Pictures are masked as [below](#what-the-images-hide). Highdive writes no audio or transcript to disk and asks both makers not to store the session; what they keep is set by their own terms. The connection check sends no audio.
+Off by default. While a session is open (from the mic button until it ends), everything the microphone hears is streamed to Google or OpenAI, the maker of the chosen live model, including other people and sounds nearby. With **Let it see your screen** on, a picture of the focused window goes too, about once a second. Gemini Live and Gemini 4 Live also get a full-size one when you start to speak (Gemini Live), after each step they take and when they ask to look. GPT-Live gets the screen as video over a WebRTC connection, which also carries the sound; setting it up tells OpenAI this computer's address on its local network. With the switch off, a Google model still gets a picture when it asks to look, and GPT-Live gets none. Work the live model hands to your AI model goes to that provider as a typed task does, with pictures of the window. Settings says this beside **Turn on**, where the screen switch starts on for a model that can see; nothing is sent before you press it. Pictures are masked as [below](#what-the-images-hide). Highdive writes no audio or transcript to disk. It asks Google, for Gemini Live and Duplex, and OpenAI not to store the session. The service of Gemini 4 Live has no such switch and holds the session so that a dropped connection can resume. What each maker keeps is set by its own terms. The connection check sends no audio.
 
 ## What the images hide
 
-A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. This is filtering, not a guarantee:
+A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. When the desktop, the taskbar or a panel has the focus (on GNOME also when no window has it), the frame is the whole monitor, so every window on it is seen; Highdive's own windows are still blacked out, and password fields are looked for only in the focused one. This is filtering, not a guarantee:
 
-- On GNOME, password fields and notifications are masked where accessibility reports them. **If the password-field scan times out (after one longer retry), or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider without password masks.** After a timeout the next tool result says the check was skipped. A password field that is found but cannot be masked blocks the frame. A password field, or a notification only accessibility reports, that appears or moves between the scan and the picture is not masked.
+- On GNOME, password fields and notifications are masked where accessibility reports them, as far as a search of at most half a second finds them. **If that search fails or takes longer, or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider, with only the masks found by then.** A password field normally shows dots. After a failed or slow search the next tool result says it did not finish. A password field, or a notification only accessibility reports, that appears or moves between the scan and the picture is not masked.
 - On native X11 **password fields are not masked**.
-- On Windows, password fields that the app reports are masked, and no picture is taken if the search for them does not end within 5 s. A field in an app that does not report it is not masked, nor one on a very long web page that has only just opened, until the browser reports it. Windows of other programs that cover the focused one are blacked out, but what a click-through overlay draws is in the picture, and notifications have not been checked.
+- On Windows, password fields that the app reports are masked, as far as a search of at most half a second (one second if UI Automation hangs) finds them. **If that search fails or takes longer, the screenshot still goes to the provider without these masks**, and the next tool result says the search did not finish. A field in an app that does not report it is not masked, nor one on a very long web page that has only just opened, until the browser reports it. Windows of other programs that cover the focused one are blacked out, but what a click-through overlay draws is in the picture, and notifications have not been checked.
 - Private text in ordinary fields and documents is visible.
 
 The setting **See buttons and text in apps** makes more apps share the names of their controls and their text, and report their password fields. It turns on your desktop's accessibility support, which other programs of your account can use too. A new install on Linux turns it on; the switch in Settings turns it off.
@@ -59,7 +59,7 @@ Changing the provider or endpoint stops a running task before anything more is s
 
 ## Other network use
 
-An installed Highdive asks GitHub once a day whether there is a new release and downloads it, unless **Settings → Update automatically** is off; the request says nothing about you beyond your IP address. Downloading a speech model, voice, OCR data or a speech program contacts its host. So can actions such as opening a URL.
+An installed Highdive asks GitHub once a day whether there is a new release and downloads it, unless **Settings → Update automatically** is off; the request says nothing about you beyond your IP address. Downloading a speech model, voice, a speech program or [GPT-Live's video library](USING.md#live-conversation) (from `ciscobinary.openh264.org`) contacts its host. So can actions such as opening a URL.
 
 ## Retention
 
@@ -81,7 +81,7 @@ Each service has its own terms. Check them for your account before sharing.
 
 Off unless you turn on **Settings → Record problems** (`debug_log` in the config file, or `highdive debug log on`). Highdive then writes one file a day, `debug-YYYY-MM-DD.jsonl`, to `~/.local/state/highdive/` (`%LOCALAPPDATA%\highdive\` on Windows). Your user account alone can read it, a day's file stops at 5 MB, and files older than a week are removed when a new one starts. Highdive sends it nowhere.
 
-It holds the time, the Highdive version, system and processor type, the provider and model ID, when tasks and their steps started and ended and how long they took, token counts, the kind of each action (click, type, open) and whether it worked, that you were asked something and what you answered (yes or no), errors as a category and status code, whether the conversation was kept, the names of settings you changed, and when a voice turn started, how long it was and why it ended.
+It holds the time, when Highdive started and ended normally, when its bar was shown, hidden or minimized, where in its own code it failed or the code Windows gave when it crashed, the Highdive version, system and processor type, the provider and model ID, when tasks and their steps started and ended and how long they took, token counts, the kind of each action (click, type, open) and whether it worked, that you were asked something and what you answered (yes or no), errors as a category and status code, why a picture of the screen could not be taken, that an opened app did not take focus (all as fixed words, never the message), whether the conversation was kept, the names of settings you changed, and when a voice turn started, how long it was and why it ended.
 
 It never holds what you said or typed, replies, screen content, window titles, control names, file names or paths, addresses, clipboard text, pictures, audio or keys. A model ID that looks like a path, address or key is written as `other`.
 

@@ -17,6 +17,23 @@ pub(crate) fn users_toplevel(
     field_toplevel(toplevels).filter(|top| !top.pid.is_some_and(ours))
 }
 
+/// Whose controls say what an input lands on: the focused window's, unless the point is on another
+/// program's window, as it can be on the whole screen.
+pub(crate) fn pointed_toplevel(tops: &[Toplevel], at: Option<(f64, f64)>) -> Option<&Toplevel> {
+    let focused = tops.iter().rev().find(|t| t.focused);
+    let under = at.and_then(|(x, y)| {
+        tops.iter().rev().find(|t| {
+            let (left, top) = (f64::from(t.frame.x), f64::from(t.frame.y));
+            (left..left + f64::from(t.frame.width)).contains(&x)
+                && (top..top + f64::from(t.frame.height)).contains(&y)
+        })
+    });
+    match under {
+        Some(under) if focused.is_none_or(|f| f.pid != under.pid) => Some(under),
+        _ => focused,
+    }
+}
+
 pub async fn operation(
     values: &mut Values,
     authorized: Authorized,
@@ -56,6 +73,28 @@ pub async fn focused_elements(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_on_another_window_of_the_whole_screen_is_judged_by_that_window() {
+        let top = |pid, x, width, focused| Toplevel {
+            pid: Some(pid),
+            frame: highdive_desktop::capture::filter::Rect {
+                x,
+                y: 0,
+                width,
+                height: 100,
+            },
+            client: Default::default(),
+            focused,
+        };
+        let pid = |tops: &[Toplevel], at| pointed_toplevel(tops, at).and_then(|t| t.pid);
+        // The desktop with the keyboard, under an app.
+        let tops = [top(1, 0, 1000, true), top(2, 100, 200, false)];
+        assert_eq!(pid(&tops, Some((150., 50.))), Some(2));
+        assert_eq!(pid(&tops, Some((500., 50.))), Some(1));
+        assert_eq!(pid(&tops, None), Some(1));
+        assert_eq!(pid(&tops[1..], Some((150., 50.))), Some(2), "none focused");
+    }
 
     #[test]
     fn what_is_in_our_own_text_box_is_never_read_back() {

@@ -47,6 +47,10 @@ mod ffi {
         #[qinvokable]
         fn composing(self: &Status, open: bool);
 
+        /// For the debug log: a bar that is gone while a task runs.
+        #[qinvokable]
+        fn shown(self: &Status, how: &QString);
+
         /// Tell the X server which part of our window `title` is in use: only that takes clicks and is hidden from
         /// the agent (`X11::own_windows`); a width of 0 leaves the whole window. What a resize uncovers is
         /// transparent from then on, not black.
@@ -78,8 +82,6 @@ mod ffi {
         fn push(self: Pin<&mut Status>, down: bool);
         #[qsignal]
         fn level(self: Pin<&mut Status>, percent: u8);
-        #[qsignal]
-        fn partial(self: Pin<&mut Status>, text: QString);
         #[qsignal]
         fn speaking(self: Pin<&mut Status>, active: bool);
         /// Live conversation: connecting, listening, speaking, working, waiting or ended.
@@ -136,6 +138,11 @@ mod ffi {
         /// Allow or Deny for the prompt with this id: a late or repeated click is refused by the daemon.
         #[qinvokable]
         fn answer(self: Pin<&mut Status>, id: u64, yes: bool);
+
+        /// Windows: ask for administrator rights and end once the user has agreed to them.
+        #[qinvokable]
+        #[cxx_name = "restartAsAdministrator"]
+        fn restart_as_administrator(self: Pin<&mut Status>);
 
         /// Another process asked for a window of the bar: `settings` or `text`.
         #[qsignal]
@@ -439,6 +446,48 @@ impl ffi::Status {
         });
     }
 
+    fn restart_as_administrator(self: std::pin::Pin<&mut Self>) {
+        #[cfg(windows)]
+        {
+            let gui = self.qt_thread();
+            // The bar never takes the foreground by itself, and Windows only flashes a taskbar
+            // button for a question asked from behind.
+            crate::windows::take_keyboard("Highdive");
+            // On a thread of its own: the call lasts as long as Windows's question.
+            std::thread::spawn(move || {
+                let start =
+                    std::env::current_exe().map(|bar| bar.with_file_name("Start Highdive.exe"));
+                match start.and_then(|start| highdive_core::run_elevated(&start, "--restart")) {
+                    // The bar ends, and the daemon with it, as when the daemon goes.
+                    Ok(true) => {
+                        let _ = gui.queue(|status| status.disconnected());
+                    }
+                    Ok(false) => {
+                        let _ = gui.queue(|_| crate::windows::give_back());
+                    }
+                    Err(error) => {
+                        let why = format!("Could not restart as administrator: {error}");
+                        let _ = gui.queue(move |status| {
+                            crate::windows::give_back();
+                            status.status(why.as_str().into(), "busy".into())
+                        });
+                    }
+                }
+            });
+        }
+    }
+
+    fn shown(&self, how: &ffi::QString) {
+        use highdive_core::debuglog::{Entry, record};
+        record(Entry::Bar {
+            state: match how.to_string().as_str() {
+                "hidden" => "hidden",
+                "minimized" => "minimized",
+                _ => "shown",
+            },
+        });
+    }
+
     fn stop(self: std::pin::Pin<&mut Self>) {
         std::thread::spawn(|| {
             if let Err(err) = highdive_core::stop() {
@@ -488,7 +537,6 @@ impl ffi::Status {
                 }
                 gui.queue(move |status| match event {
                     VoiceEvent::Push { down } => status.push(down),
-                    VoiceEvent::Partial { text } => status.partial(text.as_str().into()),
                     VoiceEvent::Level { percent } => status.level(percent),
                     VoiceEvent::Speaking { active } => status.speaking(active),
                     VoiceEvent::Live {

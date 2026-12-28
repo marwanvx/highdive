@@ -121,7 +121,7 @@ impl<D: Desktop> Session for CodexSession<D> {
         let settings = highdive_core::request_settings()?;
         self.host.set_approvals(settings.approvals);
         self.host.set_glide(settings.glide);
-        self.codex.set_speed(settings.speed);
+        self.codex.set_thinking(settings.thinking);
         ask(&mut self.codex, &mut self.host, request)
             .await
             .map_err(io::Error::other)
@@ -208,7 +208,7 @@ impl<D: Desktop> Session for KeySession<D> {
 
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         let settings = highdive_core::request_settings()?;
-        self.agent.engine.set_speed(settings.speed);
+        self.agent.engine.set_thinking(settings.thinking);
         apply_request_settings(&mut self.agent, settings)?;
         self.agent.run_admitted(request).await
     }
@@ -829,7 +829,7 @@ mod tests {
         spend::{Billing, Meter, Tokens},
         tools::ToolSpec,
     };
-    use highdive_core::{Approvals, ProviderConsent, action::InputEvent};
+    use highdive_core::{Approvals, ProviderConsent};
     use std::{
         collections::VecDeque,
         sync::{
@@ -928,7 +928,7 @@ mod tests {
             approvals,
             glide,
             cap_cents,
-            speed: highdive_core::Speed::Faster,
+            thinking: highdive_core::Thinking::Low,
         }
     }
 
@@ -1080,16 +1080,11 @@ mod tests {
         )
         .unwrap();
         agent.run("move here").await.unwrap();
-        let moves = || {
-            shared
-                .events
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|event| matches!(event, InputEvent::Move { .. }))
-                .count()
+        let travel = |ms: u32| {
+            let cues = shared.own_pointer.lock().unwrap();
+            cues.iter().any(|cue| cue.ends_with(&format!(" {ms}ms")))
         };
-        assert_eq!(moves(), 1, "the first request jumps to its target");
+        assert!(!travel(320), "the first request keeps the short default");
 
         apply_request_settings(
             &mut agent,
@@ -1097,10 +1092,7 @@ mod tests {
         )
         .unwrap();
         agent.run("move slowly").await.unwrap();
-        assert!(
-            moves() > 1,
-            "the updated glide setting emits intermediate steps"
-        );
+        assert!(travel(320), "our pointer takes the updated setting's time");
     }
 
     #[tokio::test(flavor = "current_thread")]

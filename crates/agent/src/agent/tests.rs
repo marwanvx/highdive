@@ -252,35 +252,6 @@ async fn a_provider_that_stays_silent_pauses_the_task_and_keeps_the_conversation
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_password_field_pauses_and_says_what_the_user_has_to_do() {
-    let keys = || vec![call(0, "press_keys", r#"{"keys":["a"]}"#)];
-    let (tools, shared) = setup().await;
-    let mut secret = highdive_core::action::Context::focused(1);
-    secret.element = Some(highdive_core::action::Element {
-        role: "password text".into(),
-        ..Default::default()
-    });
-    *shared.context.lock().unwrap() = secret;
-    let supervisor = tools.supervisor();
-    let mut engine = Rounds::new(vec![keys(), moves(1), done()]);
-    engine.hook = Some(Box::new(move |round| {
-        if round == 2 {
-            supervisor.pause();
-        }
-    }));
-    let mut agent = Agent::new(engine, tools);
-    assert_eq!(
-        agent.run("go").await.unwrap(),
-        Outcome::Paused(HANDED_BACK.into())
-    );
-    // A pause of the user's own in the next request is an ordinary one again.
-    assert_eq!(
-        agent.run("continue").await.unwrap(),
-        Outcome::Paused("Paused. Say continue.".into())
-    );
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn pause_reaches_streamed_calls_through_the_executor() {
     let mut engine = Rounds::new(vec![moves(3), done()]);
     let (tools, shared) = setup().await;

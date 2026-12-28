@@ -45,8 +45,8 @@ pub struct StylePatch {
 impl Default for SubtitleStyle {
     fn default() -> Self {
         Self {
-            color: "#f5f8ff".into(),
-            background: "#161c26".into(),
+            color: "#ffffff".into(),
+            background: "#000000".into(),
             size: 24,
         }
     }

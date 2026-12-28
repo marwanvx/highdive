@@ -12,7 +12,7 @@ use std::io::Write as _;
 use std::{
     io::Cursor,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -119,8 +119,16 @@ fn synthesize(
     Err("Windows did not finish synthesizing".into())
 }
 
+/// One voice for the whole process, used by one text at a time: Windows' engine ends the process when two
+/// start in it together, as a new task's warm-up and the reply before it did.
+static SYNTHESIZER: Mutex<Option<SpeechSynthesizer>> = Mutex::new(None);
+
 fn render(voice: &VoiceInformation, text: &HSTRING) -> Result<Vec<u8>> {
-    let synthesizer = SpeechSynthesizer::new()?;
+    let mut kept = SYNTHESIZER.lock().unwrap_or_else(|e| e.into_inner());
+    let synthesizer = match &mut *kept {
+        Some(synthesizer) => synthesizer,
+        none => none.insert(SpeechSynthesizer::new()?),
+    };
     synthesizer.SetVoice(voice)?;
     let stream = synthesizer.SynthesizeTextToStreamAsync(text)?.join()?;
     let size = u32::try_from(stream.Size()?)?;
@@ -310,6 +318,21 @@ mod tests {
         if spoken.len() > 1 {
             assert_ne!(spoken[0], spoken[1]);
         }
+    }
+
+    /// Two at once ended the whole process (0xC0000409) in Windows' own engine.
+    #[test]
+    fn replies_made_at_the_same_time_do_not_crash_windows_engine() {
+        let (_, voice) = voices().into_iter().next().expect("Windows has a voice");
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..25 {
+                        assert!(!render(&voice, &HSTRING::from("Done.")).unwrap().is_empty());
+                    }
+                });
+            }
+        });
     }
 
     #[test]

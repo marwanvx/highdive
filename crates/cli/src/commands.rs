@@ -221,16 +221,6 @@ impl Feedback {
             route();
         }
     }
-
-    fn partial(&self, text: &str, end: Instant) {
-        let mut bus = self.bus.lock().unwrap();
-        // Recheck once the socket is available: the hold may have expired during routing.
-        if self.current(end) {
-            bus.send(VoiceEvent::Partial {
-                text: highdive_core::task::clip(text),
-            });
-        }
-    }
 }
 
 /// Both ways to talk feed one stream. The key is bound beside the button: the desktop may ask the
@@ -286,7 +276,6 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
             if early.partial(text, end) {
                 partial.renew(highdive_core::input_context().ok());
             }
-            partial.partial(text, end);
         });
     });
     let emit = |result: Final| -> Result<()> {

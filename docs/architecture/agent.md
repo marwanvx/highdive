@@ -30,7 +30,7 @@ The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them th
 
 Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's; typing does not wait for it), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms and numbers, at once when they share the whole name, except that typing prefers the text box. Names hold no position, so they survive a moved view.
 
-A request also says where the user was: the role and name of the control with the keyboard in the window the picture shows ([focus.rs](../../crates/agent/src/run/focus.rs)). It is a line of data, not an instruction. It is left out for a password, credential or payment field, for Highdive's own windows, when the focused window changes during the read, and when the application gives no control within 100 ms.
+A request also says where the user was: the role and name of the control with the keyboard in the window the picture shows ([focus.rs](../../crates/agent/src/run/focus.rs)). It is a line of data, not an instruction. It is left out for a hidden password field, for Highdive's own windows, when the focused window changes during the read, and when the application gives no control within 100 ms.
 
 The next line holds the text selected in that control or in the page or view that has the keyboard, at most 1,000 characters, marked where cut and labelled as text on the screen. It comes from the accessibility text interfaces, never from the clipboard or the X11 and Wayland primary selection, and both lines share the 100 ms. So there is none for a selection left in a part of the window that lost the keyboard, in an application that exposes no text (Chrome and Electron expose pages only with accessibility on), or on a page too large to search in time.
 
@@ -46,11 +46,11 @@ A call fails when its input was not sent or was refused (policy, approval, Stop,
 
 A batch that sent input, opened something or took a screenshot ends with a fresh view; reading elements or text and styling subtitles do not. Keyed engines keep only the newest picture, until a newer one arrives, and shorten older results, which is why the `note` step exists.
 
-A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` and OCR read the full capture.
+A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` reads the full capture.
 
 ### Which window gets the input
 
-Looking never fails because of focus: the view shows whatever has it, and that window becomes the target. The last view shown binds pointer and keyboard input to its window. If focus differs at input time, the input is refused and the reply carries a new view. Within one group or script, the next step may follow a window that takes focus within 3 s of the agent's own input, or return to the one it left. Nothing depends on the kind of window.
+Looking never refuses over which window has the focus: the view shows whatever has it, and that window becomes the target. It first waits up to half a second while no window has the keyboard, or one of Highdive's own still does, as just after a request typed in the bar. The last view shown binds pointer and keyboard input to its window. If focus differs at input time, the input is refused and the reply carries a new view. Within one group or script, the next step may follow a window that takes focus within 3 s of the agent's own input, or return to the one it left. Nothing depends on the kind of window.
 
 ### Opening things
 
@@ -98,7 +98,7 @@ A spoken request without a transcript ([voice](voice.md#decoders)) travels the s
 A plain left click on an element id, and typing into one, use the element's accessibility interfaces without moving the pointer. The rules below are easy to break.
 
 - **Decide from what the element exposes now, never from the app.** Its role and name must still match what the model saw, or the call fails with "look again".
-- **Same executor path as pointer input.** Approval for send, delete and pay, hand-back for password and payment fields, the focus check, stale-id refusal and settling all apply.
+- **Same executor path as pointer input.** Approval for send, delete, pay and hidden password fields, the focus check, stale-id refusal and settling all apply.
 - **Check for cover first** ([cover.rs](../../crates/desktop/src/linux/elements/atspi/act/cover.rs)), because accessibility can reach what a person cannot. The element must be enabled up to its window, be returned by the window's hit test at its centre, and have no later sibling over it or modal. Unsure means covered.
 - **Web documents are different.** A busy browser guesses hit tests, so only the enabled check applies. In exchange, no click action and no tab or list selection runs there, since either would run the page's handler on a covered element. Text, focus, numbers and combo items are still sent.
 - **Fall back only when nothing was sent.** A refused action, or a lookup that misses its 500 ms budget, goes to the pointer. On Linux an action that times out fails the call, because it may still apply. A sent but unconfirmed value is reported and never retried, because it could apply twice.
@@ -111,7 +111,7 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 ## Reading text
 
-`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. If there is no value, or with `ocr: true`, local Tesseract reads only that crop, in the voice language and English ([ocr.rs](../../crates/agent/src/ocr.rs)). The crop must fit inside the focused window, be smaller than it and be at most 4096x256. Language data comes from `highdive setup ocr download` or the system's Tesseract packages. A missing engine yields no value.
+`read_text` returns the accessibility text of the smallest text element under the centre of the element or region. A password field is never read, and nothing behind it stands in. When the app gives no text, it fails and points to `zoom`: the model reads pictures itself.
 
 ## Scripts
 
@@ -121,7 +121,7 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 A session (engine and desktop) is built on the first request and reused while engine, model, endpoint, key and Codex path are unchanged. It is dropped after an error or forced stop. Before each send, the keyed engines check again that the provider and endpoint are still the chosen ones, and Codex checks that Codex still is. A model change applies from the next request.
 
-`speed` sets reasoning effort. For Codex, faster is `low` and smarter is `high`. For keyed engines, faster asks for little or no thinking, as each model documents, and smarter sends nothing. The lists sit beside each request builder in [keyed/](../../crates/agent/src/engine/keyed/); an unlisted model gets no setting, because it may refuse an unknown field. A new model needs a line there.
+`thinking` sets how long the model thinks: low, medium or high, never off. Which levels a model takes is one table, `thinking()` in [providers.rs](../../crates/core/src/providers.rs), read by Settings and by each request builder; a level the model lacks becomes the next one up. An unlisted model gets no setting and shows no choice, because it may refuse an unknown field. OpenRouter and Vercel models use the row of their maker. A new model needs a line there.
 
 ### Key-based engines
 

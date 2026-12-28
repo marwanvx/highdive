@@ -10,11 +10,11 @@ A new install shows the Highdive logo for a moment, then opens a short setup gui
 
 The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. The buttons appear when the pointer is on the bar. While Highdive is busy, a round Stop button stands beside it and Settings is hidden.
 
-While a task runs, the bar names the current step. When there is a plan, short marks show how far along it is. The plan and the reply are the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
+While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows only its light when there is nothing to tell. That and the reply may be the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
-While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. Yours stays yours: it is never hidden, and you can click through the orange one.
+While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. Yours stays yours: it is never hidden, and you can click through the orange one. There is only one real mouse pointer, so for a click or a scroll Highdive borrows it and puts it back at once.
 
 - Drag the bar to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
 - Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.
@@ -74,13 +74,13 @@ To stop, use any of these:
 - say or type "stop" or "cancel"
 - `highdive stop`, which suits a desktop shortcut (from a checkout `target/debug/highdive stop`, because `./run` builds first)
 - press the talk key while the task runs
-- on Windows and GNOME Wayland, move the mouse while Highdive is using the pointer
+- on GNOME Wayland, move the mouse while Highdive is using the pointer; on Windows, while it is dragging
 
 Stop ends the task but cannot undo what was already done. Typing on the keyboard does not take over. Stopping does not turn the microphone off.
 
 Say or type "pause" to pause. **Carry on** (shown for a minute), or saying or typing "continue", resumes with a fresh look at the window.
 
-Highdive also pauses by itself when a task stops making progress, and when it reaches a password or payment field: fill it in yourself, then say "continue".
+Highdive also pauses by itself when a task stops making progress. It does not stop at password or card fields: give it what to type, or it asks you (see [Safety](SAFETY.md#passwords)).
 
 ## Voice
 
@@ -111,26 +111,26 @@ The open mic has no echo cancellation: use headphones, and turn the mic off in n
 
 These spoken commands run locally when they are the whole sentence: stop, cancel, pause, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
 
-### Live conversation
-
-Set `live_model` ([configuration](CONFIGURATION.md#voice)) and the mic button starts a spoken conversation instead of dictation; press it again to end. You can talk over the model. It does small things itself, hands longer work to your AI model, and says when Highdive waits for your click: saying "yes" does not approve. It is billed by its maker for the time or words used. It has only been tested against imitations of the services, so expect rough edges.
-
 ### Spoken replies
 
 Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. **Read replies aloud**, under Settings → Voice and microphone, says what is missing and can download the voice.
 
-### Live conversation (new)
+### Live conversation
 
-Talk and be answered aloud, as on a phone call. It is off until you turn it on. It is new: tell us what breaks.
+Talk and be answered aloud, and let a model that can see watch your screen while you talk. It is off until you turn it on. It is new and has only been tested against imitations of the services, so expect rough edges, and tell us what breaks.
 
-1. In **Settings → Voice and microphone**, open **Live conversation → Talk with** and pick a model. Each shows its maker and price per minute. It uses your Google Gemini or OpenAI key, the same one as under **Model**; if none is saved, you can paste it there.
-2. Read what leaves your computer: your voice, for the whole conversation. On its free plan Google may use it to improve its products. It costs money for every minute and counts toward your daily spending limit.
-3. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not. If the check fails, nothing changes.
-4. Optional, for the Google models: **Let it see your screen** sends a picture of the window in front about once a second while you talk. It is off until you turn it on.
+1. In Settings, open **Live conversation** and pick a model. Each says whether it can see your screen, and its maker and price.
+2. It uses your Google Gemini or OpenAI key, the same one as under **AI provider and key**. If none is saved, paste it there.
+3. Read what leaves your computer, beside the button: your voice for the whole conversation and, with **Let it see your screen** on, a picture of the window in front about once a second. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. The switch starts on for a model that can see; switch it off if you only want to talk. It costs money for every minute and counts toward your daily spending limit. On its free plan Google may use what you send to improve its products.
+4. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not and what to do. If the check fails, Live stays as it was.
 
-To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+   GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) when you press **Turn on**, or else at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
 
-To go back to the normal way of talking, choose **Off** in the same list.
+To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. You can talk over the model. It does small things itself and hands longer work to your AI model. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+
+It can click by the name of a control, or at a place on the picture it sees. Gemini Live Duplex takes one step at a time.
+
+On the same page, **Check connection** tries a model that is on again, and lets you replace a key it refuses. To go back to the normal way of talking, choose **Off**. A live model cannot do typed tasks, so it is not offered under **Model**.
 
 ## Custom instructions
 
@@ -154,10 +154,9 @@ What differs from the rest of this page:
 
 - Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
 - The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works once a voice model is chosen.
-- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. Windows does not let Highdive control an app that runs as administrator: start that app without administrator rights if Highdive should work in it. Double Escape does not work over an administrator window; use Stop.
+- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. Windows does not let Highdive control an app that runs as administrator. Double Escape does not work over an administrator window; use Stop.
 - Highdive does not act on a picture taken before you last typed or clicked; it looks again.
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
-- Reading text inside pictures needs Tesseract (`winget install UB-Mannheim.TesseractOCR`), then `highdive setup ocr download`.
 
 The bar's log is `%LOCALAPPDATA%\highdive\highdive-ui.log`.
 

@@ -32,6 +32,7 @@ function setup(engine, modelState, overrides = {}) {
         needsModel: usesKey && (custom || engine === "openrouter"),
         capped: usesKey,
         chosen: engine !== "",
+        wrongModel: undefined,
         modelState,
         keyringKeySaved: true,
         keyStateKind: "saved",
@@ -201,7 +202,7 @@ test("a local model is saved only after it was tried, and a cancel saves nothing
     // Cancelled: forgotten before the child ends, which then reports nothing wrong.
     assert.equal(run("", { pending: null }).used, false)
     // Another download ending meanwhile is not this choice's try.
-    assert.equal(run("", { id: JSON.stringify(["ocr", "download", "en"]) }).used, false)
+    assert.equal(run("", { id: JSON.stringify(["voice", "download", "tts", "en"]) }).used, false)
 })
 
 test("speech key results never settle an agent request or refresh its model list", () => {
@@ -234,7 +235,7 @@ test("the language page says why English is used instead and what a language lac
     // A chosen language needs no explanation of where it came from.
     assert.deepEqual(notes({ language: "en", unserved: null }, "en"), [])
     // What a language lacks is said plainly.
-    const korean = { name: "Korean", reflexes: false, voice: { published: false }, ocr: { installed: false, pinned: false } }
+    const korean = { name: "Korean", reflexes: false, voice: { published: false } }
     const text = notes({ language: "ko" }, "ko", korean).join("\n")
     assert.match(text, /There is no voice for Korean yet/)
     assert.match(text, /say stop, cancel, yes and no in English/)
@@ -286,7 +287,7 @@ test("the home page's Model row says what to do first, or what is set", () => {
 })
 
 test("the model page and the provider list go back the way they were opened", () => {
-    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", ...from })
+    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", liveFrom: "", ...from })
     assert.equal(above("model", {}), "")
     assert.equal(above("model", { modelFrom: "ai" }), "ai")
     assert.equal(above("model", { modelFrom: "voice" }), "voice")
@@ -296,6 +297,33 @@ test("the model page and the provider list go back the way they were opened", ()
     assert.equal(above("ai", { aiFrom: "model" }), "model")
     assert.equal(above("speech", {}), "voice")
     assert.equal(above("keyboard", {}), "")
+})
+
+test("a live model saved for typed tasks is not ready and says where it belongs", () => {
+    const [ready, next] = setup("compatible", "ready", { wrongModel: { id: "manual" } })
+    assert.equal(ready, false)
+    assert.match(next, /manual is for live conversation/)
+})
+
+test("a key pasted for a live model is saved first and then turns it on, only if it was saved", () => {
+    const live = source("LiveSettings")
+    for (const [savingFirst, activeKeyRequest, keyStateKind, turned] of [
+        [true, "", "saved", 1], [true, "", "unavailable", 0], [true, "key-2", "saved", 0], [false, "", "saved", 0],
+    ]) {
+        let turns = 0
+        evaluate(live, "function keyAnswered()", { choice: { provider: "gemini" }, savingFirst,
+            keyOf: () => ({ activeKeyRequest, keyStateKind }), turnOn: () => ++turns })
+        assert.equal(turns, turned, `${savingFirst} ${activeKeyRequest} ${keyStateKind}`)
+    }
+})
+
+test("the screen switch starts on, unless a model that can see is on without it", () => {
+    const expression = source("LiveSettings").match(/property bool screenDefault: ([\s\S]*?)\n    \/\/ /)[1]
+    const shown = (live_screen, current) => Function("cfg", "current", "return " + expression)({ live_screen }, current)
+    assert.equal(shown(false, undefined), true)
+    assert.equal(shown(false, { screen: false }), true)
+    assert.equal(shown(false, { screen: true }), false)
+    assert.equal(shown(true, { screen: true }), true)
 })
 
 test("the home page says what Highdive does with sound", () => {

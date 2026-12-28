@@ -108,6 +108,50 @@ fn encode_jpeg(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A JPEG as planar 4:2:0 video, in the studio range an H.264 decoder assumes: at most `most` pixels
+/// and `side` on either side, both even. Gives the Y, U and V planes in one buffer, and the size.
+/// Here for the same reason.
+pub fn jpeg_to_i420(jpeg: &[u8], most: u32, side: u32) -> io::Result<(Vec<u8>, u32, u32)> {
+    let picture = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map_err(io::Error::other)?
+        .into_rgb8();
+    let (width, height) = picture.dimensions();
+    let scale = (f64::from(most) / f64::from(width) / f64::from(height))
+        .sqrt()
+        .min(f64::from(side) / f64::from(width.max(height)))
+        .min(1.);
+    let even = |length: u32| (((f64::from(length) * scale) as u32) & !1).max(2);
+    let to = (even(width), even(height));
+    // An odd last row or column is cut off, not resampled: that would blur all the text.
+    let (rgb, row) = if scale < 1. || width < 2 || height < 2 {
+        let rgb = shrink(width, height, picture.as_raw(), to, true)?;
+        (rgb, to.0 as usize * 3)
+    } else {
+        (picture.into_raw(), width as usize * 3)
+    };
+    let (w, h) = (to.0 as usize, to.1 as usize);
+    let mut out = vec![0; w * h * 3 / 2];
+    let (luma, chroma) = out.split_at_mut(w * h);
+    let (blue, red) = chroma.split_at_mut(w * h / 4);
+    // BT.601 in integers of 1/256.
+    for y in 0..h / 2 {
+        for x in 0..w / 2 {
+            let mut sum = [0; 3];
+            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let at = (y * 2 + dy) * row + (x * 2 + dx) * 3;
+                let [r, g, b] = [0, 1, 2].map(|c| i32::from(rgb[at + c]));
+                luma[(y * 2 + dy) * w + x * 2 + dx] =
+                    (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16) as u8;
+                sum = [sum[0] + r, sum[1] + g, sum[2] + b];
+            }
+            let [r, g, b] = sum.map(|c| (c + 2) / 4);
+            blue[y * (w / 2) + x] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128) as u8;
+            red[y * (w / 2) + x] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128) as u8;
+        }
+    }
+    Ok((out, to.0, to.1))
+}
+
 /// Packed BGR pixels shrunk to `to`: `sharp` keeps small text, otherwise single pixels are picked. Here for the same reason.
 pub fn shrink(
     width: u32,
@@ -201,6 +245,31 @@ pub struct Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jpeg_becomes_video_planes_of_an_even_size_that_fits() {
+        // Red above, white below, with a side and a row to cut off.
+        let bgr: Vec<u8> = (0..101 * 65)
+            .flat_map(|n| if n < 101 * 32 { [0, 0, 255] } else { [255; 3] })
+            .collect();
+        let (planes, w, h) =
+            jpeg_to_i420(&bgr_to_jpeg(101, 65, &bgr).unwrap(), 10_000, 200).unwrap();
+        assert_eq!((w, h, planes.len()), (100, 64, 100 * 64 * 3 / 2));
+        let near =
+            |at: usize, value: u8| assert!(planes[at].abs_diff(value) <= 3, "{}", planes[at]);
+        // BT.601 in the studio range: red is 82, 90, 240 and white 235, 128, 128.
+        near(0, 82);
+        near(100 * 64 - 1, 235);
+        near(100 * 64, 90);
+        near(100 * 64 + 100 * 16, 240);
+        near(planes.len() - 1, 128);
+        // Fewer pixels, and no side over the limit.
+        let grey = bgr_to_jpeg(400, 1000, &vec![128; 400 * 1000 * 3]).unwrap();
+        let (_, w, h) = jpeg_to_i420(&grey, 100_000, 10_000).unwrap();
+        assert!(w * h <= 100_000 && w % 2 == 0 && h % 2 == 0, "{w}x{h}");
+        assert_eq!(jpeg_to_i420(&grey, 1_000_000, 500).unwrap().2, 500);
+        assert!(jpeg_to_i420(b"no picture", 100, 100).is_err());
+    }
 
     #[test]
     fn a_jpeg_made_of_strips_has_the_pixels_of_one_made_whole() {

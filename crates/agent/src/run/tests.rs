@@ -145,12 +145,12 @@ fn ordinary_input_needs_no_approval_but_commits_do_and_a_refusal_stops_them() {
     assert!(!run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
     assert!(events(&s).is_empty());
     assert_eq!(*s.approvals.lock().unwrap(), 2);
-    // A password field is handed back to the user, never asked about.
+    // Typing into a hidden field asks too.
     *s.context.lock().unwrap() = context("password text", "Secret");
     let r = run(&mut t, "type_text", r#"{"text":"secret"}"#);
-    assert!(!r.ok && r.text.contains("for the user"), "{}", r.text);
+    assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
     assert!(events(&s).is_empty());
-    assert_eq!(*s.approvals.lock().unwrap(), 2);
+    assert_eq!(*s.approvals.lock().unwrap(), 3);
 
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
@@ -632,6 +632,67 @@ async fn a_live_models_steps_ask_like_a_models_and_keep_the_do_schema() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_live_models_position_is_on_the_picture_it_got_and_passes_the_same_checks() {
+    use crate::agent::Outcome;
+    let (mut t, s) = tools(false);
+    let supervisor = t.supervisor();
+    supervisor.want_view();
+    crate::replay::view(&mut t).await.unwrap();
+    let (number, _) = supervisor.view().unwrap();
+    let click =
+        |view: u64| format!(r#"{{"steps":[{{"op":"click","x":500,"y":1000}}],"view":{view}}}"#);
+    let done = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    assert!(
+        matches!(done, Outcome::Done { success: true, .. }),
+        "{done:?}"
+    );
+    // 0 to 1000 across the 1280 by 720 picture, then the frame's own mapping.
+    let want = {
+        let layout = s.layout.lock().unwrap();
+        let shown = layout.generation();
+        layout
+            .to_logical(&highdive_desktop::coords::ModelPoint::new(
+                shown, 0, 640., 719.,
+            ))
+            .unwrap()
+    };
+    let moved: Vec<_> = (events(&s).into_iter())
+        .filter_map(|e| match e {
+            InputEvent::Move { x, y } => Some((x, y)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moved.last(), Some(&want), "{moved:?}");
+
+    let refused = |outcome: Outcome, why: &str| match outcome {
+        Outcome::Done {
+            success: false,
+            summary,
+        } => assert!(summary.contains(why), "{summary}"),
+        other => panic!("{other:?}"),
+    };
+    // What is under the point is judged as for any click.
+    *s.context.lock().unwrap() = context("button", "Send");
+    let asked = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    refused(asked, "not approved");
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+    events(&s);
+
+    let gone = crate::replay::steps(&mut t, &click(999)).await.unwrap();
+    refused(gone, "too old");
+    tokio::time::advance(std::time::Duration::from_secs(30)).await;
+    let old = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    refused(old, "too old");
+    supervisor.want_view();
+    crate::replay::view(&mut t).await.unwrap();
+    let (number, _) = supervisor.view().unwrap();
+    *s.context.lock().unwrap() = highdive_core::action::Context::focused(77);
+    let other = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    refused(other, "window changed");
+    assert!(events(&s).is_empty(), "nothing was sent");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_live_key_step_takes_no_screenshot_and_waits_for_nothing() {
     use crate::agent::Outcome;
     let (mut t, s) = tools(false);
@@ -696,42 +757,40 @@ fn held_keys_are_judged_by_the_focused_field_like_tapped_ones() {
         assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
         assert_eq!(*s.approvals.lock().unwrap(), 1);
 
-        let (mut t, s) = tools(true);
+        let (mut t, s) = tools(false);
         *s.context.lock().unwrap() = context("password text", "Secret");
-        let r = run(&mut t, "press_keys", &enter);
-        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
+        let r = run(&mut t, "press_keys", &format!(r#"{{"keys":["a"]{ms}}}"#));
+        assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
         assert!(events(&s).is_empty(), "nothing was pressed");
     }
 }
 
 #[test]
-fn typing_into_a_password_or_card_field_is_handed_back() {
-    for (role, name) in [
-        ("password text", "Secret"),
-        ("textbox", "Password"),
-        ("textbox", "暗証番号"),
-        ("textbox", "Card number"),
-    ] {
-        let (mut t, s) = tools(true);
-        offer(&s, vec![named(role, name, 100)]);
-        run(&mut t, "elements", "");
-        let r = run(&mut t, "type_text", r#"{"element":"1","text":"hunter2"}"#);
-        assert!(
-            !r.ok && r.text.contains("for the user to do"),
-            "{name}: {}",
-            r.text
-        );
-        assert!(
-            !events(&s).iter().any(|e| matches!(e, InputEvent::Text(_))),
-            "{name}: nothing was typed"
-        );
-    }
+fn typing_into_a_hidden_field_asks_and_the_text_is_never_shown() {
+    let (mut t, s) = tools(true);
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let told = lines.clone();
+    t = t.with_observer(move |call, _| told.lock().unwrap().push(call.to_owned()));
+    *s.context.lock().unwrap() = context("password text", "Secret");
+    // Touching the field asks nothing.
+    assert!(run(&mut t, "press_keys", r#"{"keys":["tab"]}"#).ok);
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
+    let r = run(&mut t, "type_text", r#"{"text":"hunter2"}"#);
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(*s.approvals.lock().unwrap(), 1);
+    // A secret even when the model did not say so: off the clipboard and out of every line.
+    let secret = InputEvent::Text(Text {
+        text: "hunter2".into(),
+        sensitive: true,
+    });
+    assert!(events(&s).contains(&secret));
+    assert!(lines.lock().unwrap().iter().all(|l| !l.contains("hunter2")));
+
+    // A field's name alone says nothing.
     let (mut t, s) = tools(false);
-    offer(&s, vec![named("textbox", "Search", 100)]);
-    *s.field.lock().unwrap() = Some(String::new());
-    run(&mut t, "elements", "");
-    let r = run(&mut t, "type_text", r#"{"element":"1","text":"cats"}"#);
-    assert!(r.ok && r.text == "text input sent", "{}", r.text);
+    *s.context.lock().unwrap() = context("textbox", "Password");
+    let r = run(&mut t, "type_text", r#"{"text":"hunter2"}"#);
+    assert!(r.ok, "{}", r.text);
     assert_eq!(*s.approvals.lock().unwrap(), 0);
 }
 
@@ -1412,7 +1471,7 @@ fn every_action_with_a_place_shows_our_pointer_there_until_the_task_ends() {
     run(&mut t, "screenshot", "{}");
     run(&mut t, "elements", "");
     assert!(cues(&s).is_empty(), "looking has no place");
-    // By point, through the real pointer: it glides there and rings once the click is sent.
+    // By point, through the real pointer: ours glides there and rings once the click is sent.
     assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
     let (x, y) = last_move(&s);
     assert_eq!(
@@ -1524,7 +1583,7 @@ fn our_pointer_is_gone_while_the_user_is_asked() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn our_pointer_travels_with_the_real_one_when_that_one_glides() {
+async fn a_slow_pointer_is_ours_alone_and_starts_at_the_users() {
     let (mut t, s) = tools(true);
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
     t.set_glide(Duration::from_millis(600));
@@ -1653,7 +1712,7 @@ fn a_number_no_control_was_shown_under_may_be_a_name() {
 }
 
 #[test]
-fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input() {
+fn an_accessibility_click_asks_and_checks_focus_like_any_other_input() {
     // Send: the trusted prompt, refused or approved, whatever way the click is delivered.
     for approve in [false, true] {
         let (mut t, s) = tools(approve);
@@ -1665,16 +1724,6 @@ fn an_accessibility_click_asks_hands_back_and_checks_focus_like_any_other_input(
         assert_eq!(r.ok, approve, "{}", r.text);
         assert_eq!(operated(&s).len(), usize::from(approve));
         assert!(events(&s).is_empty());
-    }
-    // Credentials and payments are for the user.
-    for (role, name) in [("textbox", "Password"), ("textbox", "Card number")] {
-        let (mut t, s) = tools(true);
-        operable(&s, false, true);
-        offer(&s, vec![reachable(role, name, 100)]);
-        run(&mut t, "elements", "");
-        let r = run(&mut t, "type_text", r#"{"element":"1","text":"hunter2"}"#);
-        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
-        assert!(operated(&s).is_empty() && events(&s).is_empty());
     }
     // The window must still be the one the map was read from.
     let (mut t, s) = tools(true);
@@ -1969,40 +2018,19 @@ fn subtitle_style_changes_what_it_names_and_unreadable_or_out_of_range_styles_ar
 }
 
 #[test]
-fn ocr_reads_only_missing_values() {
+fn read_text_without_the_apps_own_text_points_to_zoom() {
     let (mut t, s) = tools(true);
     let region = r#"{"region":{"x":90,"y":50,"w":20,"h":20}}"#;
     run(&mut t, "screenshot", "{}");
     *s.under.lock().unwrap() = Some("visible".into());
     assert!(run(&mut t, "read_text", region).text.contains("visible"));
-    assert!(s.ocr_calls.lock().unwrap().is_empty());
-    *s.under.lock().unwrap() = Some(String::new());
-    s.readings.lock().unwrap().extend(["Café".into()]);
-    assert!(run(&mut t, "read_text", region).text.contains("Café"));
-    // Typing reads nothing back.
-    assert!(run(&mut t, "type_text", r#"{"text":"hello world"}"#).ok);
-    assert_eq!(
-        *s.ocr_calls.lock().unwrap(),
-        [Area::Pixels(Region {
-            x: 90.,
-            y: 50.,
-            w: 20.,
-            h: 20.
-        }),]
+    *s.under.lock().unwrap() = Some(" ".into());
+    let result = run(&mut t, "read_text", region);
+    assert!(
+        !result.ok && result.text.contains("zoom"),
+        "{}",
+        result.text
     );
-}
-
-#[test]
-fn an_element_missing_text_uses_its_resolved_bounds() {
-    let (mut t, s) = tools(true);
-    let label = named("label", "Total", 100);
-    let bounds = label.rect;
-    offer(&s, vec![label]);
-    run(&mut t, "elements", "");
-    s.readings.lock().unwrap().push_back("42".into());
-    let result = run(&mut t, "read_text", r#"{"element":"1"}"#);
-    assert!(result.ok && result.text.contains("42"));
-    assert_eq!(*s.ocr_calls.lock().unwrap(), [Area::Element(bounds)]);
 }
 
 fn moves(s: &Shared) -> Vec<(f64, f64)> {
@@ -2016,63 +2044,22 @@ fn moves(s: &Shared) -> Vec<(f64, f64)> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_slow_pointer_glides_to_the_target_in_the_configured_time_and_instant_jumps() {
+async fn the_real_pointer_jumps_to_its_target_at_every_pointer_speed() {
     let (mut t, s) = tools(true);
     run_async(&mut t, "screenshot", "{}").await;
-    // This fake has no native pointer position until the first move.
-    t.set_glide(Duration::from_millis(320));
-    assert!(
-        run_async(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#)
-            .await
-            .ok
-    );
-    assert_eq!(moves(&s), [(100., 50.)]);
-
-    let began = VerificationTime::now();
-    assert!(
-        run_async(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#)
-            .await
-            .ok
-    );
-    let took = began.elapsed();
-    let path = moves(&s);
-    assert!(
-        took >= Duration::from_millis(300) && took < Duration::from_millis(1500),
-        "{took:?}"
-    );
-    assert_eq!(path.last(), Some(&(300., 150.)), "ends on the target");
-    assert!(path.len() >= 10, "{} steps", path.len());
-    assert!(
-        path.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 > w[0].1),
-        "{path:?}"
-    );
-    assert!(
-        path.iter()
-            .all(|&(x, y)| ((y - 50.) * 200. - (x - 100.) * 100.).abs() < 1e-6)
-    );
-
-    t.set_glide(Duration::ZERO);
-    let began = VerificationTime::now();
-    assert!(
-        run_async(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#)
-            .await
-            .ok
-    );
-    assert_eq!(moves(&s), [(100., 50.)]);
-    assert!(began.elapsed() < Duration::from_millis(100));
-}
-
-#[test]
-fn a_glide_obeys_the_executor_like_any_other_move() {
-    let (mut t, s) = tools(true);
-    run(&mut t, "screenshot", "{}");
-    t.set_glide(Duration::from_millis(320));
-    assert!(run(&mut t, "move", r#"{"at":{"x":0,"y":0}}"#).ok);
-    events(&s);
-    // A stopped task refuses the first step: the pointer does not travel at all.
-    t.supervisor().stop();
-    assert!(!run(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#).ok);
-    assert!(events(&s).is_empty());
+    for speed in [Duration::ZERO, Duration::from_millis(1500)] {
+        t.set_glide(speed);
+        for at in [r#"{"at":{"x":0,"y":0}}"#, r#"{"at":{"x":400,"y":200}}"#] {
+            assert!(run_async(&mut t, "move", at).await.ok);
+            assert_eq!(moves(&s).len(), 1, "{speed:?}");
+        }
+    }
+    // A drag keeps its own short time, however slow ours is.
+    cues(&s);
+    let drag = r#"{"from":{"x":10,"y":10},"to":{"x":400,"y":200}}"#;
+    assert!(run_async(&mut t, "drag", drag).await.ok);
+    let went = cues(&s);
+    assert!(went.last().unwrap().ends_with(" 200ms"), "{went:?}");
 }
 
 #[test]
@@ -2248,31 +2235,28 @@ fn approval_cannot_follow_focus_to_another_window() {
 
 #[tokio::test]
 async fn full_access_never_overrides_hard_limits() {
-    for (role, name) in [("password text", "Password"), ("entry", "Card number")] {
-        let (mut t, s) = tools(false);
-        t.set_approvals(highdive_core::Approvals::Never);
-        assert!(
-            t.gate(
-                Target::Focused,
-                Effect::ClipboardWrite(Text {
-                    text: "secret".into(),
-                    sensitive: true,
-                }),
-                Context::default()
-            )
+    let (mut t, s) = tools(false);
+    t.set_approvals(highdive_core::Approvals::Never);
+    assert!(
+        t.gate(
+            Target::Focused,
+            Effect::ClipboardWrite(Text {
+                text: "secret".into(),
+                sensitive: true,
+            }),
+            Context::default()
+        )
+        .await
+        .is_err()
+    );
+    // A hidden field is no hard limit: full access types into it without asking.
+    *s.context.lock().unwrap() = context("password text", "Password");
+    assert!(
+        run_async(&mut t, "type_text", r#"{"text":"hunter2"}"#)
             .await
-            .is_err()
-        );
-        *s.context.lock().unwrap() = context(role, name);
-        assert!(
-            t.input(Target::Focused, InputEvent::Chord(vec![28]), None)
-                .await
-                .is_err()
-        );
-        assert_eq!(t.supervisor().state(), State::Paused);
-        assert!(events(&s).is_empty());
-        assert_eq!(*s.approvals.lock().unwrap(), 0);
-    }
+            .ok
+    );
+    assert_eq!(*s.approvals.lock().unwrap(), 0);
 }
 
 /// A desktop with the portal's overlay contract: a point under a drawing that is up now gets no
@@ -2690,11 +2674,11 @@ fn a_failed_read_never_taints_done() {
     let (mut t, s) = tools(true);
     assert!(run(&mut t, "screenshot", "{}").ok);
     assert!(run(&mut t, "click", r#"{"at":{"x":100,"y":60}}"#).ok);
-    // No OCR text is on offer, so the answer cannot be read back.
+    // The app gives no text, so the answer cannot be read back.
     let read = run(
         &mut t,
         "read_text",
-        r#"{"ocr":true,"region":{"x":0,"y":0,"w":50,"h":20}}"#,
+        r#"{"region":{"x":0,"y":0,"w":50,"h":20}}"#,
     );
     assert!(!read.ok, "{}", read.text);
     assert!(
@@ -2837,6 +2821,20 @@ async fn a_wait_after_a_launch_refuses_a_bad_frame_and_blocks_input() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_look_waits_for_the_keyboard_to_leave_our_window() {
+    let (mut t, s) = tools(true);
+    *s.own_focus.lock().unwrap() = 5;
+    let began = tokio::time::Instant::now();
+    assert!(t.frame().await.is_ok());
+    assert!(began.elapsed() < std::time::Duration::from_millis(200));
+    // Never handed back: the wait is bounded and the look goes on.
+    *s.own_focus.lock().unwrap() = u32::MAX;
+    let began = tokio::time::Instant::now();
+    assert!(t.frame().await.is_err());
+    assert!(began.elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn denied_first_view_blocks_keys_until_a_fresh_frame_arrives() {
     let (mut t, s) = tools(true);
     *s.capture_error.lock().unwrap() = true;
@@ -2875,15 +2873,11 @@ fn research_can_find_a_link_and_read_a_block_instead_of_one_control() {
     let list = run(&mut t, "elements", r#"{"query":"almanac"}"#);
     assert!(list.text.contains("2 link") && !list.text.contains("Events"));
     assert!(run(&mut t, "screenshot", "{}").ok);
-    *s.under.lock().unwrap() = Some("March".into());
-    s.readings
-        .lock()
-        .unwrap()
-        .push_back("March\nHigh tide 16:40".into());
+    *s.under.lock().unwrap() = Some("March\nHigh tide 16:40".into());
     let read = run(
         &mut t,
         "read_text",
-        r#"{"ocr":true,"region":{"x":200,"y":50,"w":300,"h":110}}"#,
+        r#"{"region":{"x":200,"y":50,"w":300,"h":110}}"#,
     );
     assert!(read.ok && read.text.contains("16:40"));
     assert!(events(&s).is_empty());

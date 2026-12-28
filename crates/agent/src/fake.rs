@@ -34,9 +34,9 @@ pub(crate) struct Shared {
     pub heard: Arc<Mutex<Option<String>>>,
     pub focus_after_key: Arc<Mutex<Option<u64>>>,
     pub clipboard: Arc<Mutex<String>>,
-    pub ocr_calls: Arc<Mutex<Vec<crate::ocr::Area>>>,
-    pub readings: Arc<Mutex<std::collections::VecDeque<String>>>,
     pub capture_error: Arc<Mutex<bool>>,
+    /// How many more asks find Highdive's own window with the keyboard; no picture until then.
+    pub own_focus: Arc<Mutex<u32>>,
     /// One delay per scripted observation; an empty queue completes immediately.
     pub peek_delays: Arc<Mutex<VecDeque<Duration>>>,
     pub field_delays: Arc<Mutex<VecDeque<Duration>>>,
@@ -209,16 +209,13 @@ impl Desktop for Fake {
             _ => panic!("wrong clipboard authorization"),
         }
     }
-    async fn ocr(&mut self, area: crate::ocr::Area) -> Option<String> {
-        self.shared.ocr_calls.lock().unwrap().push(area);
-        self.shared.readings.lock().unwrap().pop_front()
-    }
     async fn capture(
         &mut self,
         marks: Vec<(u32, Bounds)>,
     ) -> io::Result<(View, Self::FrameTarget)> {
         let window = self.focused_window().await;
-        if *self.shared.capture_error.lock().unwrap() {
+        if *self.shared.capture_error.lock().unwrap() || *self.shared.own_focus.lock().unwrap() > 0
+        {
             return Err(io::Error::other("private title"));
         }
         *self.shared.marks.lock().unwrap() = marks.into_iter().map(|m| m.0).collect();
@@ -251,6 +248,13 @@ impl Desktop for Fake {
 
     fn clear_frame(&mut self) {
         self.shown = None;
+    }
+
+    async fn own_focus(&mut self) -> bool {
+        let mut left = self.shared.own_focus.lock().unwrap();
+        let ours = *left > 0;
+        *left = left.saturating_sub(1);
+        ours
     }
 
     fn screens(&mut self) -> Option<Screens> {

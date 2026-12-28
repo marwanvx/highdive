@@ -369,16 +369,19 @@ pub(crate) struct Waiting {
 impl Waiting {
     /// Say what is waited for, unless that was said already.
     #[cfg_attr(not(any(windows, test)), allow(dead_code))]
-    pub(crate) fn tell(&mut self, text: &'static str) {
+    pub(crate) fn tell(&mut self, text: &'static str, administrator: bool) {
         if std::mem::replace(&mut self.told, text) != text {
-            self.link.event(TaskEvent::Waiting { text: text.into() });
+            self.link.event(TaskEvent::Waiting {
+                text: text.into(),
+                administrator,
+            });
         }
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        self.tell("");
+        self.tell("", false);
     }
 }
 

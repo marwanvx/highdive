@@ -2,7 +2,7 @@
 use super::{Key, Msg, Request, Round, Wire, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
 use highdive_core::task::Reply;
-use highdive_core::{Speed, providers};
+use highdive_core::{Thinking, providers};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
@@ -12,25 +12,17 @@ pub(super) struct Chat {
     instructions: String,
     url: String,
     session: String,
-    direct: bool,
-    deepseek: bool,
-    openrouter: bool,
+    /// The listed provider at this address, or empty.
+    provider: &'static str,
     /// The provider's call index to our position in the round.
     calls: HashMap<u64, usize>,
-}
-
-pub(super) fn nvidia_qwen(model: &str, base: &str) -> bool {
-    model == "qwen/qwen4-35b-a3b"
-        && base.trim().trim_end_matches('/') == "https://integrate.api.nvidia.com/v1"
 }
 
 impl Chat {
     pub fn new(model: &str, key: Option<Key>, instructions: &str, base: &str) -> io::Result<Self> {
         Ok(Self {
             model: model.into(),
-            direct: nvidia_qwen(model, base),
-            deepseek: providers::at(base).is_some_and(|p| p.id == "deepseek"),
-            openrouter: providers::at(base).is_some_and(|p| p.id == "openrouter"),
+            provider: providers::at(base).map_or("", |p| p.id),
             calls: HashMap::new(),
             key,
             instructions: instructions.into(),
@@ -53,11 +45,11 @@ impl Wire for Chat {
         self.calls.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
         let mut messages = vec![json!({"role": "system", "content": self.instructions})];
         // openrouter.ai/docs/guides/best-practices/prompt-caching: Claude caches only what is marked. The
         // tools come before the system message, so this covers them too.
-        if self.openrouter && self.model.starts_with("anthropic/") {
+        if self.provider == "openrouter" && self.model.starts_with("anthropic/") {
             messages[0]["content"] = json!([
                 {"type": "text", "text": self.instructions, "cache_control": {"type": "ephemeral"}},
             ]);
@@ -84,7 +76,7 @@ impl Wire for Chat {
                             .collect();
                     }
                     // DeepSeek refuses a tool conversation in which a turn lacks its reasoning.
-                    if self.deepseek {
+                    if self.provider == "deepseek" {
                         message["reasoning_content"] = json!("");
                     }
                     if let (Some(message), Some(kept)) = (
@@ -130,8 +122,7 @@ impl Wire for Chat {
                 // Keeps a conversation at the provider that has it cached. Without it OpenRouter goes by
                 // the first message, which changes when its picture is dropped.
                 .chain(
-                    self.openrouter
-                        .then(|| ("x-session-id", self.session.clone())),
+                    (self.provider == "openrouter").then(|| ("x-session-id", self.session.clone())),
                 )
                 .collect(),
             body: json!({
@@ -142,15 +133,12 @@ impl Wire for Chat {
                 "stream_options": {"include_usage": true},
             }),
         };
-        // Other endpoints may refuse a field they do not know, so only these two get one.
-        if speed == Speed::Faster {
-            if self.direct {
-                request.body["chat_template_kwargs"] = json!({"enable_thinking":false});
-            }
-            if self.deepseek {
-                // api-docs.deepseek.com/guides/thinking_mode
-                // Low, not off: without any thinking it repeats a failing step until the time runs out.
-                request.body["reasoning_effort"] = json!("low");
+        // Other endpoints may refuse a field they do not know.
+        if let Some(level) = thinking.among(providers::thinking(self.provider, &self.model)) {
+            if self.provider == "deepseek" {
+                request.body["reasoning_effort"] = json!(level.name());
+            } else {
+                request.body["reasoning"] = json!({"effort": level.name()});
             }
         }
         request

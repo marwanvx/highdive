@@ -1,5 +1,5 @@
 // Run with node --test crates/ui/tests/pill.test.cjs.
-// The bar's rules for a slow computer and for its room, run from Pill.qml itself, without a display.
+// The bar's rules for a slow computer, run from Pill.qml itself, without a display.
 const { readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const assert = require("node:assert/strict")
@@ -10,7 +10,7 @@ const source = readFileSync(join(__dirname, "..", "Pill.qml"), "utf8").replaceAl
 
 // The functions of Pill.qml with this object as the item's properties.
 function pill(state) {
-    for (const name of ["paced", "retry", "settleBack"]) {
+    for (const name of ["paced", "retry"]) {
         const found = source.match(new RegExp("\n    function " + name + "\\((.*)\\) \\{\n([\\s\\S]*?)\n    \\}"))
         assert.ok(found, name)
         const run = Function("item", ...found[1].split(", ").filter(Boolean), "with (item) {\n" + found[2] + "\n}")
@@ -67,13 +67,4 @@ test("after a while without trouble the next one is short again", () => {
     draw(bar, 0.016, 12)
     assert.equal(bar.slow, false)
     assert.equal(bar.patience, 30000)
-})
-
-test("the body lets go of unused room only for a clear gain", () => {
-    const bar = pill({ floor: 400, recent: 390, needs: 200 })
-    bar.settleBack()
-    assert.equal(bar.floor, 400)
-    assert.equal(bar.recent, 200)
-    bar.settleBack()
-    assert.equal(bar.floor, 200)
 })

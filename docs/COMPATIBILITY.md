@@ -1,6 +1,6 @@
 # Desktops and languages
 
-On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](../README.md#from-source). Windows is a [preview](#windows).
+On Linux, the release is a `.deb` for Ubuntu 24.04 or later, on 64-bit Intel, AMD or ARM; elsewhere, [build from source](DEVELOPMENT.md#build-from-source). Windows is a [preview](#windows).
 
 ## Desktops
 
@@ -30,7 +30,7 @@ CI on Windows Server 2025 runs whole tasks with a scripted model, not a real pro
 
 **Known limits:**
 
-- Highdive cannot act in an administrator window, on a permission prompt or on the lock screen, and waits until you leave it.
+- Highdive cannot act on a permission prompt or on the lock screen, and waits until you leave it. In an administrator window it waits too, unless you [restart it as administrator](USING.md#windows).
 - On Windows 10, a window that draws its own see-through parts gives no picture.
 - Approvals have [known gaps](SAFETY.md#known-gaps) on Windows too.
 ## Native X11
@@ -65,13 +65,15 @@ Rotation and multiple monitors are tested with fake layouts only. **No physical 
 
 ## Slow machines
 
-Time limits for accessibility, the GNOME extension, frames and `doctor` checks are multiplied by 1 to 4, measured by a short CPU test (`HIGHDIVE_TIME_FACTOR` overrides it). On Linux, if the password-field scan or the terminal check still times out, it is skipped and the next tool result says so; the action is not refused. On Windows, a password search that does not finish gives no picture. What a skipped password scan exposes is in [Privacy](PRIVACY.md).
+Time limits for accessibility, the GNOME extension, frames and `doctor` checks are multiplied by 1 to 4, measured by a short CPU test (`HIGHDIVE_TIME_FACTOR` overrides it). On Linux, if the terminal check still times out, it is skipped and the next tool result says so; the action is not refused. The search for password fields has a fixed short limit on every system and never holds a picture back: what that exposes is in [Privacy](PRIVACY.md).
 
 Processors without AVX2 are tested only by emulating one in CI, not on a real old machine.
 
 ## Live conversation
 
 Tested on Linux with local servers that imitate Google's and OpenAI's and with made-up audio devices: never against the real services, a real microphone or a real speaker, and not on Windows. Echo removal needs no AVX2.
+
+GPT-Live sees the screen over WebRTC, which needs outgoing UDP: no proxy or relay carries it. It was tested only against a peer on the same computer. Of Cisco's OpenH264 builds, only the x86-64 Linux one has been run.
 
 ## Voice languages
 
@@ -97,7 +99,7 @@ One `voice_language` setting (**Settings → Voice and microphone → Spoken lan
 | Turkish | no | DFKI |
 | Ukrainian | yes | Lada |
 
-Whisper and Deepgram know all of them. All of them have screen-text reading (Tesseract) and spoken controls.
+Whisper and Deepgram know all of them. All of them have spoken controls.
 
 Highdive ships no speech model or voice. Each download keeps its publisher's licence: the Korean voice, for example, is for non-commercial use (CC BY-NC-SA 4.0). Check the voice's model card in [piper-voices](https://huggingface.co/rhasspy/piper-voices) before commercial use.
 
@@ -106,7 +108,6 @@ Highdive ships no speech model or voice. Each download keeps its publisher's lic
 - **Speaking to the AI model directly** needs a model that takes audio: `gpt-6.3-astra` with an OpenAI key, or a ChatGPT-plan model that Codex lists with audio. It has been tried only against fake servers, not against OpenAI or a real plan.
 - **transcribe.cpp**, for `.gguf` models: Linux x86-64 or aarch64 and Windows x86-64, without needing AVX2. Elsewhere it needs `HIGHDIVE_TRANSCRIBE_LIB` pointing at a 0.6.0 build you trust. Of its builds only Linux x86-64 has been loaded, and no model has been run with it here.
 - **Spoken replies** need `piper` and `aplay` on Linux; Windows uses its own voices. A voice reads only its own script; without one the reply stays on screen. Japanese, Korean and Chinese voices need a Piper build with their phonemizer, which has not been verified.
-- **Screen text** needs Tesseract installed. Highdive's downloaded data is preferred, else Tesseract's own.
 - **Spoken controls** (stop, cancel, pause, yes, no) work in English and the voice language; a spoken yes [never approves](SAFETY.md). The non-English phrases have had no native-speaker review.
 - **Agent replies** are requested in the language of your request; quality depends on the model.
 

@@ -311,15 +311,29 @@ fn layer(top: &Top, ours: &impl Fn(u32) -> bool, focused: u64) -> Layer {
         owned,
         switchable: crate::open_windows::switchable(top.surface),
         hidden: affinity != WDA_NONE.0,
+        shell: shell(&top.class),
         click_through,
         opacity,
         reach,
     }
 }
 
+/// The window classes of the desktop and of the taskbars.
+fn shell(class: &str) -> bool {
+    matches!(
+        class,
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+    )
+}
+
 impl Win32 {
+    /// Whether this is the desktop or a taskbar, from which the whole screen is seen and aimed at.
+    pub(super) fn is_shell(&self, window: u64) -> bool {
+        super::list::describe(hwnd(window)).is_some_and(|top| shell(&top.class))
+    }
+
     /// The front window that is in the way at a point, by the rule of [`over`](Self::over).
-    pub(super) fn window_at(&self, x: i32, y: i32) -> Option<u64> {
+    pub fn window_at(&self, x: i32, y: i32) -> Option<u64> {
         immersive()
             .into_iter()
             .chain(self.tops().ok()?)
@@ -500,14 +514,22 @@ impl Screen {
         let rects: Vec<Rect> = monitors.iter().map(|m| m.rect).collect();
         let monitor = monitors[stack::monitor(top.rect, &rects).ok_or(Unseen::OffScreen)?];
         let higher = immersive();
-        let above: Vec<Layer> = tops[..listed.unwrap_or(0)]
-            .iter()
-            .chain(higher.iter().filter(|w| {
-                w.id != id && listed.is_some() && tops.iter().all(|top| top.id != w.id)
-            }))
-            .filter(|w| !w.minimized)
-            .map(|w| layer(w, &ours, id))
-            .collect();
+        // The whole screen is shown from the shell, so ours are masked wherever they are stacked.
+        let whole = shell(&top.class);
+        let in_front = if whole {
+            tops.len()
+        } else {
+            listed.unwrap_or(0)
+        };
+        let above: Vec<Layer> =
+            tops[..in_front]
+                .iter()
+                .chain(higher.iter().filter(|w| {
+                    (whole || listed.is_some()) && tops.iter().all(|top| top.id != w.id)
+                }))
+                .filter(|w| w.id != id && !w.minimized)
+                .map(|w| layer(w, &ours, id))
+                .collect();
         // A packaged app is drawn by its own process inside the frame host's window: both make it up.
         let apps = [top.pid, super::list::app_pid(&top)];
         let scene = stack::scene(
@@ -524,6 +546,7 @@ impl Screen {
         )?;
         let popups = above
             .iter()
+            .filter(|_| !whole)
             .filter(|layer| !layer.ours && !layer.hidden && layer.reach != Reach::Nowhere)
             .filter(|layer| stack::popup(layer, &apps))
             .map(|layer| layer.rect)
@@ -544,7 +567,9 @@ impl Screen {
             let (mut before, monitor, popups) = self.stacked(&ours)?;
             add(&mut before, false)?;
             let mut frame = self.grab(&monitor)?;
-            if nature(before.window).1 == Opacity::PerPixel {
+            // The shell's own drawing is not the whole screen: only a window's picture is unveiled.
+            if !self.desktop.is_shell(before.window) && nature(before.window).1 == Opacity::PerPixel
+            {
                 self.unveil(&mut frame, &monitor, before.window, &popups)?;
             }
             let (mut after, _) = self.scene(&ours)?;

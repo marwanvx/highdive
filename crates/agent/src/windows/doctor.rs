@@ -3,13 +3,9 @@
 use super::{control::endpoint, on_sta, version};
 use ::windows::{
     Media::SpeechSynthesis::SpeechSynthesizer,
-    Win32::{
-        System::Threading::CREATE_NO_WINDOW,
-        UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION},
-    },
+    Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION},
 };
 use highdive_desktop::{KeyWatch, Screen, Win32, elements::Values};
-use std::{os::windows::process::CommandExt, process::Stdio};
 
 struct Check {
     name: String,
@@ -26,20 +22,6 @@ fn has_voice(language: &str) -> ::windows::core::Result<bool> {
                 .is_some_and(|primary| primary.eq_ignore_ascii_case(language))
         })
     }))
-}
-
-fn ocr(language: &str) -> Result<(), String> {
-    std::process::Command::new(highdive_voice::models::tesseract())
-        .arg("--version")
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|_| "Tesseract is not installed".to_owned())?;
-    let id = highdive_core::language::find(language).map_or("eng", |l| l.tesseract);
-    highdive_voice::models::ocr_plan(id)
-        .map(drop)
-        .ok_or_else(|| "it has no data for your language".into())
 }
 
 fn picture(win32: Win32) -> Result<(), String> {
@@ -108,7 +90,7 @@ pub fn doctor() -> bool {
                 Some(true) => Err("running as administrator".into()),
                 None => Err("Windows did not say".into()),
             },
-            fix: "Start Highdive without \"Run as administrator\": everything it opens would have those rights too.",
+            fix: "Quit Highdive and start it normally: as administrator it can change anything on this computer.",
         },
         Check {
             name: "Audio output".into(),
@@ -143,13 +125,6 @@ pub fn doctor() -> bool {
                 println!("FAIL  {}: {why}\n      {}", check.name, check.fix);
             }
         }
-    }
-    // Highdive works without it, so its absence is not a failure.
-    match ocr(&language) {
-        Ok(()) => println!("PASS  Reading text from the screen (OCR)"),
-        Err(why) => println!(
-            "INFO  Optional, reading text from the screen (OCR): {why}\n      Install Tesseract (winget install UB-Mannheim.TesseractOCR), then run `highdive setup ocr download` for your language."
-        ),
     }
     healthy
 }

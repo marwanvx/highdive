@@ -24,16 +24,9 @@ fn the_catalog_matches_what_is_pinned() {
     }
     for l in language::languages() {
         assert!(
-            models::ocr_pinned().contains(&l.tesseract),
-            "no Tesseract data is pinned for {} ({})",
-            l.name,
-            l.tesseract
-        );
-        assert!(
             commands::has_reflexes(l.code) || l.code == "en",
             "{} has no reflex table",
             l.name
         );
     }
-    assert!(models::ocr_pinned().contains(&"eng"));
 }

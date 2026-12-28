@@ -1,4 +1,4 @@
-//! `highdive setup voice|whisper|ocr`: the only commands that fetch model files, and the ones that
+//! `highdive setup voice|whisper`: the only commands that fetch model files, and the ones that
 //! look for speech models already here and try one.
 use highdive_core::language::{self, Language};
 use highdive_voice::{
@@ -203,49 +203,12 @@ pub fn whisper_download(size: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn ocr(language: Option<&str>, json: bool) -> Result<()> {
-    let l = chosen(language)?;
-    let ids: Vec<_> = [l.tesseract, "eng"].into_iter().collect();
-    let ids = if l.tesseract == "eng" {
-        &ids[..1]
-    } else {
-        &ids[..]
-    };
-    if !json {
-        println!("{} ({})", l.name, l.tesseract);
-    }
-    let n = models::download_ocr(ids, &mut reporter(json))?;
-    if !json {
-        println!("{n} file(s) downloaded and checked against their SHA-256");
-    }
-    // Linux names its package; Windows users have nothing that would tell them.
-    #[cfg(windows)]
-    if !tesseract_runs() {
-        return Err("the data is downloaded, but Tesseract, the program that reads it, is not installed. Install it with `winget install UB-Mannheim.TesseractOCR` or from https://github.com/tesseract-ocr/tesseract/releases".into());
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn tesseract_runs() -> bool {
-    use std::{os::windows::process::CommandExt, process::Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new(models::tesseract())
-        .arg("--version")
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
 pub fn languages(json: bool) -> Result<()> {
     use serde_json::json;
     let settings = highdive_core::voice_settings()?;
     let now = settings.language();
     let language = language::find(&now.code).ok_or("unknown language")?;
     let voices = models::tts_languages();
-    let pinned = models::ocr_pinned();
     let rows: Vec<_> = language::languages()
         .iter()
         .map(|l| {
@@ -254,7 +217,6 @@ pub fn languages(json: bool) -> Result<()> {
                 "name": l.name,
                 "native": l.native,
                 "voice": {"published": voices.contains(&l.code), "installed": models::tts_installed(l.code), "bytes": models::voice_size(l.code)},
-                "ocr": {"id": l.tesseract, "pinned": pinned.contains(&l.tesseract), "installed": models::ocr_ready(l.tesseract), "bytes": ocr_bytes(l.tesseract)},
                 "reflexes": l.code == "en" || highdive_core::commands::has_reflexes(l.code),
             })
         })
@@ -285,7 +247,7 @@ pub fn languages(json: bool) -> Result<()> {
             .map(|s| format!(", Highdive does not know the system language {s}"))
             .unwrap_or_default()
     );
-    println!("code  language      voice  ocr  reflexes");
+    println!("code  language      voice  reflexes");
     for r in report["languages"].as_array().into_iter().flatten() {
         let mark = |ok: bool, done: bool| match (ok, done) {
             (_, true) => "yes",
@@ -293,14 +255,13 @@ pub fn languages(json: bool) -> Result<()> {
             _ => "-",
         };
         println!(
-            "{:<5} {:<13} {:<6} {:<4} {}",
+            "{:<5} {:<13} {:<6} {}",
             r["code"].as_str().unwrap_or(""),
             r["name"].as_str().unwrap_or(""),
             mark(
                 r["voice"]["published"] == true,
                 r["voice"]["installed"] == true
             ),
-            mark(r["ocr"]["pinned"] == true, r["ocr"]["installed"] == true),
             if r["reflexes"] == true {
                 "yes"
             } else {
@@ -332,14 +293,6 @@ fn gguf_report(model: &str, language: &str) -> serde_json::Value {
         "gone": !model.is_empty() && !path.exists(),
         "engine_bytes": transcribe::size(),
     })
-}
-
-fn ocr_bytes(id: &str) -> u64 {
-    let ids: &[&str] = if id == "eng" { &["eng"] } else { &[id, "eng"] };
-    ids.iter()
-        .filter(|id| !models::ocr_installed(id))
-        .map(|id| models::ocr_size(id))
-        .sum()
 }
 
 fn whisper_report(model: &str, language: &str) -> serde_json::Value {

@@ -19,8 +19,8 @@ pub struct Model {
     pub screen: bool,
 }
 
-/// From the makers' pricing pages, read on 2026-12-27 (USD).
-pub const MODELS: [Model; 3] = [
+/// From the makers' pricing pages, read on 2026-12-28 (USD).
+pub const MODELS: [Model; 4] = [
     Model {
         id: "gemini-live-1",
         name: "Gemini Live",
@@ -34,15 +34,26 @@ pub const MODELS: [Model; 3] = [
         screen: true,
     },
     Model {
+        id: "gemini-4-live",
+        name: "Gemini 4 Live",
+        maker: "Google",
+        provider: "gemini",
+        env_key: "GEMINI_API_KEY",
+        price: "About $0.02 a minute of talk, more in long talks; more with the screen. Billed by Google per token.",
+        minute: 23_000_000,
+        minute_screen: 38_000_000,
+        screen: true,
+    },
+    Model {
         id: "gpt-live-1.2",
         name: "GPT-Live",
         maker: "OpenAI",
         provider: "openai",
         env_key: "OPENAI_API_KEY",
-        price: "$0.05 a minute while the session is open. Billed by OpenAI per second.",
+        price: "$0.05 a minute while the session is open ($0.07 with the screen). Billed by OpenAI per second.",
         minute: 50_000_000,
-        minute_screen: 50_000_000,
-        screen: false,
+        minute_screen: 70_000_000,
+        screen: true,
     },
     Model {
         id: "gemini-live-duplex-1",
@@ -58,6 +69,17 @@ pub const MODELS: [Model; 3] = [
 ];
 
 impl Model {
+    /// Google's Live Duplex: it sends sound without a break, takes only video and was seen to
+    /// call a thing done which was not.
+    pub fn duplex(&self) -> bool {
+        self.id.contains("duplex")
+    }
+
+    /// Steps it may give one `act`.
+    pub fn steps(&self) -> usize {
+        if self.duplex() { 1 } else { 5 }
+    }
+
     /// Whether it hands work over instead of calling the tools.
     pub fn delegates(&self) -> bool {
         self.provider == "openai"

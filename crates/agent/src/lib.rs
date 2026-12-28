@@ -11,7 +11,6 @@ mod fake;
 pub mod host;
 pub mod image;
 pub mod live;
-pub mod ocr;
 pub mod open;
 mod replay;
 pub mod run;

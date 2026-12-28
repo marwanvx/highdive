@@ -1,6 +1,8 @@
 //! The providers Highdive can send requests to. This table is what the engine, the config, the CLI and
 //! the settings page know about them: an ordinary OpenAI-compatible service is one more row.
 
+use crate::Thinking;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
     Codex,
@@ -172,6 +174,66 @@ impl Provider {
     pub fn mark(&self) -> Option<[&'static str; 3]> {
         let get = |name: &str| self.icon.split_once(name)?.1.split_once('"').map(|v| v.0);
         Some([get(" viewBox=\"")?, get(" d=\"")?, get(" fill=\"")?])
+    }
+}
+
+/// The thinking levels a model takes, in order; empty when it takes none or is not known, because a
+/// setting it does not have can be refused. Read on the makers' pages: a new model needs a line here.
+/// openai: developers.openai.com/api/docs/models, anthropic: platform.claude.com effort,
+/// gemini: ai.google.dev/gemini-api/docs/generate-content/thinking, deepseek: api-docs.deepseek.com.
+pub fn thinking(engine: &str, model: &str) -> &'static [Thinking] {
+    use Thinking::{High, Low};
+    // The gateways name a model after its maker, some with dots where the maker has dashes.
+    let (maker, model) = match engine {
+        "openrouter" | "vercel" => model.split_once('/').unwrap_or_default(),
+        _ => (engine, model),
+    };
+    match (maker, model.replace('.', "-").as_str()) {
+        ("codex", _)
+        | (
+            "openai",
+            "gpt-6-luna" | "gpt-6-1-terra" | "gpt-6-1-sol" | "gpt-6-2-sol" | "gpt-6-3-astra",
+        )
+        | (
+            "anthropic",
+            "claude-fable-5-2"
+            | "claude-mythos-5-2"
+            | "claude-fable-5-1"
+            | "claude-mythos-5-1"
+            | "claude-fable-5"
+            | "claude-mythos-5"
+            | "claude-mythos-preview"
+            | "claude-opus-5-6"
+            | "claude-opus-5-5"
+            | "claude-opus-5"
+            | "claude-opus-4-8"
+            | "claude-opus-4-7"
+            | "claude-opus-4-6"
+            | "claude-opus-4-5"
+            | "claude-opus-4-5-20251101"
+            | "claude-sonnet-5-6"
+            | "claude-sonnet-5-5"
+            | "claude-sonnet-5"
+            | "claude-sonnet-4-6"
+            | "claude-haiku-5-5",
+        )
+        | (
+            "gemini" | "google",
+            "gemini-helium"
+            | "gemini-4-carbon"
+            | "gemini-4-neon"
+            | "gemini-4-hydrogen"
+            | "gemini-3-8-flash"
+            | "gemini-3-6-flash"
+            | "gemini-3-5-flash-lite"
+            | "gemini-3-1-flash-lite"
+            | "gemini-3-1-pro-preview"
+            | "gemini-3-flash-preview"
+            | "gemini-robotics-er-2-preview",
+        ) => &Thinking::ALL,
+        // DeepSeek reads medium as high.
+        ("gemini" | "google", "gemini-3-pro-preview") | ("deepseek", _) => &[Low, High],
+        _ => &[],
     }
 }
 

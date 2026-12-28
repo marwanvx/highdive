@@ -51,12 +51,16 @@ impl Speaker for Fake {
     }
 }
 
+/// Every state the bar was told: its name, the words with it and whether the model sees.
+type Statuses = Arc<Mutex<Vec<(String, String, bool)>>>;
+
 struct Rig {
     mic: mpsc::Sender<Result<Vec<f32>, String>>,
     events: mpsc::Sender<Event>,
     audio: mpsc::Receiver<Vec<i16>>,
     commands: mpsc::UnboundedReceiver<Command>,
     speaker: Fake,
+    status: Statuses,
     spent: Arc<Mutex<u64>>,
     session: JoinHandle<String>,
 }
@@ -65,6 +69,9 @@ struct Opts {
     daemon: PathBuf,
     takes_news: bool,
     pictures: bool,
+    stills: bool,
+    screen: bool,
+    model: &'static str,
     budget: u64,
 }
 
@@ -74,6 +81,9 @@ impl Default for Opts {
             daemon: "/nonexistent/control.sock".into(),
             takes_news: true,
             pictures: true,
+            stills: false,
+            screen: false,
+            model: "gemini-live-1",
             budget: u64::MAX,
         }
     }
@@ -85,12 +95,14 @@ fn start(opts: Opts) -> Rig {
     let (commands, commands_out) = mpsc::unbounded_channel();
     let (events, events_in) = mpsc::channel(64);
     let speaker = Fake::default();
+    let status = Statuses::default();
+    let said = status.clone();
     let spent = Arc::new(Mutex::new(0));
     let total = spent.clone();
     let budget = opts.budget;
     let session = Session {
-        model: highdive_core::live::model("gemini-live-1").unwrap(),
-        screen: false,
+        model: highdive_core::live::model(opts.model).unwrap(),
+        screen: opts.screen,
         daemon: opts.daemon,
         mic: heard,
         speaker: Box::new(speaker.clone()),
@@ -102,7 +114,9 @@ fn start(opts: Opts) -> Rig {
             }
             Ok(())
         }),
-        status: Box::new(|_, _| {}),
+        status: Box::new(move |state, text, sees| {
+            said.lock().unwrap().push((state.into(), text.into(), sees));
+        }),
         phrases: Phrases::english(),
     };
     let link = Link {
@@ -111,6 +125,8 @@ fn start(opts: Opts) -> Rig {
         calls_tools: true,
         takes_news: opts.takes_news,
         pictures: opts.pictures,
+        stills: opts.stills,
+        unbroken: false,
         audio,
         commands,
         events: events_in,
@@ -123,6 +139,7 @@ fn start(opts: Opts) -> Rig {
         audio: audio_out,
         commands: commands_out,
         speaker,
+        status,
         spent,
         session: tokio::spawn(session.run(link)),
     }
@@ -192,6 +209,15 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
         let supervisor = jobs.supervisor();
         runtime.block_on(async move {
             while let Some(mut job) = jobs.next().await {
+                if job.kind == JobKind::View {
+                    supervisor.viewed(b"jpeg".to_vec());
+                    let _ = job.events.send(TaskEvent::End(Ended {
+                        kind: EndKind::Done,
+                        text: String::new(),
+                        success: true,
+                    }));
+                    continue;
+                }
                 let words = match &job.kind {
                     JobKind::Steps(args) => args.clone(),
                     _ => job.request.clone(),
@@ -224,11 +250,16 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
                     }
                     .into(),
                 });
-                let _ = job.events.send(TaskEvent::End(Ended {
+                let mut ended = Ended {
                     kind: if ok { EndKind::Done } else { EndKind::Failed },
                     text: if ok { "All done." } else { "Stopped." }.into(),
                     success: ok,
-                }));
+                };
+                if words == "chat" {
+                    ended.kind = EndKind::Said;
+                    ended.text = "I saved it.".into();
+                }
+                let _ = job.events.send(TaskEvent::End(ended));
             }
         });
     }
@@ -256,6 +287,58 @@ fn speech() -> Vec<f32> {
     (wav[44..].as_chunks::<2>().0.iter())
         .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.)
         .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_cannot_be_shown_is_said_and_is_not_paid_for() {
+    let opts = Opts {
+        model: "gpt-live-1.2",
+        screen: true,
+        ..Opts::default()
+    };
+    let mut rig = start(opts);
+    rig.send(Event::Ready).await;
+    // Under the two quiet minutes that end a session.
+    sleep(Duration::from_secs(48)).await;
+    let seeing = *rig.spent.lock().unwrap();
+    assert!(
+        (54_000_000..58_000_000).contains(&seeing),
+        "$0.07 a minute: {seeing}"
+    );
+
+    rig.send(Event::Blind("No video.".into())).await;
+    let told = loop {
+        match rig.told().await {
+            Command::News { text, speak, .. } if speak => break text,
+            _ => {}
+        }
+    };
+    assert!(
+        told.contains("No video.") && told.contains("cannot see"),
+        "{told}"
+    );
+    sleep(Duration::from_millis(200)).await;
+    let last = rig.status.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        last,
+        (
+            "listening".into(),
+            "No video. It cannot see your screen.".into(),
+            false
+        )
+    );
+    while rig.commands.try_recv().is_ok() {}
+    let before = *rig.spent.lock().unwrap();
+    sleep(Duration::from_secs(48)).await;
+    let after = *rig.spent.lock().unwrap() - before;
+    assert!(
+        (39_000_000..41_000_000).contains(&after),
+        "$0.05 without: {after}"
+    );
+    // And no more pictures are taken for it.
+    let extra = rig.commands.try_recv();
+    assert!(extra.is_err(), "{extra:?}");
+    rig.end().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -477,6 +560,200 @@ async fn act_is_done_and_answered_and_a_risky_step_waits_for_a_click() {
     rig.end().await;
 }
 
+impl Rig {
+    /// The next thing told that is not a frame of video.
+    async fn past_video(&mut self) -> Command {
+        loop {
+            match self.told().await {
+                Command::Picture(_) => {}
+                other => return other,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_and_for_a_look() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        screen: true,
+        stills: true,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    // The video.
+    assert_eq!(rig.told().await, Command::Picture(b"jpeg".to_vec()));
+    rig.mic.send(Ok(speech())).await.unwrap();
+    let silent = Command::Show {
+        jpeg: Some(b"jpeg".to_vec()),
+        text: String::new(),
+        silent: true,
+    };
+    assert_eq!(rig.past_video().await, silent);
+    rig.call("act", json!({"steps":[{"op":"click","x":500,"y":250}]}))
+        .await;
+    match rig.past_video().await {
+        Command::Result {
+            ok: true,
+            shows: true,
+            text,
+            ..
+        } => assert_eq!(text, "1 key: pressed"),
+        other => panic!("first the plain result: {other:?}"),
+    }
+    // Before the screen after it has arrived, the same click is not made again.
+    rig.call("act", json!({"steps":[{"op":"click","x":500,"y":250}]}))
+        .await;
+    match rig.past_video().await {
+        Command::Result { ok, text, .. } => assert!(!ok && text.contains("already made"), "{text}"),
+        other => panic!("{other:?}"),
+    }
+    match rig.past_video().await {
+        Command::Show {
+            jpeg: Some(_),
+            text,
+            silent: false,
+        } => assert!(text.starts_with("The screen after that step."), "{text}"),
+        other => panic!("then the screen: {other:?}"),
+    }
+    let steps = seen.lock().unwrap().last().unwrap().clone();
+    assert!(
+        steps.contains(r#""view":"#) && !steps.contains(r#""view":null"#),
+        "{steps}"
+    );
+    rig.call("look", json!({})).await;
+    assert!(matches!(
+        rig.past_video().await,
+        Command::Result {
+            ok: true,
+            shows: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        rig.past_video().await,
+        Command::Show {
+            jpeg: Some(_),
+            silent: false,
+            ..
+        }
+    ));
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_click_is_not_made_twice_on_one_picture() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    let click = json!({"steps":[{"op":"click","x":500,"y":250}]});
+    // Without a picture there is nothing the position could be on.
+    rig.call("act", click.clone()).await;
+    assert!(!rig.result().await.0);
+    rig.call("look", json!({})).await;
+    assert!(matches!(rig.told().await, Command::Picture(_)));
+    assert!(rig.result().await.0);
+    rig.call("act", click.clone()).await;
+    assert!(rig.result().await.0);
+    rig.call("act", click.clone()).await;
+    let (ok, text) = rig.result().await;
+    assert!(!ok && text.contains("already made"), "{text}");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    sleep(Duration::from_millis(1100)).await;
+    rig.call("look", json!({})).await;
+    assert!(matches!(rig.told().await, Command::Picture(_)));
+    assert!(rig.result().await.0);
+    rig.call("act", click).await;
+    assert!(rig.result().await.0);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_video_only_model_gets_one_frame_a_second_and_one_step_at_a_time() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        model: "gemini-live-duplex-1",
+        takes_news: false,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.call("look", json!({})).await;
+    assert!(matches!(rig.told().await, Command::Picture(_)));
+    assert!(rig.result().await.0);
+    rig.call("look", json!({})).await;
+    let (ok, text) = rig.result().await;
+    assert!(ok && text.contains("less than a second ago"), "{text}");
+    let key = json!({"op":"key","keys":["Down"]});
+    rig.call("act", json!({"steps":[key, key]})).await;
+    let (ok, text) = rig.result().await;
+    assert!(!ok && text.starts_with("One step per act"), "{text}");
+    assert!(seen.lock().unwrap().is_empty());
+    // What a task only said is not passed on as done.
+    rig.call("task", json!({"request":"chat"})).await;
+    let (_, text) = rig.result().await;
+    assert!(
+        text.starts_with("Answered, nothing confirms that anything was done: I saved it."),
+        "{text}"
+    );
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_lost_answer_is_asked_again_twice_and_never_after_an_action() {
+    let (_dir, path, _) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        model: "gemini-4-live",
+        stills: true,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    let again = |command| match command {
+        Command::Show { text, silent, .. } => {
+            assert!(!silent && text.contains("got lost"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    };
+    for _ in 0..3 {
+        rig.send(Event::Lost).await;
+    }
+    again(rig.told().await);
+    again(rig.told().await);
+    // A new request: two more, unless something ran for it.
+    rig.mic.send(Ok(speech())).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    assert!(rig.commands.try_recv().is_err(), "no third time");
+    rig.call("act", json!({"steps":[{"op":"key","keys":["Down"]}]}))
+        .await;
+    assert!(rig.result().await.0);
+    rig.send(Event::Lost).await;
+    sleep(Duration::from_millis(100)).await;
+    assert!(rig.commands.try_recv().is_err(), "it could run twice");
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn sound_that_never_stops_does_not_keep_the_session_speaking() {
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    for _ in 0..50 {
+        // 100 ms of silence each.
+        rig.send(Event::Audio(vec![0; 2400])).await;
+    }
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.speaker.0.lock().unwrap().queued, 24000);
+    rig.send(Event::Audio(vec![1000; 2400])).await;
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.speaker.0.lock().unwrap().queued, 26400);
+    rig.end().await;
+}
+
 #[tokio::test]
 async fn a_task_is_answered_at_once_and_stop_ends_it_but_not_the_session() {
     let (_dir, path, seen) = daemon();
@@ -488,7 +765,7 @@ async fn a_task_is_answered_at_once_and_stop_ends_it_but_not_the_session() {
     sleep(Duration::from_millis(400)).await;
     rig.call("task", json!({"request":"count forever"})).await;
     let (ok, text) = rig.result().await;
-    assert!(ok && text.starts_with("Started"), "{text}");
+    assert!(ok && text.starts_with("Started, not done yet"), "{text}");
     sleep(Duration::from_millis(200)).await;
     // Said over the task, the word is enough.
     rig.send(Event::Heard("stop".into())).await;

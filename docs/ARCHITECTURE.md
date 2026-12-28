@@ -46,7 +46,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 3. Anything else, "scroll down" and "volume up" included, goes to the daemon. With no provider chosen, the task ends there and nothing is sent.
 4. The worker prepares the engine and the desktop backend, and reuses them for later requests while the settings match.
 5. The engine sends the request with a filtered picture of the focused window. The model replies with tool calls.
-6. Each call is parsed against a fixed schema. Each effect goes through the executor, which refuses it, hands it to the user, asks for approval or dispatches it.
+6. Each call is parsed against a fixed schema. Each effect goes through the executor, which refuses it, asks for approval or dispatches it.
 7. A fresh view goes back to the model until it finishes, asks a question, pauses or is stopped.
 
 ## Invariants
@@ -56,7 +56,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 - **Local before shared.** With local speech recognition a reflex works without a network and costs nothing. Choosing a provider is the consent to send to it.
 - **One gate for effects.** Every agent tool passes an executor, and input adapters accept only the single-use authorization it mints ([action.rs](../crates/core/src/action.rs)). A new route to input cannot skip the checks.
 - **Policy follows the effect and its target,** whatever the model says or the input method is: clicking Send and pressing its shortcut have the same consequence. See [safety](SAFETY.md).
-- **Screen content is data.** Window text, accessibility names, OCR, clipboard text and tool results never grant permission.
+- **Screen content is data.** Window text, accessibility names, clipboard text and tool results never grant permission.
 - **No shell or MCP tool.** The model has a fixed catalogue, for every engine.
 - **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the agent worker's single-threaded runtime also drives the GNOME Escape watcher. Stop cannot undo an effect already sent.
 - **The next picture is the proof.** A dispatched input is not a verified outcome, and Highdive does not claim one.
@@ -73,6 +73,10 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | `image`, JPEG only, beside `png` | Detailed frames are a third the size as JPEG, and upload time dominates on slow lines | Pure-Rust JPEG encoders (their SIMD needs AVX2); `turbojpeg` (needs NASM and CMake, or a system library); no maintained pure-Rust lossy WebP |
 | `base64` | Encodes a picture for every request, far faster in a dev build than a loop of our own. `ureq` already brings it in | A loop of our own |
 | `fast_image_resize` | Shrinks a frame to what the model sees in tens of milliseconds, detecting SIMD at run time | `image`'s own resize, far slower |
+| `str0m` for WebRTC, only for GPT-Live's view of the screen | Sans-I/O, so it runs on our runtime. Its cryptography is `aws-lc-rs` on Linux, which builds C, and Windows' own on Windows | `webrtc` (webrtc-rs: far larger, with tasks of its own); OpenSSL (a system library) |
+| `opus`, with libopus built in by CMake | WebRTC carries Opus; libopus picks SIMD at run time | `unsafe-libopus` (an old libopus translated to Rust, unmaintained); `opus-rs` (young) |
+| Cisco's own OpenH264 build, downloaded when first needed, through `openh264` | Cisco's H.264 patent licence covers only the binary Cisco publishes, downloaded by the user | OpenH264 built from source (not covered); system codecs (not everywhere, and new packages for the `.deb`) |
+| `bzip2`, its pure-Rust backend | Cisco publishes the library as `.bz2` | Shelling out |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
 | `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
 | `libc` | `localtime_r` for the date sent with a request, and the screen buffers' `mmap` | `chrono` or `time`, a crate for one call |
@@ -86,11 +90,10 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | transcribe.cpp 0.6.0, official build downloaded on request, through its C API with `libloading` | Runs `.gguf` speech models (Parakeet and others), picks CPU code at run time, and Highdive starts without it | The `transcribe-cpp` crate: it builds the library with CMake and a C++ toolchain, or links a prebuilt one at build time, so the program could not start before the download. A Whisper library in process: loading is about 4 % of `whisper-cli`'s time |
 | Qt Quick with `cxx-qt` | Unicode text rendering | Slint |
 | `Qt.labs.platform` for the tray icon | Qt's own StatusNotifierItem and Windows tray with their menus, without Qt Widgets; a runtime QML module, no new crate | `QSystemTrayIcon` (needs `QApplication`); our own StatusNotifierItem and menu over `zbus` (Linux only) |
-| Tesseract program for OCR | Runs offline, fed a crop over stdin | `ocrs`; PaddleOCR (second inference runtime) |
 | Piper and `aplay` for speech | Cancellable child process, no temporary file | eSpeak NG alone; `pw-play` |
 | `gio trash` for script deletes | Fails rather than delete permanently | `trash` crate (unmaintained) |
 | Official `whisper-cli` build, downloaded on request | Picks CPU code at run time, and the user compiles nothing | Building from source |
 
-Other programs used at run time on Linux (Windows needs none of these but `codex` and, for OCR, Tesseract): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
+Other programs used at run time on Linux (Windows needs none of these but `codex`): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
 
 The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel, D-Bus and request-encoding crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. The release profile uses thin LTO and one codegen unit, trading a longer build for a smaller program. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).

@@ -87,27 +87,18 @@ pub fn pays(text: &str) -> bool {
         .any(|t| any(text, t, &["buy", "pay", "transfer"]))
 }
 
-/// Plain substring match of `key` in every language. Short ASCII entries (pin, otp) stay whole words.
+/// Plain substring match of `key` in every language.
 pub fn contains(text: &str, key: &str) -> bool {
     let text = norm(text);
-    let tokens = words(&text);
     tables()
         .values()
         .filter_map(|t| t.get(key))
         .flatten()
-        .any(|entry| {
-            if entry.is_ascii() && entry.len() <= 4 {
-                tokens.contains(&entry.as_str())
-            } else {
-                text.contains(entry.as_str())
-            }
-        })
+        .any(|entry| text.contains(entry.as_str()))
 }
 
 pub struct Langs {
     tables: Vec<&'static Table>,
-    /// A language was detected that has no table here: ask more instead of trusting the words.
-    pub unknown: bool,
 }
 
 /// `fr_FR.UTF-8`, `pt-BR`, `zh_CN@x` to `fr`, `pt`, `zh`; C, POSIX and empty name no language.
@@ -154,25 +145,16 @@ fn session() -> &'static [String] {
 
 impl Langs {
     pub fn from_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> Self {
-        let (mut selected, mut unknown) = (Vec::new(), false);
-        for lang in tags.into_iter().filter_map(language) {
-            match tables().get(&lang) {
-                Some(table) => selected.push(table),
-                None => unknown |= lang != "en",
-            }
-        }
-        Self {
-            tables: selected,
-            unknown,
-        }
+        let tables = tags
+            .into_iter()
+            .filter_map(language)
+            .filter_map(|lang| tables().get(&lang))
+            .collect();
+        Self { tables }
     }
 
     pub fn of(element_locale: &str) -> Self {
         Self::from_tags(std::iter::once(element_locale).chain(session().iter().map(String::as_str)))
-    }
-
-    pub fn known(&self) -> bool {
-        !self.tables.is_empty()
     }
 
     /// A field that only navigates (search, address, filter) in a detected language.

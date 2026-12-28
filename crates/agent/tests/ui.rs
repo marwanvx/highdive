@@ -1138,9 +1138,10 @@ fn asked_to_stop(ui: &mut Ui) {
 fn the_close_button_stops_a_running_task_and_quits() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
+    // Wider than the idle bar, so that the window's edge is the bar's own.
     ui.send(&VoiceEvent::Status {
         state: "working".into(),
-        text: "click {}".into(),
+        text: r#"open_app {"name":"An application with a very long name indeed"}"#.into(),
     });
     let bar = until("the bar", || window(&c, root, "Highdive"));
     until("Stop at the right", || stop_shown(&c, bar).then_some(()));
@@ -1186,9 +1187,9 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
     let has = |ui: &Ui, what: &str, line: &str| {
         until(what, || ui.config_text().contains(line).then_some(()));
     };
-    // The home page in order: Model, AI provider, Voice, Reply text. There: Night, Black (chosen), Sun and Paper,
+    // The home page in order: Model, AI provider, Voice, Live conversation, Reply text. There: Night, Black (chosen), Sun and Paper,
     // then the size. A look is one readable pair, saved together.
-    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "dark text", "subtitle_color = \"#161c26\"");
     has(&ui, "on white", "subtitle_background = \"#ffffff\"");
@@ -1262,10 +1263,10 @@ fn the_model_id_of_a_key_engine_is_saved_from_its_field_and_a_key_is_not_written
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'http://127.0.0.1:9/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // Model, on the home page: "Try again" (nothing answers at the address), the thinking, then the search field.
+    // Model, on the home page: "Try again" (nothing answers at the address), then the search field.
     // An ID that is not listed is still taken with Return.
     pause(2000);
-    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB]);
+    type_keys(&c, &[TAB, RETURN, TAB, TAB]);
     type_keys(&c, &text_keys("google/gemini-2.5-flash"));
     type_keys(&c, &[RETURN]);
     until("the model in config.toml", || {
@@ -1297,8 +1298,7 @@ case "$*" in
     cat <<EOF
 {"setting":"","language":"en","auto":true,"unserved":null,
  "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
-   "voice":{"published":true,"installed":true,"bytes":1},
-   "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
+   "voice":{"published":true,"installed":true,"bytes":1}}],
  "whisper":{"model":"base","sizes":[{"size":"base","installed":true,"bytes":0}],"program":{"bytes":0,"error":null},"error":null},
  "local":{"suggested":{"id":"base","name":"Whisper base","bytes":0,"installed":true,"path":"base"},"gguf":{"engine_bytes":0},"retired":false}}
 EOF
@@ -1366,12 +1366,13 @@ fn hold_to_talk_is_one_setting_on_two_pages() {
     let (_dir, mut ui) = bar_with_stub("voice_model = \"whisper\"\n", PAGES_STUB);
     let (c, root, _, _) = connect();
     let page = open_settings(&mut ui, &c, root);
-    // Keyboard shortcuts is the fifth row; Hold to talk comes first there.
-    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
+    // Keyboard shortcuts is the sixth row; Hold to talk comes first there.
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
     saved(&ui, r#"talk_hotkey = "F9""#);
-    // Voice and microphone, two rows up: Off, On this computer, the speech model, Deepgram, Astra, then
+    // Voice and microphone, three rows up: Off, On this computer, the speech model, Deepgram, Astra, then
     // the same key, which can be recorded again here.
     type_keys(&c, &[ESCAPE]);
+    shift_tab(&c);
     shift_tab(&c);
     shift_tab(&c);
     type_keys(&c, &[RETURN]);
@@ -1404,10 +1405,10 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'https://highdive.invalid/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The home page: its nine rows, "Ask before risky actions", then the switch of the limit, off on a new
+    // The home page: its ten rows, "Ask before risky actions", then the switch of the limit, off on a new
     // install, and its field. Tab out saves.
     pause(2000);
-    type_keys(&c, &[TAB; 11]);
+    type_keys(&c, &[TAB; 12]);
     type_keys(&c, &text_keys(" "));
     until("a limit, once turned on", || {
         ui.config_text()
@@ -1493,6 +1494,23 @@ fn asked(ui: &mut Ui, reply: &str) -> String {
 
 /// How many pixels of this colour the bar window shows inside the given area (relative to its corner).
 fn painted(c: &RustConnection, bar: Window, area: (i16, i16, u16, u16), rgb: [u8; 3]) -> usize {
+    let (width, height, bgr) = pixels(c, bar);
+    let (x, y, w, h) = area;
+    (x..(x + w as i16).min(width as i16))
+        .flat_map(|px| {
+            (y..(y + h as i16).min(height as i16)).map(move |py| (px as usize, py as usize))
+        })
+        .filter(|&(px, py)| about(pixel(&bgr, width, px, py), rgb))
+        .count()
+}
+
+/// The orb is a soft gradient: a colour is "about" this one.
+fn about(p: [u8; 3], rgb: [u8; 3]) -> bool {
+    p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 22)
+}
+
+/// The part of the bar window that takes clicks: its width, height and pixels.
+fn pixels(c: &RustConnection, bar: Window) -> (u16, u16, Vec<u8>) {
     let (g, image) = until("stable image bounds", || {
         let (g, all) = (geometry(c, bar), whole(c, bar));
         match c
@@ -1520,17 +1538,7 @@ fn painted(c: &RustConnection, bar: Window, area: (i16, i16, u16, u16), rgb: [u8
         .iter()
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
-    let (x, y, w, h) = area;
-    (x..(x + w as i16).min(g.2 as i16))
-        .flat_map(|px| {
-            (y..(y + h as i16).min(g.3 as i16)).map(move |py| (px as usize, py as usize))
-        })
-        .filter(|&(px, py)| {
-            let p = pixel(&bgr, g.2, px, py);
-            // The orb is a soft gradient: a colour is "about" this one.
-            p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 22)
-        })
-        .count()
+    (g.2, g.3, bgr)
 }
 
 const TEXT: [u8; 3] = [0xf5, 0xf8, 0xff];
@@ -1538,18 +1546,27 @@ const BLUE: [u8; 3] = [0x78, 0xc0, 0xff];
 const AMBER: [u8; 3] = [0xff, 0xb0, 0x4f];
 const RED: [u8; 3] = [0xff, 0x5a, 0x5f];
 const GREEN: [u8; 3] = [0x74, 0xf7, 0xc0];
-/// A step of the plan that is still to come.
-const AHEAD: [u8; 3] = [0x4a, 0x52, 0x63];
+/// A filled button.
+const STRONG: [u8; 3] = [0xf2, 0xf4, 0xf8];
 
-/// The white square of Stop, in the drop at the right of the bar.
-fn stop_shown(c: &RustConnection, bar: Window) -> bool {
-    let g = geometry(c, bar);
-    painted(c, bar, (g.2 as i16 - 60, 0, 60, 60), TEXT) > 100
+/// Where the white square of Stop begins, in the drop at the right of the bar: the only solid white block.
+fn stop_at(c: &RustConnection, bar: Window) -> Option<usize> {
+    let (width, height, bgr) = pixels(c, bar);
+    let solid = |x: usize, y: usize| {
+        (0..8).all(|dx| (0..8).all(|dy| about(pixel(&bgr, width, x + dx, y + dy), TEXT)))
+    };
+    // Its height follows the text size.
+    (usize::from(width / 2)..usize::from(width).saturating_sub(8))
+        .find(|&x| (16..usize::from(height).saturating_sub(8).min(60)).any(|y| solid(x, y)))
 }
 
-fn plan_shown(c: &RustConnection, bar: Window) -> bool {
-    let g = geometry(c, bar);
-    painted(c, bar, (60, 24, g.2.saturating_sub(130), 8), AHEAD) >= 8
+fn stop_shown(c: &RustConnection, bar: Window) -> bool {
+    stop_at(c, bar).is_some()
+}
+
+/// How far Stop is from the middle: it stands right behind the words.
+fn reach(c: &RustConnection, bar: Window) -> usize {
+    until("Stop", || stop_at(c, bar)) - usize::from(geometry(c, bar).2 / 2)
 }
 
 fn pause(ms: u64) {
@@ -1590,39 +1607,56 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
         (painted(&c, bar, (16, 10, 48, 46), BLUE) > quiet + 100).then_some(())
     });
 
-    ui.send(&VoiceEvent::Partial {
-        text: "open settings and".into(),
-    });
-    until("the words", || {
+    until("the word Listening", || {
         (painted(&c, bar, (68, 14, 160, 36), TEXT) > 60).then_some(())
     });
+    let listening = reach(&c, bar);
     ui.send(&VoiceEvent::Push { down: false });
     ui.send(&VoiceEvent::Heard {
-        text: "open settings".into(),
+        text: "open settings and turn on dark mode for me".into(),
         done: false,
     });
+    pause(900);
+    // The user knows what they said: with nothing to tell yet there is only the light.
+    let request = reach(&c, bar);
+    assert!(
+        request + 40 < listening,
+        "the bar repeats the request: {request} {listening}"
+    );
 
     // Stop remains visible past the silence timeout for a slow first response.
     pause(5200);
     assert!(stop_shown(&c, bar));
     ui.send(&VoiceEvent::Status {
         state: "working".into(),
-        text: r#"plan {"steps":["Find settings","Open settings"],"current":1}"#.into(),
+        text: r#"plan {"steps":["Open the settings window","Dark mode"],"current":1}"#.into(),
     });
-    until("the steps of the plan", || {
-        plan_shown(&c, bar).then_some(())
+    pause(900);
+    let long = reach(&c, bar);
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: r#"plan {"steps":["Open the settings window","Dark mode"],"current":2}"#.into(),
     });
+    pause(900);
+    let step = reach(&c, bar);
+    assert!(
+        step + 40 < long,
+        "the bar kept the room of longer words: {step} {long}"
+    );
 
-    // The local check, capture and provider wait all preserve Stop and the plan.
-    for state in ["checking", "capturing", "model"] {
+    // The local check, capture, provider wait and a click all keep Stop and the words.
+    for (state, text) in [
+        ("checking", ""),
+        ("capturing", ""),
+        ("model", ""),
+        ("working", "click {}"),
+    ] {
         ui.send(&VoiceEvent::Status {
             state: state.into(),
-            text: String::new(),
+            text: text.into(),
         });
-        pause(300);
-        until("Stop and plan during progress", || {
-            (stop_shown(&c, bar) && plan_shown(&c, bar)).then_some(())
-        });
+        pause(600);
+        assert!(reach(&c, bar).abs_diff(step) <= 2, "{state} moved the bar");
     }
 
     ui.send(&VoiceEvent::Status {
@@ -1852,11 +1886,6 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         }
         pause(500);
         shot("02-listening");
-        ui.send(&VoiceEvent::Partial {
-            text: "open discord and".into(),
-        });
-        pause(700);
-        shot("03-listening-caption");
         enter(&c, root, bar);
         hover_tool(&c, root, bar, CLOSE + DROP);
         shot("03-listening-hover");
@@ -2178,7 +2207,7 @@ esac
     let page = open_settings(&mut ui, &c, root);
     assert!(!called("update"), "a start asks nothing yet");
     // Past the rows of the home page to "Check for updates", which then is "Install".
-    type_keys(&c, &[TAB; 11]);
+    type_keys(&c, &[TAB; 12]);
     type_keys(&c, &text_keys(" "));
     until("the check", || called("update check").then_some(()));
     pause(500);
@@ -2208,8 +2237,7 @@ case "$*" in
     cat <<EOF
 {"setting":"en","language":"en","auto":false,"unserved":null,
  "languages":[{"code":"en","name":"English","native":"English","reflexes":true,
-   "voice":{"published":false,"installed":false,"bytes":0},
-   "ocr":{"id":"eng","pinned":true,"installed":true,"bytes":0}}],
+   "voice":{"published":false,"installed":false,"bytes":0}}],
  "whisper":{"model":"$W","program":{"bytes":0,"error":null},"error":null,"sizes":[
    {"size":"tiny","installed":false,"bytes":78000000},{"size":"base","installed":false,"bytes":148000000},
    {"size":"small","installed":false,"bytes":488000000},{"size":"medium","installed":false,"bytes":1500000000},
@@ -2897,8 +2925,9 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
     c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
         .unwrap();
     c.flush().unwrap();
+    // It may settle narrower still: at first it had the room of the idle bar's words.
     until("the buttons' room to go", || {
-        (width(&c) == busy).then_some(())
+        (width(&c) <= busy).then_some(())
     });
     // A long step widens it, short ones keep it still for a while, and it settles back later.
     status(
@@ -2969,6 +2998,22 @@ fn an_answer_stays_while_the_task_goes_on_and_a_wait_for_the_user_is_shown() {
         (painted(&c, bar, (0, 0, 400, 60), AMBER) < 50).then_some(())
     });
     assert!(stop_shown(&c, bar));
+    // A wait for an administrator's window carries the button that restarts with those rights.
+    let button = |c: &RustConnection| {
+        let wide = geometry(c, bar).2.saturating_sub(70);
+        painted(c, bar, (0, 0, wide, 60), STRONG)
+    };
+    assert!(button(&c) < 500);
+    status(
+        &mut ui,
+        "administrator",
+        "Waiting: the app in front runs as administrator.",
+    );
+    until("the restart button", || (button(&c) > 2000).then_some(()));
+    pause(1500);
+    shoot_all(&c, root, "en/15b-administrator");
+    status(&mut ui, "waiting", "");
+    until("the button to go", || (button(&c) < 500).then_some(()));
 }
 
 /// The top of the screen, as `shoot` keeps it.
@@ -3159,7 +3204,9 @@ fn look(look: &Look) -> (tempfile::TempDir, Ui) {
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn every_settings_page_is_drawn() {
-    const FULL: &str = "engine = \"openai\"\nmodel = \"gpt-alpha\"\nvoice_model = \"medium\"\ndaily_spend_cap_cents = 500\n";
+    // The provider's own model, which has thinking levels to choose from.
+    const FULL: &str =
+        "engine = \"openai\"\nvoice_model = \"medium\"\ndaily_spend_cap_cents = 500\n";
     const LONG: &str = "engine = \"openai\"\nmodel = \"meta-llama/llama-4-maverick-17b-128e-instruct-preview-2026-extended\"\n";
     let looks = [
         ("100", FULL, "1", "1.0", false, true),
@@ -3282,7 +3329,7 @@ fn live_stub() -> String {
         r#"case "$*" in
 "listen --bar") while read -r line; do echo "$line" >> "$D/lines"; done ;;
 "setup live-check --json-progress")
-    if [ -e "$D/fail" ]; then echo "highdive: Google rejected the key. Check it under Model in Settings." >&2; exit 1; fi ;;
+    if [ -e "$D/fail" ]; then echo "highdive: Google rejected the key. Paste a new one in Settings, under Live conversation." >&2; exit 1; fi ;;
 "#,
         1,
     )
@@ -3334,16 +3381,25 @@ fn walk_live_settings(ui: &mut Ui, dir: &std::path::Path, prefix: &str) {
     );
     std::fs::remove_file(dir.join("fail")).unwrap();
     type_keys(&c, &text_keys(" "));
+    // A model that can see is turned on seeing.
     saved(ui, r#"live_model = "gemini-live-1""#);
+    saved(ui, "live_screen = true");
     pause(900);
-    assert!(!ui.config_text().contains("live_screen = true"));
-    // Back onto the list, and on to the switch below it.
+    // Back onto the list, then to the check and the screen switch below it.
     shift_tab(&c);
     shot("5-ready");
-    type_keys(&c, &[TAB]);
+    type_keys(&c, &[TAB, TAB]);
     type_keys(&c, &text_keys(" "));
-    saved(ui, "live_screen = true");
-    shot("6-sees-screen");
+    saved(ui, "live_screen = false");
+    shot("6-screen-off");
+    // A key refused later is replaced on the same page, and Live stays as it was.
+    let before = ui.config_text();
+    std::fs::write(dir.join("fail"), "").unwrap();
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    pause(1500);
+    shot("7-did-not-connect");
+    assert_eq!(ui.config_text(), before);
 }
 
 #[test]
@@ -3361,6 +3417,74 @@ fn live_conversation_settings_fit_large_text() {
         bar_with_stub_seen("voice_language = \"en\"\n", &live_stub(), Some(LARGE_TEXT));
     let runtime = ui._runtime.path().to_owned();
     walk_live_settings(&mut ui, &runtime, "large-settings-");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn live_conversation_is_turned_on_seeing_whatever_an_older_file_says() {
+    let (_dir, mut ui) = bar_with_stub(
+        "voice_language = \"en\"\nlive_screen = false\n",
+        &live_stub(),
+    );
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    c.configure_window(page, &ConfigureWindowAux::new().width(400))
+        .unwrap();
+    c.flush().unwrap();
+    // The home page's own row, then Gemini Live and its "Turn on".
+    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN]);
+    pause(900);
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    pause(600);
+    shift_tab(&c);
+    shift_tab(&c);
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, r#"live_model = "gemini-live-1""#);
+    pause(900);
+    shoot_page(&c, root, page, "narrow-screen-on");
+    c.configure_window(page, &ConfigureWindowAux::new().width(900).height(720))
+        .unwrap();
+    c.flush().unwrap();
+    pause(600);
+    shoot_page(&c, root, page, "wide-screen-on");
+    saved(&ui, "live_screen = true");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_live_model_saved_or_typed_as_the_typed_model_leads_to_live_conversation() {
+    // Enough models for the list to have its search field, which takes a typed id.
+    let stub = PAGES_STUB
+        .replace("gpt-beta\\n", "gpt-beta\\nb\\nc\\nd\\ne\\nf\\ng\\n")
+        .replace(
+            "*) exit 1",
+            "\"setup live-check --json-progress\") ;;\n*) exit 1",
+        );
+    let config = "engine = \"compatible\"\nbase_url = \"http://localhost:9/v1\"\nmodel = \"gemini-live-1\"\n";
+    let (_dir, mut ui) = bar_with_stub(config, &stub);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    pause(900);
+    let shot = |name: &str| shoot_page(&c, root, page, &format!("live-as-model-{name}"));
+    shot("home");
+    type_keys(&c, &[TAB, RETURN]);
+    pause(900);
+    shot("model");
+    // The notice's button, then the search field.
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys("gpt-live-1.2"));
+    shot("typed");
+    type_keys(&c, &[RETURN]);
+    pause(900);
+    // Nothing is saved: the live page is open with that model picked, and its last stop turns it on.
+    shot("led-there");
+    assert_eq!(ui.config_text(), config);
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, r#"live_model = "gpt-live-1.2""#);
+    assert!(ui.config_text().contains(r#"model = "gemini-live-1""#));
 }
 
 /// Every state of a live conversation, as the bar draws it.
@@ -3383,6 +3507,13 @@ fn show_live_states(ui: &mut Ui, prefix: &str) {
     }
     live(ui, "listening", "", true);
     shot("sees-screen");
+    live(
+        ui,
+        "speaking",
+        "The video library could not be downloaded. It cannot see your screen.",
+        false,
+    );
+    shot("blind");
     ui.send(&VoiceEvent::Approval {
         id: 7,
         text: "Delete the file report.txt".into(),

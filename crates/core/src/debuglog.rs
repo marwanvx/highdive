@@ -41,6 +41,26 @@ impl Id {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Entry {
     DaemonStart,
+    /// A normal end. A start with none before it follows a crash or a kill.
+    DaemonStop {
+        why: &'static str,
+    },
+    /// Our own code gave up here: the place in the source, never the message, which may hold content.
+    Panic {
+        place: String,
+    },
+    /// Highdive ended without saying so. On Windows, by the process that watches it.
+    Crash {
+        code: String,
+    },
+    /// The bar's window by a fixed word: shown, hidden or minimized.
+    Bar {
+        state: &'static str,
+    },
+    /// Why a picture of the screen could not be taken, by the capture's own code.
+    CaptureError {
+        why: &'static str,
+    },
     TaskStart {
         task: u64,
         input: &'static str,
@@ -66,6 +86,9 @@ pub enum Entry {
         ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<&'static str>,
+        /// What a step that worked could not confirm.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<&'static str>,
     },
     /// Something was put to the user, or the task waits for them.
     Told {
@@ -122,6 +145,28 @@ pub fn record(entry: Entry) {
     }
 }
 
+/// Every panic of this process from here on is also written to the log.
+pub fn record_panics() {
+    let told = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        // First: writing the log could itself fail.
+        told(panic);
+        if let Some(at) = panic.location() {
+            let place = place(at.file(), at.line());
+            record(Entry::Panic { place });
+        }
+    }));
+}
+
+/// The end of a source path is enough to find it; its start names the folders of whoever built it.
+fn place(file: &str, line: u32) -> String {
+    let parts: Vec<&str> = file.split(['/', '\\']).collect();
+    format!(
+        "{}:{line}",
+        parts[parts.len().saturating_sub(4)..].join("/")
+    )
+}
+
 /// One event of a running task, as the daemon relays it. Only its kind is read from the texts.
 pub(crate) fn task_event(task: u64, round: u32, ms: u64, event: &TaskEvent) {
     if crate::config::debug_log_on() {
@@ -150,11 +195,18 @@ fn of(task: u64, round: u32, ms: u64, event: &TaskEvent) -> Entry {
             ms,
             ok: *ok,
             error: (!*ok).then(|| category(text)),
+            note: (*ok && text.contains("It has not taken focus")).then_some("focus_unconfirmed"),
         },
         TaskEvent::Risky { .. } => told("risk_notice"),
         TaskEvent::Answer { .. } => told("answer"),
-        TaskEvent::Waiting { text } if text.is_empty() => told("waiting_over"),
-        TaskEvent::Waiting { .. } => told("waiting"),
+        TaskEvent::Waiting { text, .. } if text.is_empty() => told("waiting_over"),
+        // The text is one of Highdive's own.
+        TaskEvent::Waiting { text, .. } => told(match category(text) {
+            "administrator_window" => "waiting_administrator_window",
+            "protected_screen" => "waiting_protected_screen",
+            "screen_locked" => "waiting_screen_locked",
+            _ => "waiting",
+        }),
         TaskEvent::Approve { .. } => told("approval_asked"),
         TaskEvent::Annotate { .. } => told("drawing"),
         TaskEvent::Pointer { .. } => told("pointer"),
@@ -223,26 +275,80 @@ pub(crate) fn action(call: &str) -> &'static str {
         .unwrap_or("tool")
 }
 
-/// What sort of failure an error message tells of. The message itself can quote content.
+/// What sort of failure an error message tells of, as a fixed word of ours. The message itself can
+/// quote content, so none of it is kept.
 fn category(message: &str) -> &'static str {
-    let message = message.to_ascii_lowercase();
+    // Later lines list what is open.
+    let message = message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // The first match wins, so what is more exact stands first.
     [
         ("not approve", "not_approved"),
         ("safety policy", "policy"),
+        ("action limit", "action_limit"),
         ("skipped", "skipped"),
+        ("bad arguments", "invalid_arguments"),
+        ("unknown tool", "unknown_tool"),
+        // The codes of a capture, which a failed look gives as its whole answer.
+        ("own_window", "own_window"),
+        ("no_window", "no_window"),
+        ("minimized", "minimized"),
+        ("off_screen", "off_screen"),
+        ("see_through", "see_through"),
+        ("restless", "restless"),
+        ("administrator", "administrator_window"),
+        ("protected_screen", "protected_screen"),
+        ("protected screen", "protected_screen"),
+        ("screen_locked", "screen_locked"),
+        ("screen is locked", "screen_locked"),
+        ("over that point", "point_covered"),
+        ("point is covered", "point_covered"),
+        ("covered", "covered"),
+        ("mask_", "password_mask"),
+        ("changed_", "screen_changed"),
+        ("stream_closed", "stream_closed"),
+        ("unavailable", "capture_unavailable"),
         ("stopped", "stopped"),
         ("paused", "paused"),
         ("timed out", "timeout"),
+        ("_timeout", "timeout"),
         ("ran longer", "timeout"),
+        ("not responding", "timeout"),
+        ("gives no text", "no_text"),
         ("no credit", "no_credit"),
         ("sign in", "sign_in"),
         ("spending", "spend_limit"),
         ("provider answered", "provider"),
         ("could not reach", "network"),
         ("connection", "network"),
+        ("no installed app matches", "no_app"),
+        ("no window matches", "no_window_match"),
+        ("several windows match", "several_windows"),
+        ("window handle", "stale_handle"),
+        ("window changed", "window_changed"),
+        ("one in the screenshot", "window_changed"),
+        ("layout changed", "layout_changed"),
+        ("take a screenshot first", "no_view"),
+        ("no such element", "element_not_found"),
+        ("element changed", "element_changed"),
+        ("element refused", "element_refused"),
+        ("activation failed", "activation_failed"),
+        ("to the front", "activation_refused"),
+        ("another window took focus", "focus_moved"),
+        ("focused window unknown", "focus_changed"),
+        ("focus could not be verified", "focus_unconfirmed"),
         ("focus", "focus"),
         ("not found", "not_found"),
+        ("is not there", "not_found"),
+        ("cannot find", "not_found"),
         ("no window", "not_found"),
+        ("nothing typed", "nothing_typed"),
+        ("not set", "not_set"),
+        ("clipboard", "clipboard"),
+        ("media player", "no_media_player"),
     ]
     .iter()
     .find(|(words, _)| message.contains(words))
@@ -386,6 +492,19 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_is_written_as_its_place_alone() {
+        assert_eq!(
+            place("/home/ann/highdive/crates/agent/src/run.rs", 7),
+            "crates/agent/src/run.rs:7"
+        );
+        assert_eq!(place(r"src\main.rs", 7), "src/main.rs:7");
+        let line = serde_json::to_string(&Entry::Panic {
+            place: place("a/b.rs", 1),
+        });
+        assert_eq!(line.unwrap(), r#"{"event":"panic","place":"a/b.rs:1"}"#);
+    }
+
+    #[test]
     fn only_plain_ids_and_kinds_get_through() {
         for plain in ["gpt-5.5", "meta-llama/llama-3:free", "openrouter"] {
             assert_eq!(Id::new(plain).0, plain);
@@ -410,5 +529,50 @@ mod tests {
         assert_eq!(status("the provider answered 429: Secret"), Some(429));
         assert_eq!(status("the provider answered abc"), None);
         assert_eq!(category("Secret"), "other");
+    }
+
+    #[test]
+    fn each_failure_has_its_own_word_and_none_of_the_message() {
+        for (message, word) in [
+            ("own_window", "own_window"),
+            ("covered", "covered"),
+            ("minimized", "minimized"),
+            ("no such element: call elements first", "element_not_found"),
+            ("another window took focus", "focus_moved"),
+            (
+                "the app gives no text here. Use zoom to read it.",
+                "no_text",
+            ),
+            (
+                "no window matches; open apps: \"Secret\"",
+                "no_window_match",
+            ),
+            ("Secret\nfocus", "other"),
+        ] {
+            assert_eq!(category(message), word, "{message}");
+        }
+        let line = |ok, text: &str| {
+            let event = TaskEvent::Result {
+                ok,
+                text: text.into(),
+            };
+            serde_json::to_string(&of(1, 1, 1, &event)).unwrap()
+        };
+        let waiting = TaskEvent::Waiting {
+            text: "Waiting: the screen is locked.".into(),
+            administrator: false,
+        };
+        let waiting = serde_json::to_string(&of(1, 1, 1, &waiting)).unwrap();
+        assert!(waiting.contains("waiting_screen_locked"), "{waiting}");
+        let unfocused = line(
+            true,
+            "Launch sent for Secret. It has not taken focus; the focused window is x.",
+        );
+        assert!(
+            unfocused.contains(r#""note":"focus_unconfirmed""#),
+            "{unfocused}"
+        );
+        assert!(!unfocused.contains("Secret"));
+        assert!(!line(true, "focus confirmed").contains("note"));
     }
 }

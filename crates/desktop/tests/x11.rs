@@ -74,9 +74,13 @@ async fn window_events_and_pixels() {
     for event in [
         Move { x: 60.7, y: 52. },
         Click(Button::Left),
+        // Each click and scroll gives the pointer back, so the next one brings it again.
+        Move { x: 60.7, y: 52. },
         DoubleClick(Button::Right),
         Chord(vec![29, 30]),
+        Move { x: 60.7, y: 52. },
         Scroll { dx: -1, dy: 2 },
+        Move { x: 60.7, y: 52. },
         Scroll { dx: 1, dy: -1 },
     ] {
         x.dispatch(authorize(event)).await.unwrap();
@@ -93,7 +97,9 @@ async fn window_events_and_pixels() {
             }
             _ => continue,
         };
-        assert_eq!(pos, (21, 22));
+        if kind == 4 || kind == 5 {
+            assert_eq!(pos, (21, 22));
+        }
         events.push((kind, detail));
     }
     assert_eq!(

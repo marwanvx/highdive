@@ -14,15 +14,17 @@ use tokio_tungstenite::{
     tungstenite::{Error, Message, client::IntoClientRequest, http::HeaderValue},
 };
 
-const CONNECT: Duration = Duration::from_secs(10);
+pub(super) const CONNECT: Duration = Duration::from_secs(10);
 /// For the server's first word.
 pub(crate) const READY: Duration = Duration::from_secs(10);
 const SEND: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(5);
 /// With pings answered, this much quiet means the connection is gone.
 const DEAF: Duration = Duration::from_secs(20);
-const CLOSE: Duration = Duration::from_secs(3);
-const RECONNECTS: u32 = 3;
+pub(super) const CLOSE: Duration = Duration::from_secs(3);
+pub(super) const RECONNECTS: u32 = 3;
+/// A connection that lasted this long was not failing: makers end them on a schedule.
+pub(super) const LASTED: Duration = Duration::from_secs(60);
 
 fn record(what: &'static str, code: Option<u16>) {
     debuglog::record(Entry::Live { what, code });
@@ -54,6 +56,8 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
         calls_tools: protocol.calls_tools(),
         takes_news: protocol.takes_news(),
         pictures: protocol.pictures(),
+        stills: protocol.stills(),
+        unbroken: false,
         audio,
         commands,
         events: said,
@@ -105,10 +109,14 @@ pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), 
     let mut reconnects = 0;
     let mut started = false;
     loop {
+        let began = Instant::now();
         match connection(&mut *protocol, &mut wire, &mut started).await {
             Left::Done => return Ok(()),
             Left::Failed(why) => return Err(why),
             Left::Lost(why) => {
+                if began.elapsed() >= LASTED {
+                    reconnects = 0;
+                }
                 // A first connection that never worked is not a lost one.
                 if !started || reconnects == RECONNECTS || !protocol.resume() {
                     return Err(why);
@@ -123,7 +131,7 @@ pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), 
     }
 }
 
-fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, Failure> {
+pub(super) fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, Failure> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(CONNECT))
         .http_status_as_error(false)
@@ -222,6 +230,8 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
         send!(Message::Text(text.into()));
     }
     let mut ready = false;
+    // What was told before the server said it started: it takes nothing until then.
+    let mut early = Vec::new();
     let mut trouble = None;
     let mut heard = Instant::now();
     let opened = Instant::now();
@@ -251,6 +261,10 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             }
             command = wire.commands.recv() => match command {
                 None | Some(Command::End) => break,
+                Some(command) if !ready => {
+                    early.push(command);
+                    continue;
+                }
                 Some(command) => {
                     for text in protocol.encode(&command) {
                         send!(Message::Text(text.into()));
@@ -306,6 +320,11 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                 ready = true;
                 *started = true;
                 record("ready", None);
+                for command in early.drain(..) {
+                    for text in protocol.encode(&command) {
+                        send!(Message::Text(text.into()));
+                    }
+                }
                 if wire.events.send(Event::Ready).await.is_err() {
                     return Left::Done;
                 }
@@ -316,11 +335,18 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             }
         }
     }
-    // Ask the maker to end the session, and take its last usage counts.
-    for text in protocol.closing() {
+    // Ask the maker to end the session, and take its last usage counts. One with nothing to ask
+    // ends with the socket.
+    let asked = protocol.closing();
+    let wait = if asked.is_empty() {
+        Duration::ZERO
+    } else {
+        CLOSE
+    };
+    for text in asked {
         send!(Message::Text(text.into()));
     }
-    let _ = timeout(CLOSE, async {
+    let _ = timeout(wait, async {
         while let Some(Ok(message)) = socket.next().await {
             let Message::Text(text) = message else {
                 continue;
