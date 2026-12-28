@@ -121,7 +121,7 @@ impl<D: Desktop> Session for CodexSession<D> {
         let settings = highdive_core::request_settings()?;
         self.host.set_approvals(settings.approvals);
         self.host.set_glide(settings.glide);
-        self.codex.set_speed(settings.speed);
+        self.codex.set_thinking(settings.thinking);
         ask(&mut self.codex, &mut self.host, request)
             .await
             .map_err(io::Error::other)
@@ -208,7 +208,7 @@ impl<D: Desktop> Session for KeySession<D> {
 
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         let settings = highdive_core::request_settings()?;
-        self.agent.engine.set_speed(settings.speed);
+        self.agent.engine.set_thinking(settings.thinking);
         apply_request_settings(&mut self.agent, settings)?;
         self.agent.run_admitted(request).await
     }
@@ -928,7 +928,7 @@ mod tests {
             approvals,
             glide,
             cap_cents,
-            speed: highdive_core::Speed::Faster,
+            thinking: highdive_core::Thinking::Low,
         }
     }
 

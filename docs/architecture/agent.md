@@ -121,7 +121,7 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 A session (engine and desktop) is built on the first request and reused while engine, model, endpoint, key and Codex path are unchanged. It is dropped after an error or forced stop. Before each send, the keyed engines check again that the provider and endpoint are still the chosen ones, and Codex checks that Codex still is. A model change applies from the next request.
 
-`speed` sets reasoning effort. For Codex, faster is `low` and smarter is `high`. For keyed engines, faster asks for little or no thinking, as each model documents, and smarter sends nothing. The lists sit beside each request builder in [keyed/](../../crates/agent/src/engine/keyed/); an unlisted model gets no setting, because it may refuse an unknown field. A new model needs a line there.
+`thinking` sets how long the model thinks: low, medium or high, never off. Which levels a model takes is one table, `thinking()` in [providers.rs](../../crates/core/src/providers.rs), read by Settings and by each request builder; a level the model lacks becomes the next one up. An unlisted model gets no setting and shows no choice, because it may refuse an unknown field. OpenRouter and Vercel models use the row of their maker. A new model needs a line there.
 
 ### Key-based engines
 

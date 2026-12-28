@@ -15,7 +15,7 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 | `base_url` | `""` | Your own server only. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
 | `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
 | `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, `/usr/local/bin`, then the copy inside the ChatGPT app (on Windows, the folders of npm, Codex's installer and the Codex app instead). |
-| `speed` | `"faster"` | `faster` or `smarter` (how much the model reasons). |
+| `thinking` | `"low"` | `low`, `medium` or `high`: how long the model thinks before each step. Settings shows it for models that let it be chosen. The older `speed` still loads: `faster` is `low`, `smarter` is `high`. |
 | `daily_spend_cap_cents` | `-1` | Daily limit for API use, in US cents, per UTC day. `-1` is no limit; `0` allows no paid request. |
 
 What a daily limit covers:

@@ -134,7 +134,7 @@ Window {
 
     // Until the first read, the config.toml defaults.
     property var config: ({
-        engine: "", speed: "faster", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
+        engine: "", thinking: "low", model: "", base_url: "", codex_path: "", pointer_speed: "instant",
         voice_activation: "hands-free", voice_model: "", voice_language: "", whisper_model: "base", gguf_model: "",
         live_model: "", live_screen: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
@@ -142,7 +142,7 @@ Window {
         daily_spend_cap_cents: -1, subtitle_color: "#ffffff", custom_instructions: "", memory: false,
         subtitle_background: "#000000", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false
     })
-    property var tiers: []
+    property var thinkingLevels: []
     property int maxInstructions: 4000
     property int maxRequest: 8000
     property string debugLogFolder: ""
@@ -386,7 +386,7 @@ Window {
         config = snapshot.config
         envKey = snapshot.environment_key_name
         environmentKeyInBar = snapshot.environment_key_available
-        tiers = snapshot.tiers
+        thinkingLevels = snapshot.thinking_levels
         maxInstructions = snapshot.max_instructions
         maxRequest = snapshot.max_request
         debugLogFolder = snapshot.debug_log_folder

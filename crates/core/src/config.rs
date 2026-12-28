@@ -34,6 +34,20 @@ const LEGACY: [&str; 7] = [
 /// Bring an older file to today's keys, in memory on every read and on disk at the next save.
 /// The provider is now the consent, so one the user never agreed to share with becomes unchosen.
 fn migrate(doc: &mut toml_edit::DocumentMut) {
+    // 0.2.3 and older: `speed` was faster or smarter.
+    if let Some(old) = doc.get("speed").and_then(|i| i.as_value()).cloned() {
+        let mut level = match old.as_str() {
+            Some("faster") => "low".into(),
+            Some("smarter") => "high".into(),
+            _ => old.clone(),
+        };
+        if doc.contains_key("thinking") {
+            remove(doc, "speed");
+        } else {
+            *level.decor_mut() = old.decor().clone();
+            rename(doc, "speed", "thinking", level);
+        }
+    }
     if !LEGACY.iter().any(|key| doc.contains_key(key)) {
         return;
     }
@@ -198,7 +212,7 @@ pub(crate) struct Config {
     daily_spend_cap_cents: i64,
     /// Two Escape presses this close together stop the agent; 0 turns the shortcut off.
     double_escape_ms: u64,
-    speed: String,
+    thinking: String,
     pointer_speed: String,
     /// The removed "Teach me" switch: read so that older files still load, never written. Not in
     /// `LEGACY`, whose keys make `migrate` judge the old consent switches.
@@ -264,7 +278,7 @@ impl Default for Config {
             saved_addresses: BTreeMap::new(),
             daily_spend_cap_cents: -1,
             double_escape_ms: 600,
-            speed: "faster".into(),
+            thinking: Thinking::default().name().into(),
             pointer_speed: "instant".into(),
             teach_me: serde::de::IgnoredAny,
             approvals: Approvals::default(),
@@ -361,8 +375,8 @@ impl Config {
                 "daily_spend_cap_cents must be -1 (no limit) or >= 0 (integer cents)",
             ));
         }
-        if !matches!(config.speed.as_str(), "faster" | "smarter") {
-            return Err(io::Error::other("speed must be faster or smarter"));
+        if Thinking::named(&config.thinking).is_none() {
+            return Err(io::Error::other("thinking must be low, medium or high"));
         }
         if !POINTER_SPEEDS
             .iter()
@@ -589,20 +603,35 @@ pub fn while_held<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Speed {
+/// How long the model thinks before each step. Never off: that costs tasks, not only time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd)]
+pub enum Thinking {
     #[default]
-    Faster,
-    Smarter,
+    Low,
+    Medium,
+    High,
 }
 
-impl Speed {
-    /// Codex's reasoning effort for the tier: the same model thinks less, or more, per step.
-    pub fn effort(self) -> &'static str {
+impl Thinking {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
+
+    /// As every provider calls it.
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Faster => "low",
-            Self::Smarter => "high",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
         }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.name() == name)
+    }
+
+    /// The level to ask for where a model takes only `levels`: the next one up, or its highest.
+    pub fn among(self, levels: &[Self]) -> Option<Self> {
+        let up = levels.iter().find(|level| **level >= self);
+        up.or(levels.last()).copied()
     }
 }
 
@@ -612,7 +641,7 @@ impl Speed {
 pub struct RequestSettings {
     pub approvals: Approvals,
     pub glide: Duration,
-    pub speed: Speed,
+    pub thinking: Thinking,
     pub cap_cents: u64,
 }
 
@@ -624,11 +653,7 @@ impl Config {
                 .iter()
                 .find(|(name, _)| *name == self.pointer_speed)
                 .map_or(Duration::ZERO, |(_, d)| *d),
-            speed: if self.speed == "smarter" {
-                Speed::Smarter
-            } else {
-                Speed::Faster
-            },
+            thinking: Thinking::named(&self.thinking).unwrap_or_default(),
             cap_cents: u64::try_from(self.daily_spend_cap_cents).unwrap_or(u64::MAX),
         }
     }
@@ -636,14 +661,6 @@ impl Config {
 
 pub fn request_settings() -> io::Result<RequestSettings> {
     Ok(load()?.request_settings())
-}
-
-/// The speed choices of a provider. A keyed model with no documented thinking setting ignores them.
-pub fn tiers(engine: &str) -> &'static [&'static str] {
-    match providers::find(engine) {
-        Some(_) => &["faster", "smarter"],
-        None => &[],
-    }
 }
 
 pub fn settings_json() -> io::Result<String> {
@@ -674,6 +691,11 @@ fn settings_value(
             })
         })
         .collect();
+    let model = match providers::find(&config.engine) {
+        Some(p) if config.model.is_empty() => p.model,
+        _ => &config.model,
+    };
+    let levels = providers::thinking(&config.engine, model);
     let mut shown = serde_json::json!(config);
     shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
@@ -690,7 +712,8 @@ fn settings_value(
         "max_request": crate::task::MAX_REQUEST_CHARS,
         "config": shown,
         "providers": listed,
-        "tiers": tiers(&config.engine),
+        // Empty: this model has no level to choose, or is not known.
+        "thinking_levels": levels.iter().map(|level| level.name()).collect::<Vec<_>>(),
         "environment_key_name": env_key,
         "environment_key_available": !env_key.is_empty() && env_key_present(env_key),
         // Empty when no home folder is known.
@@ -924,7 +947,7 @@ mod tests {
                 ("memory".into(), "true".into()),
                 ("approvals".into(), "never".into()),
                 ("pointer_speed".into(), "slow".into()),
-                ("speed".into(), "smarter".into()),
+                ("thinking".into(), "high".into()),
                 ("daily_spend_cap_cents".into(), "42".into()),
             ],
         )
@@ -935,7 +958,7 @@ mod tests {
             RequestSettings {
                 approvals: Approvals::Never,
                 glide: Duration::from_millis(1500),
-                speed: Speed::Smarter,
+                thinking: Thinking::High,
                 cap_cents: 42
             }
         );
@@ -1214,6 +1237,7 @@ mod tests {
             assert_eq!(
                 fs::read_to_string(&file).unwrap(),
                 text.replace("memory = false", "memory = true")
+                    .replace("speed = \"faster\"\npointer", "thinking = \"low\"\npointer")
             );
             assert_eq!(load_from(home.path()).unwrap().engine, "openai");
             assert!(
@@ -1513,7 +1537,7 @@ mod tests {
             ("pointer_speed", "slow"),
             ("memory", "true"),
             ("daily_spend_cap_cents", "250"),
-            ("speed", "smarter"),
+            ("thinking", "high"),
             ("engine", "gemini"),
         ])
         .unwrap();
@@ -1528,19 +1552,19 @@ mod tests {
                 c.pointer_speed.as_str(),
                 c.memory,
                 c.daily_spend_cap_cents,
-                c.speed.as_str(),
+                c.thinking.as_str(),
                 c.engine.as_str()
             ),
-            ("slow", true, 250, "smarter", "gemini")
+            ("slow", true, 250, "high", "gemini")
         );
         // Each of these must leave the file exactly as it is, even when other keys in the same call were fine.
         for bad in [
             vec![("pointer_speed", "ludicrous")],
             vec![("memory", "maybe")],
             vec![("daily_spend_cap_cents", "2.5")],
-            vec![("speed", "smarter"), ("nonsense", "1")],
-            vec![("speed", "smarter"), ("engine", "claude")],
-            vec![("speed", "smarter"), ("voice_model", "huge")],
+            vec![("thinking", "high"), ("nonsense", "1")],
+            vec![("thinking", "high"), ("engine", "claude")],
+            vec![("thinking", "high"), ("voice_model", "huge")],
             vec![
                 ("subtitle_color", "#ffffff"),
                 ("subtitle_background", "#ffffff"),
@@ -1561,14 +1585,14 @@ mod tests {
     }
 
     #[test]
-    fn the_page_snapshot_lists_the_settings_and_the_engine_tiers() {
+    fn the_page_snapshot_lists_the_settings() {
         let page = settings_value(&Config::default(), |_| {
             panic!("no engine, no API key field")
         });
         assert_eq!(page["config"]["pointer_speed"], "instant");
-        assert_eq!(page["config"]["speed"], "faster");
+        assert_eq!(page["config"]["thinking"], "low");
+        assert!(page["thinking_levels"].as_array().unwrap().is_empty());
         assert_eq!(page["config"]["codex_path"], "");
-        assert!(page["tiers"].as_array().unwrap().is_empty());
         assert_eq!(page["environment_key_available"], false);
     }
 
@@ -1595,12 +1619,60 @@ mod tests {
     }
 
     #[test]
-    fn every_chosen_engine_offers_both_tiers() {
-        for engine in ["codex", "openai", "anthropic", "gemini", "compatible"] {
-            assert_eq!(tiers(engine), ["faster", "smarter"]);
+    fn the_page_offers_the_levels_of_the_chosen_model() {
+        let levels = |engine: &str, model: &str| {
+            let config = Config {
+                engine: engine.into(),
+                model: model.into(),
+                ..Config::default()
+            };
+            settings_value(&config, |_| false)["thinking_levels"].to_string()
+        };
+        let all = r#"["low","medium","high"]"#;
+        for (engine, model) in [
+            ("codex", ""),
+            ("openai", ""),
+            ("anthropic", ""),
+            ("gemini", ""),
+            ("openrouter", "google/gemini-3.8-flash"),
+            ("vercel", "anthropic/claude-sonnet-5.6"),
+        ] {
+            assert_eq!(levels(engine, model), all, "{engine} {model}");
         }
-        assert!(tiers("").is_empty());
-        assert!(Speed::Faster.effort() != Speed::Smarter.effort());
+        assert_eq!(levels("deepseek", ""), r#"["low","high"]"#);
+        for (engine, model) in [
+            ("", ""),
+            ("gemini", "gemini-2.5-flash"),
+            ("openrouter", "unknown/model"),
+            ("openrouter", ""),
+            ("compatible", "gpt-6-luna"),
+        ] {
+            assert_eq!(levels(engine, model), "[]", "{engine} {model}");
+        }
+        let two = providers::thinking("deepseek", "any");
+        assert_eq!(Thinking::Low.among(two), Some(Thinking::Low));
+        assert_eq!(Thinking::Medium.among(two), Some(Thinking::High));
+        assert_eq!(Thinking::High.among(&[]), None);
+    }
+
+    #[test]
+    fn the_old_speed_becomes_a_thinking_level_and_keeps_its_comment() {
+        for (old, level) in [("faster", "low"), ("smarter", "high")] {
+            let home = tempfile::tempdir().unwrap();
+            fs::create_dir(home.path().join("highdive")).unwrap();
+            let file = home.path().join("highdive/config.toml");
+            fs::write(&file, format!("# mine\nspeed = '{old}' # so\n")).unwrap();
+            assert_eq!(load_from(home.path()).unwrap().thinking, level);
+            change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
+            let saved = fs::read_to_string(&file).unwrap();
+            assert!(
+                saved.starts_with(&format!("# mine\nthinking = \"{level}\" # so\n")),
+                "{saved}"
+            );
+            assert!(change_settings_in(home.path(), &[("speed".into(), old.into())]).is_err());
+        }
+        assert!(Config::parse("thinking = 'smarter'").is_err());
+        assert!(Config::parse("speed = 'nonsense'").is_err());
     }
 
     #[test]

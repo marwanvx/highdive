@@ -9,7 +9,7 @@ use crate::{
     x11::X11Desktop,
 };
 use highdive_core::{
-    Speed,
+    Thinking,
     task::{Phase, Reply},
 };
 use highdive_desktop::x11::X11;
@@ -88,7 +88,7 @@ impl<E: Engine> Drive for E {
 }
 
 /// The user's signed-in Codex, as config.toml consents to it, with the instructions the daemon gives it.
-pub struct CodexDrive(pub Speed);
+pub struct CodexDrive(pub Thinking);
 
 impl Drive for CodexDrive {
     async fn drive(self, tools: Tools<X11Desktop>, request: &str) -> io::Result<Outcome> {
@@ -106,7 +106,7 @@ impl Drive for CodexDrive {
         )
         .await
         .map_err(io::Error::other)?;
-        codex.set_speed(self.0);
+        codex.set_thinking(self.0);
         crate::host::ask(&mut codex, &mut crate::host::Host::new(tools), request)
             .await
             .map_err(io::Error::other)

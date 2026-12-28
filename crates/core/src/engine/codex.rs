@@ -226,7 +226,7 @@ pub struct Codex<R, W> {
     tools: Vec<String>,
     #[cfg(feature = "live-codex-test")]
     trace: Option<std::time::Instant>,
-    speed: crate::Speed,
+    thinking: crate::Thinking,
     /// Whether the thread's model takes audio, and the recordings of the next turn.
     hears: bool,
     heard: Vec<Recording>,
@@ -358,7 +358,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             tools: Vec::new(),
             #[cfg(feature = "live-codex-test")]
             trace: None,
-            speed: crate::Speed::default(),
+            thinking: crate::Thinking::default(),
             hears: false,
             heard: Vec::new(),
             catalog: None,
@@ -369,9 +369,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         }
     }
 
-    /// The tier for the turns that follow: the same warm thread thinks less or more per step.
-    pub fn set_speed(&mut self, speed: crate::Speed) {
-        self.speed = speed;
+    /// For the turns that follow, on the same warm thread.
+    pub fn set_thinking(&mut self, thinking: crate::Thinking) {
+        self.thinking = thinking;
     }
 
     /// Whether the thread's model takes the user's voice itself.
@@ -771,7 +771,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             let started = self
                 .request(
                     "turn/start",
-                    json!({"threadId": self.thread, "input": input, "effort": self.speed.effort()}),
+                    json!({"threadId": self.thread, "input": input, "effort": self.thinking.name()}),
                 )
                 .await?;
             let turn = started["turn"]["id"]

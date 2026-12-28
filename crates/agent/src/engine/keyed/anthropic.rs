@@ -1,7 +1,7 @@
 //! Anthropic Messages API: tool use, image input, streamed events.
 use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, mime, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
-use highdive_core::Speed;
+use highdive_core::{Thinking, providers};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
@@ -15,33 +15,6 @@ pub(super) fn root(base: &str) -> &str {
 /// Thinking counts against it too. Every model in the price table allows 128k and the older ones
 /// still served at least 32k; this bounds a runaway answer.
 const MAX_TOKENS: u32 = 32_000;
-
-/// platform.claude.com/docs/en/build-with-claude/effort lists these; others answer 400.
-fn takes_effort(model: &str) -> bool {
-    matches!(
-        model,
-        "claude-fable-5-2"
-            | "claude-mythos-5-2"
-            | "claude-fable-5-1"
-            | "claude-mythos-5-1"
-            | "claude-fable-5"
-            | "claude-mythos-5"
-            | "claude-mythos-preview"
-            | "claude-opus-5-6"
-            | "claude-opus-5-5"
-            | "claude-opus-5"
-            | "claude-opus-4-8"
-            | "claude-opus-4-7"
-            | "claude-opus-4-6"
-            | "claude-opus-4-5"
-            | "claude-opus-4-5-20251101"
-            | "claude-sonnet-5-6"
-            | "claude-sonnet-5-5"
-            | "claude-sonnet-5"
-            | "claude-sonnet-4-6"
-            | "claude-haiku-5-5"
-    )
-}
 
 pub(super) struct Messages {
     model: String,
@@ -91,7 +64,7 @@ impl Wire for Messages {
         self.fed.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
         let mut messages = vec![];
         for msg in history {
             match msg {
@@ -171,18 +144,10 @@ impl Wire for Messages {
                 "stream": true,
             }),
         };
-        if speed == Speed::Faster && self.own.is_none() && takes_effort(&self.model) {
-            request.body["output_config"] = json!({"effort": "low"});
-            // The models that may skip up-front thinking and would otherwise think. Opus 5 may too,
-            // but then can write a tool call into its text.
-            let off = match self.model.as_str() {
-                "claude-sonnet-5-5" => Some("between_tools"),
-                "claude-sonnet-5" | "claude-haiku-5-5" => Some("disabled"),
-                _ => None,
-            };
-            if let Some(off) = off {
-                request.body["thinking"] = json!({"type": off});
-            }
+        if self.own.is_none()
+            && let Some(level) = thinking.among(providers::thinking("anthropic", &self.model))
+        {
+            request.body["output_config"] = json!({"effort": level.name()});
         }
         request
     }

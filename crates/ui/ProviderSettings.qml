@@ -13,6 +13,7 @@ Column {
     spacing: 22
 
     readonly property var cfg: controller.config
+    readonly property var levels: controller.thinkingLevels
     readonly property bool usesKey: controller.usesKey
     readonly property bool custom: controller.custom
     readonly property string providerTitle: controller.providerName(cfg.engine)
@@ -266,18 +267,19 @@ Column {
 
     SettingsSection {
         id: thinking
-        visible: root.controller.view === "model" && root.controller.tiers.length > 0
+        visible: root.controller.view === "model" && root.levels.length > 0
         width: parent.width
 
         SettingRow {
             title: qsTr("Thinking")
-            hint: root.cfg.speed === "smarter" ? qsTr("Takes longer over each step.") : qsTr("Answers as soon as it can.")
+            hint: qsTr("Low is recommended. More is slower, but can help with hard tasks.")
 
             Choice {
                 label: qsTr("Thinking")
-                value: root.cfg.speed
-                options: root.controller.tiers.map(id => ({ id: id, label: ({ faster: qsTr("Faster"), smarter: qsTr("Smarter") })[id] || id }))
-                onPicked: id => root.controller.apply({ speed: id })
+                // As the request does: the next level up, or the highest.
+                value: root.levels.includes(root.cfg.thinking) ? root.cfg.thinking : root.levels[root.levels.length - 1]
+                options: root.levels.map(id => ({ id: id, label: ({ low: qsTr("Low"), medium: qsTr("Medium"), high: qsTr("High") })[id] }))
+                onPicked: id => root.controller.apply({ thinking: id })
             }
         }
     }

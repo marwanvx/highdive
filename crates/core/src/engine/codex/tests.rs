@@ -205,7 +205,7 @@ async fn thread_registers_only_the_catalogue_and_is_reused() {
         "one"
     );
     // The tier is read per turn: the warm thread is kept and the next turn thinks harder.
-    codex.set_speed(crate::Speed::Smarter);
+    codex.set_thinking(crate::Thinking::High);
     assert_eq!(codex.run("again", None, &mut host).await.unwrap(), "two");
     drop(codex);
     server.await.unwrap();

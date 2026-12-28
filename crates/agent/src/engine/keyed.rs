@@ -17,7 +17,7 @@ use highdive_core::providers::{self, Protocol, Provider};
 use highdive_core::recording::Recording;
 use highdive_core::task::{Phase, Reply, TaskEvent};
 use highdive_core::{
-    ProviderConsent, Speed,
+    ProviderConsent, Thinking,
     engine::{ANSWER_SHOWN, EMPTY_REPLY, EngineError, STEERED},
 };
 use highdive_desktop::coords::Limit;
@@ -461,9 +461,8 @@ pub(crate) trait Wire: Send {
         false
     }
     fn reset(&mut self);
-    /// The whole conversation as one request. [`Speed::Faster`] asks for the least thinking the model
-    /// is documented to accept; an unknown model or endpoint, and [`Speed::Smarter`], send no setting.
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request;
+    /// The whole conversation as one request, with the thinking level where the model is known to take one.
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request;
     /// One event payload of the stream. Usage goes to `usage`; a terminal event sets `round.done`.
     fn event(
         &mut self,
@@ -528,7 +527,7 @@ struct State {
     history: Vec<Msg>,
     round: Round,
     view: Option<View>,
-    speed: Speed,
+    thinking: Thinking,
     reply: Reply,
     /// A correction that goes after the next results.
     steer: Option<String>,
@@ -810,7 +809,7 @@ fn round(
     {
         progress(Phase::PngReady);
     }
-    let request = state.wire.request(tools, &state.history, state.speed);
+    let request = state.wire.request(tools, &state.history, state.thinking);
     state.round = Round::default();
     state.wire.reset();
     state.pending = true;
@@ -972,7 +971,7 @@ impl Keyed {
                 history: vec![],
                 round: Round::default(),
                 view: None,
-                speed: Speed::default(),
+                thinking: Thinking::default(),
                 reply: Reply::default(),
                 steer: None,
                 heard: Vec::new(),
@@ -994,11 +993,11 @@ impl Keyed {
         })
     }
 
-    pub fn set_speed(&mut self, speed: Speed) {
+    pub fn set_thinking(&mut self, thinking: Thinking) {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .speed = speed;
+            .thinking = thinking;
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -1081,7 +1080,7 @@ impl Keyed {
         std::thread::spawn(move || {
             let url = {
                 let state = state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.wire.request(&[], &[], state.speed).url
+                state.wire.request(&[], &[], state.thinking).url
             };
             let host = url.find("://").map_or(0, |at| at + 3);
             let end = url[host..].find('/').map_or(url.len(), |at| host + at);

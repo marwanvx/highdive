@@ -33,11 +33,11 @@ They only read and search: no account, login, posting or purchase. The sites are
 
 Each line shows the model replies, actions per reply (tool calls, a `do` call counted as its steps), look-only replies (every action only looked or waited), input tokens, the share of them the provider served from its cache, and output tokens. The JSON has the same totals per row and, under `per_reply`, each reply's milliseconds to first output and to the end and its input, cached, output and thinking tokens. For Codex the end is the reply's first tool call or finished message: it reports tokens only after the calls have run. A number the engine did not give is `?` (null), never zero; the fake engine gives no tokens.
 
-`--repeat <n>` runs each task n times and adds the median and range per task (`tasks` in the JSON). `--speed faster|smarter` sets a real engine's thinking level (default faster): Codex low or high; key engines ask for the least thinking on faster and leave the provider's default on smarter. To compare them, each command below is 3 real runs:
+`--repeat <n>` runs each task n times and adds the median and range per task (`tasks` in the JSON). `--thinking low|medium|high` sets a real engine's thinking level (default low), where the model takes one. To compare them, each command below is 3 real runs:
 
 ```sh
-target/debug/highdive bench --apps --engine codex --only editor-replace-word --repeat 3 --speed faster --json target/faster.json
-target/debug/highdive bench --apps --engine codex --only editor-replace-word --repeat 3 --speed smarter --json target/smarter.json
+target/debug/highdive bench --apps --engine codex --only editor-replace-word --repeat 3 --thinking low --json target/low.json
+target/debug/highdive bench --apps --engine codex --only editor-replace-word --repeat 3 --thinking high --json target/high.json
 ```
 
 The live app records the same numbers in its timing log: `highdive timing` prints one `reply ...` line per model reply.

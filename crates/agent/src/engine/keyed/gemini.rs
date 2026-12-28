@@ -1,34 +1,14 @@
 //! Gemini generateContent: function calling, image input (also inside function responses), SSE.
 use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, mime, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
-use highdive_core::Speed;
 use highdive_core::task::Reply;
+use highdive_core::{Thinking, providers};
 use serde_json::{Value, json};
 use std::io;
 
 const BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models/";
 /// Older Gemini models send calls without an id; this prefix marks the ones we made up.
 const MADE_UP: &str = "gemini-call-";
-
-/// ai.google.dev/gemini-api/docs/generate-content/thinking: levels differ by model, and the 2.5
-/// series takes none.
-fn least_level(model: &str) -> Option<&'static str> {
-    match model {
-        "gemini-helium"
-        | "gemini-3.6-flash"
-        | "gemini-3.5-flash-lite"
-        | "gemini-3.1-flash-lite"
-        | "gemini-3-flash-preview"
-        | "gemini-robotics-er-2-preview" => Some("minimal"),
-        "gemini-4-carbon"
-        | "gemini-4-neon"
-        | "gemini-4-hydrogen"
-        | "gemini-3.8-flash"
-        | "gemini-3.1-pro-preview"
-        | "gemini-3-pro-preview" => Some("low"),
-        _ => None,
-    }
-}
 
 pub(super) struct Generate {
     model: String,
@@ -53,7 +33,7 @@ impl Wire for Generate {
 
     fn reset(&mut self) {}
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], speed: Speed) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
         let mut contents: Vec<Value> = vec![];
         let mut asked: &[crate::engine::RawCall] = &[];
         for msg in history {
@@ -120,8 +100,9 @@ impl Wire for Generate {
                 "tools": [{"functionDeclarations": declarations}],
             }),
         };
-        if let (Speed::Faster, Some(level)) = (speed, least_level(&self.model)) {
-            request.body["generationConfig"] = json!({"thinkingConfig": {"thinkingLevel": level}});
+        if let Some(level) = thinking.among(providers::thinking("gemini", &self.model)) {
+            request.body["generationConfig"] =
+                json!({"thinkingConfig": {"thinkingLevel": level.name()}});
         }
         request
     }
