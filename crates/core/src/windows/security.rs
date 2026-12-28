@@ -91,9 +91,13 @@ pub fn elevated() -> Option<bool> {
 }
 
 /// An administrator's account running with normal rights: it can restart with all of them and stay
-/// the same user. A standard user would have to become another account.
+/// the same user. A standard user would have to become another account. Only from Program Files: any program
+/// could change a copy installed elsewhere, as ours is today, and so be run as administrator with it.
 pub fn can_elevate() -> bool {
-    token_fact(TokenElevationType) == Some(TokenElevationTypeLimited.0)
+    let protected = std::env::var_os("ProgramFiles")
+        .zip(std::env::current_exe().ok())
+        .is_some_and(|(folder, exe)| exe.starts_with(folder));
+    protected && token_fact(TokenElevationType) == Some(TokenElevationTypeLimited.0)
 }
 
 /// Started with all the rights of an account that normally runs without them.

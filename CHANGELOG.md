@@ -4,10 +4,14 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
-- GPT-Live can now see the screen while it is shared, as video, at $0.07 a minute instead of $0.05. Highdive downloads the video library it needs by itself the first time (OpenH264 Video Codec provided by Cisco Systems, Inc.). It is not yet tested against OpenAI's service.
+## [0.2.4] - 2026-12-28
+
+- On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.
+- On Windows, Highdive no longer closes by itself when a new task starts while it is still speaking. Windows' own voice crashed and took Highdive with it.
 - While it works, the bar shows what it is doing, such as "Opening Discord", or only its light, instead of "Thinking…", "Working" or "Clicking". It no longer repeats your words back to you, and it is only as wide as what it says.
 - Replies stand on plain black and are readable at once; each word lights up as it is spoken. They leave a little sooner. A colour you chose stays.
 - A new live model, Gemini 4 Live, which you choose like the others. It is not yet tested against Google's service.
+- GPT-Live can now see the screen while it is shared, as video, at $0.07 a minute instead of $0.05. Highdive downloads the video library it needs by itself the first time (OpenH264 Video Codec provided by Cisco Systems, Inc.). It is not yet tested against OpenAI's service.
 - Live conversation is turned on in one place: pick the model, paste its key if none is saved and press **Turn on**. It has its own row on the first page of Settings and is in the setup guide.
 - Settings says which live models can see your screen. Turning such a model on also shows it your screen; the switch for that is in the same place.
 - A live model can no longer be saved as the model for typed tasks, which failed with "only available through the Interactions API". If one is saved, Settings leads you to Live conversation.
@@ -18,11 +22,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Live conversation no longer reports a task as finished when the agent only answered in words.
 - Gemini Live can look at the screen while it is shared; the video no longer takes the picture it asked for.
 - Gemini Live no longer counts its cost several times over, which stopped it at the daily limit far too early.
-- On Windows, while Highdive waits for a window that runs as administrator, the bar offers **Restart as administrator**. Apps it then opens still start with normal rights.
 - Far fewer safety questions. Highdive asks only at a sign of danger: a word for sending, paying, deleting or installing, a destructive button or an alert. A language or script it has no words for, a plain Delete key, Ctrl+Enter in an ordinary field, the default button of a form and typing into the Start menu, a search or an address bar no longer ask. Shift+Delete, terminals and the Run box still do. Dutch, Polish, Korean, Hebrew, Thai and Persian now have words of their own.
 - Highdive no longer stops at a field because it is named like a password or a card: it fills in what you gave it and asks when it lacks it. Typing into a field your system marks as a hidden password asks first; **Full access** skips the question.
 - A slow or failed search for password fields no longer costs the screenshot: after half a second the picture goes without the masks not found yet, and the assistant is told.
-- On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.
 - A typed request no longer starts blind because Highdive still had the keyboard when it first looked at the screen.
 - **Stop** now closes a paused task instead of leaving the bar stuck on **Carry on**.
 - **Record problems** now says why a look or an action failed, when Highdive ended normally, and where or how it crashed.
@@ -128,7 +130,9 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/marwanvx/highdive/compare/v0.2.3...v0.2.4
+[0.2.3]: https://github.com/marwanvx/highdive/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/marwanvx/highdive/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/marwanvx/highdive/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/marwanvx/highdive/compare/v0.1.0...v0.2.0

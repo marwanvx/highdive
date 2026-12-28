@@ -90,7 +90,6 @@ Before a picture, Highdive looks for hidden fields to mask them, for at most hal
 - On Windows a terminal is recognised by its window class or package, by a list of program names, and inside another program only when it is built on xterm.js, as VS Code's is. A terminal a program draws itself is not recognised. If accessibility reports no control, an xterm.js one is not recognised either.
 - On Windows, double Escape does nothing while an administrator window is in front, because Windows hides the keys from ordinary programs. Highdive sends no input there; the Stop button still works.
 - The Windows download is not signed: check its SHA-256 against the one published with it.
-- **Restart as administrator** (Windows) gives Highdive those rights until you quit it: what it does itself, such as changing files, can then change anything on the computer, and the same actions ask as before. Apps and links it opens keep normal rights, except the browser Codex opens to sign in. Its program and settings files stay writable by programs without administrator rights, so such a program could have it run what that program chose.
 - **The assistant can run code.** Under Full access it can use a terminal, with your account's rights and without a question. In every mode it can also write a program and run it from an app that runs code, such as a Python editor, where the run key is an ordinary key and does not ask.
 
 ## Memory
