@@ -28,6 +28,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - **Record problems** now says why a look or an action failed, and when Highdive ended normally.
 - Removed reading text in pictures with Tesseract, including `highdive setup ocr`: the model sees the picture and can zoom. Language data Highdive downloaded for it is deleted.
 - With the desktop, the taskbar or a panel focused, a look now shows the whole screen instead of only that.
+- Shorter replies: a few words when a task is done, the answer first for a question, and one sentence when something failed.
 - One choice, **Thinking**, replaces Faster and Smarter: Low, Medium or High, for every provider whose models allow it, now also OpenRouter and Vercel. Low is the default, and Highdive no longer turns thinking off for some models. Your old choice is kept.
 - On Windows and X11, your mouse pointer no longer stays where Highdive clicked or scrolled: it goes back at once, and moving your mouse stops a task only during a drag.
 - **Pointer speed** now changes only Highdive's arrow. Clicks no longer wait up to 1.5 s for the pointer to travel.
