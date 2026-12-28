@@ -139,8 +139,8 @@ Window {
         live_model: "", live_screen: false,
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
-        daily_spend_cap_cents: -1, subtitle_color: "#f5f8ff", custom_instructions: "", memory: false,
-        subtitle_background: "#161c26", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false
+        daily_spend_cap_cents: -1, subtitle_color: "#ffffff", custom_instructions: "", memory: false,
+        subtitle_background: "#000000", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false
     })
     property var tiers: []
     property int maxInstructions: 4000

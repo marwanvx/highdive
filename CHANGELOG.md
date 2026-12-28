@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- While it works, the bar shows what it is doing, such as "Opening Discord", or only its light, instead of "Thinking…", "Working" or "Clicking". It no longer repeats your words back to you, and it is only as wide as what it says.
+- Replies stand on plain black and are readable at once; each word lights up as it is spoken. They leave a little sooner. A colour you chose stays.
 - A new live model, Gemini 4 Live, which you choose like the others. It is not yet tested against Google's service.
 - Live conversation is turned on in one place: pick the model, paste its key if none is saved and press **Turn on**. It has its own row on the first page of Settings and is in the setup guide.
 - Settings says which live models can see your screen. Turning such a model on also shows it your screen; the switch for that is in the same place.

@@ -1,9 +1,9 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// What Highdive says: words on the screen, written by a point of light, not a panel. They stand under the
-// bar, step aside for a drawing, and live where the user drags them. Rolling the wheel over them changes
-// their size, a click sends them away, and they stay as long as the pointer rests on them.
+// What Highdive says, on the same black as the bar: all of it at once, lit word by word at the pace of speech. It
+// stands under the bar, steps aside for a drawing, and lives where the user drags it. Rolling the wheel over it
+// changes its size, a click sends it away, and it stays as long as the pointer rests on it.
 Window {
     id: reply
     title: "Highdive reply"
@@ -14,12 +14,10 @@ Window {
     property real unit: 1
     property bool reduced: false
     property bool contrast: false
-    // Without shaders, or on a computer too slow for them: the same words on a plain ground.
-    property bool plain: false
     // It is being spoken, so it stays.
     property bool talking: false
-    property color ink: "#f5f8ff"
-    property color base: "#161c26"
+    property color ink: "#ffffff"
+    property color base: "#000000"
     // Before the desktop's text scale.
     property int size: 24
     property rect work: Qt.rect(0, 0, 800, 600)
@@ -40,10 +38,6 @@ Window {
     property bool answer: false
     property bool open: false
     property int spoken: 0
-    property int wiped: 0
-    property bool writing: false
-    property bool sameLine: false
-    readonly property color tone: contrast ? "#ffe34d" : bad ? "#ff5a5f" : "#ff7a3d"
     readonly property bool held: hand.containsMouse || hand.pressed
 
     // Very long answers are set smaller; what does not fit a screen is cut with a mark.
@@ -56,20 +50,7 @@ Window {
     // Every word in the order it is read; a line break is an empty one.
     readonly property var said: lines.reduce((all, line, i) => all.concat(i > 0 ? [""] : [], line.words), [])
 
-    // Where word `i` stands among the words, or the one before a line break; nothing before the first.
-    function placed(i) {
-        for (let p = rep.count - 1; p >= 0; p--) {
-            const line = rep.itemAt(p)
-            if (!line || line.modelData.from > i) continue
-            const word = line.words.itemAt(Math.min(i - line.modelData.from, line.words.count - 1))
-            if (word) return { x: word.x, y: line.y + word.y, width: word.width, rtl: line.modelData.rtl }
-            i = line.modelData.from - 1
-        }
-        return null
-    }
-
     function say(words, wrong, waits, during) {
-        leave.stop()
         gone.stop()
         voice.stop()
         if (words.trim() === "") { open = false; return }
@@ -78,67 +59,51 @@ Window {
         answer = during === true
         text = words.trim()
         spoken = 0
-        wiped = 0
         open = true
         place()
         if (reduced) {
             spoken = said.length
-            rest()
+            rest(0)
             return
         }
-        writing = true
-        // At the pace of speech, but no answer takes longer than three seconds to write.
+        // At the pace of speech, but no answer takes longer than three seconds to light up.
         const all = said.reduce((sum, w) => sum + pause(w), 0)
         voice.pace = Math.min(1, 3000 / Math.max(1, all))
+        voice.took = all * voice.pace
         voice.interval = 60
         voice.restart()
     }
     function pause(word) {
         return 60 + Math.min(12, word.length) * 22 + (/[.!?\u061f\u3002]$/.test(word) ? 220 : /[,\u060c:]$/.test(word) ? 110 : 0)
     }
-    function rest() {
-        writing = false
+    // The words are on the screen for as long as it takes to read them, `over` milliseconds of which are gone.
+    function rest(over) {
         if (stays) return
-        gone.interval = Math.max(bad ? 6000 : 3500, 1800 + said.length * 280)
+        gone.interval = Math.max(1200, Math.max(bad ? 6000 : 2500, 1200 + said.length * 250) - over)
         gone.restart()
     }
-    // It leaves the way it came: first word first.
     function hush() {
-        if (!open) return
         voice.stop()
         gone.stop()
-        writing = false
-        if (reduced) open = false
-        else leave.restart()
-    }
-    Timer {
-        id: leave
-        interval: 20
-        repeat: true
-        onTriggered: {
-            reply.wiped += Math.max(1, Math.ceil(reply.said.length / 8))
-            if (reply.wiped >= reply.said.length + 8) { stop(); reply.open = false }
-        }
+        open = false
     }
     Timer { id: gone; onTriggered: reply.held || reply.talking ? restart() : reply.hush() }
     Timer {
         id: voice
         property real pace: 1
+        property real took: 0
         repeat: true
         onTriggered: {
             const word = reply.said[reply.spoken]
-            if (word === undefined) { stop(); reply.rest(); return }
-            const now = reply.placed(reply.spoken), before = reply.placed(reply.spoken - 1)
-            // On a new line the pen is simply there; it does not cross the words.
-            reply.sameLine = !!now && !!before && now.y === before.y
+            if (word === undefined) { stop(); reply.rest(took); return }
             reply.spoken++
             interval = Math.max(8, reply.pause(word) * pace)
         }
     }
 
-    visible: open
-    readonly property real padX: Math.round(38 * unit)
-    readonly property real padY: Math.round(28 * unit)
+    visible: open || ground.opacity > 0
+    readonly property real padX: Math.round(18 * unit)
+    readonly property real padY: Math.round(11 * unit)
     // The left and right edge of the words. Measured when a line has laid its words out: bound to the lines,
     // reading their rectangles for the first time would loop.
     property point extent
@@ -169,56 +134,44 @@ Window {
     // Below the bar, or above it when only there is room.
     function auto() {
         const bottom = work.y + work.height
-        const above = under.y + high - padY > bottom && over - work.y > bottom - under.y
-        return Qt.point(under.x, above ? over - 2 - high / 2 : under.y + 2 + high / 2)
+        const above = under.y + 8 + high > bottom && over - work.y > bottom - under.y
+        return Qt.point(under.x, above ? over - 8 - high / 2 : under.y + 8 + high / 2)
     }
     // The window goes to its place at once; only what is in it moves.
     function place() {
         let c = auto()
         const at = spot.split(" ").map(Number)
         if (spot !== "" && at.length === 2) c = Qt.point(work.x + work.width * at[0] / 1000, work.y + work.height * at[1] / 1000)
-        const clampX = v => Math.max(work.x + wide / 2 - padX + 8, Math.min(work.x + work.width - wide / 2 + padX - 8, v))
-        const clampY = v => Math.max(work.y + high / 2 - padY + 8, Math.min(work.y + work.height - high / 2 + padY - 8, v))
+        const clampX = v => Math.max(work.x + wide / 2 + 8, Math.min(work.x + work.width - wide / 2 - 8, v))
+        const clampY = v => Math.max(work.y + high / 2 + 8, Math.min(work.y + work.height - high / 2 - 8, v))
         let x_ = clampX(c.x), y_ = clampY(c.y)
         // Never over what it has just drawn for the user.
         const r = drawing
-        const hits = r.width > 0 && Math.abs(x_ - r.x - r.width / 2) < (wide - 2 * padX + r.width) / 2
-            && Math.abs(y_ - r.y - r.height / 2) < (high - 2 * padY + r.height) / 2
+        const hits = r.width > 0 && Math.abs(x_ - r.x - r.width / 2) < (wide + r.width) / 2
+            && Math.abs(y_ - r.y - r.height / 2) < (high + r.height) / 2
         if (hits) {
-            const below = r.y + r.height + high / 2 - padY + 12, above = r.y - high / 2 + padY - 12
+            const below = r.y + r.height + high / 2 + 12, above = r.y - high / 2 - 12
             y_ = clampY(below) === below ? below : clampY(above)
         }
         x = Math.round(x_ - wide / 2)
         y = Math.round(y_ - high / 2)
     }
 
-    // The breath behind the words, in the colours the user chose; under the pointer it firms up.
-    ShaderEffect {
-        visible: !reply.plain
-        anchors.fill: parent
-        opacity: reply.spoken > 0 && reply.wiped === 0 ? 1 : 0
-        property color base: reply.base
-        property real held: reply.held ? 1 : 0
-        property real feather: 24 * reply.unit
-        property size area: Qt.size(width, height)
-        property color tone: reply.tone
-        fragmentShader: "shaders/haze.frag.qsb"
-        Behavior on held { enabled: !reply.reduced; NumberAnimation { duration: 170 } }
-        Behavior on opacity { enabled: !reply.reduced; NumberAnimation { duration: 170 } }
-    }
     Rectangle {
-        visible: reply.plain
+        id: ground
         anchors.fill: parent
-        anchors.margins: 8
-        radius: 20
+        opacity: reply.open ? 1 : 0
+        radius: Math.min(height / 2, Math.round(22 * reply.unit))
         color: reply.contrast ? "#000000" : reply.base
-        border.color: reply.contrast ? "#ffffff" : Qt.rgba(reply.ink.r, reply.ink.g, reply.ink.b, 0.25)
-        border.width: reply.contrast ? 2 : reply.held ? 1 : 0
+        border.color: reply.contrast ? "#ffffff" : Qt.rgba(reply.ink.r, reply.ink.g, reply.ink.b, reply.held ? 0.4 : 0.14)
+        border.width: reply.contrast ? 2 : 1
+        Behavior on opacity { enabled: !reply.reduced; NumberAnimation { duration: 170 } }
     }
 
     Text { id: one; visible: false; text: reply.shown; textFormat: Text.PlainText; font { pixelSize: reply.letter; weight: Font.DemiBold; letterSpacing: -0.3 } }
     Column {
         id: body
+        opacity: ground.opacity
         x: reply.padX - reply.extent.x
         y: reply.padY
         spacing: 1
@@ -251,16 +204,15 @@ Window {
                         required property string modelData
                         required property int index
                         readonly property int place: line.modelData.from + index
-                        readonly property bool on: place < reply.spoken && place >= reply.wiped
+                        readonly property bool on: place < reply.spoken
                         readonly property bool glued: modelData.endsWith("\u2060")
                         width: Math.min(body.width, t.implicitWidth + (glued || place === reply.said.length - 1 ? 0 : Math.max(5, reply.letter * 0.25)))
-                        height: Math.max(one.contentHeight / one.lineCount, t.y - t.rise + t.contentHeight)
+                        height: Math.max(one.contentHeight / one.lineCount, t.y + t.contentHeight)
                         Text {
                             id: t
-                            property real rise: word.on ? 0 : reply.letter * 0.42
                             x: line.modelData.rtl ? word.width - width : 0
                             // Fonts of different scripts stand on one line.
-                            y: rise + one.baselineOffset - baselineOffset
+                            y: one.baselineOffset - baselineOffset
                             // One long word, or a whole sentence in the other direction, wraps by itself.
                             width: Math.min(implicitWidth, body.width)
                             text: word.modelData
@@ -268,33 +220,14 @@ Window {
                             wrapMode: Text.Wrap
                             Accessible.ignored: true
                             color: reply.contrast ? "#ffffff" : reply.ink
-                            opacity: word.on ? 1 : 0
+                            opacity: word.on || reply.contrast ? 1 : 0.4
                             font { pixelSize: reply.letter; weight: Font.DemiBold; letterSpacing: -0.3 }
-                            Behavior on rise { enabled: !reply.reduced; SpringAnimation { spring: 4.2; damping: 0.38 } }
                             Behavior on opacity { enabled: !reply.reduced; NumberAnimation { duration: 170 } }
                         }
                     }
                 }
             }
         }
-    }
-
-    // The point of light that writes.
-    ShaderEffect {
-        readonly property var last: reply.spoken > 0 ? reply.placed(Math.min(reply.spoken, reply.said.length) - 1) : null
-        readonly property bool rtl: last ? last.rtl : !!reply.lines[0]?.rtl
-        readonly property real px: !last ? (rtl ? body.width : 0) : rtl ? last.x - 5 : last.x + last.width
-        readonly property real py: (last ? last.y : 0) + reply.letter * 0.68
-        property color tone: reply.tone
-        property real light: 0
-        width: 44; height: 44
-        x: body.x + px - 22; y: body.y + py - 22
-        Behavior on x { enabled: reply.sameLine; SpringAnimation { spring: 6; damping: 0.5 } }
-        opacity: reply.writing && reply.spoken > 0 ? 1 : 0
-        scale: opacity
-        visible: opacity > 0 && !reply.plain
-        Behavior on opacity { enabled: !reply.reduced; NumberAnimation { duration: 140 } }
-        fragmentShader: "shaders/pen.frag.qsb"
     }
 
     MouseArea {
