@@ -166,7 +166,13 @@ fn of(task: u64, round: u32, ms: u64, event: &TaskEvent) -> Entry {
         TaskEvent::Risky { .. } => told("risk_notice"),
         TaskEvent::Answer { .. } => told("answer"),
         TaskEvent::Waiting { text } if text.is_empty() => told("waiting_over"),
-        TaskEvent::Waiting { .. } => told("waiting"),
+        // The text is one of Highdive's own.
+        TaskEvent::Waiting { text } => told(match category(text) {
+            "administrator_window" => "waiting_administrator_window",
+            "protected_screen" => "waiting_protected_screen",
+            "screen_locked" => "waiting_screen_locked",
+            _ => "waiting",
+        }),
         TaskEvent::Approve { .. } => told("approval_asked"),
         TaskEvent::Annotate { .. } => told("drawing"),
         TaskEvent::Pointer { .. } => told("pointer"),
@@ -508,6 +514,11 @@ mod tests {
             };
             serde_json::to_string(&of(1, 1, 1, &event)).unwrap()
         };
+        let waiting = TaskEvent::Waiting {
+            text: "Waiting: the screen is locked.".into(),
+        };
+        let waiting = serde_json::to_string(&of(1, 1, 1, &waiting)).unwrap();
+        assert!(waiting.contains("waiting_screen_locked"), "{waiting}");
         let unfocused = line(
             true,
             "Launch sent for Secret. It has not taken focus; the focused window is x.",
