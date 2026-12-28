@@ -90,7 +90,7 @@ The model Highdive suggests is Parakeet TDT 0.6B v3 by NVIDIA, [CC BY 4.0](https
 
 Pictures, while the screen is shared:
 
-- Every model gets about one video frame a second. A second one within a second is never sent to Duplex, which would drop it unsaid.
+- Each Google model gets about one video frame a second. A second one within a second is never sent to Duplex, which would drop it unsaid.
 - Gemini Live and Gemini 4 Live also get a full-size picture as a message of its own: after each `act` (first the plain result, then the screen 0.5 s later) and for `look`. Gemini Live gets one, not to be answered, when the user starts speaking. A picture inside a tool result would be shrunk.
 - A `look` within a second of the last picture gets that one; the daemon takes at most one a second, and a new one right after an `act`.
 

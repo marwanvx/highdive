@@ -117,7 +117,9 @@ impl Server {
 }
 
 fn is_audio(m: &Value) -> bool {
-    m["type"] == "session.input_audio.append" || m["event_type"] == "input.audio.append"
+    m["type"] == "session.input_audio.append"
+        || m["event_type"] == "input.audio.append"
+        || m["realtimeInput"]["audio"].is_object()
 }
 
 async fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
@@ -209,7 +211,7 @@ fn paths(value: &Value, at: &str, out: &mut BTreeSet<String>) {
             for (key, value) in map {
                 let at = format!("{at}.{key}");
                 // A tool's own schema is JSON Schema, not a field of the wire.
-                if key != "parameters" {
+                if key != "parameters" && key != "parametersJsonSchema" {
                     paths(value, &at, out);
                 }
                 out.insert(at);
@@ -594,6 +596,185 @@ fn gemini_live_usage_is_counted_once_also_across_a_reconnect() {
     assert!(live.resume() || live.create().is_some());
     assert_eq!(cost(&mut live, 250), 750_000);
     assert_eq!(cost(&mut live, 400), 1_200_000);
+}
+
+/// The Live API's own socket, from the documents' examples.
+#[tokio::test]
+async fn gemini_4_live_from_start_to_close() {
+    let mut server = Server::start(None).await;
+    let mut link = open(model("gemini-4-live", &server.base));
+    let Saw::Socket { path, headers } = server.next().await else {
+        panic!("no request before the socket");
+    };
+    assert_eq!(
+        path,
+        "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+    );
+    assert!(headers.contains(&("x-goog-api-key".into(), KEY.into())));
+    // Told before the server said it started: it has to wait.
+    let news = Command::News {
+        text: "Hello!".into(),
+        speak: true,
+        delegation: None,
+    };
+    link.commands.send(news).unwrap();
+    let setup = server.message().await;
+    strict(
+        &setup,
+        &[fixture!("gemini-bidi/client-setup.json")],
+        // The API reference.
+        &[
+            ".setup.generationConfig.mediaResolution",
+            ".setup.systemInstruction",
+            ".setup.systemInstruction.parts",
+            ".setup.systemInstruction.parts.text",
+            ".setup.tools.functionDeclarations.parametersJsonSchema",
+            ".setup.inputAudioTranscription",
+            ".setup.outputAudioTranscription",
+            ".setup.contextWindowCompression",
+            ".setup.contextWindowCompression.slidingWindow",
+            ".setup.sessionResumption",
+        ],
+        &[".setup.model", ".setup.tools.functionDeclarations.name"],
+    );
+    let setup = &setup["setup"];
+    assert_eq!(setup["model"], "models/gemini-4-live");
+    let config = &setup["generationConfig"];
+    assert_eq!(config["thinkingConfig"]["thinkingLevel"], "MINIMAL");
+    assert_eq!(config["mediaResolution"], "MEDIA_RESOLUTION_HIGH");
+    assert_eq!(setup["sessionResumption"], json!({}));
+    server.say(fixture!("gemini-bidi/server-setup-complete.json"));
+    assert_eq!(event(&mut link).await, Event::Ready);
+    let turn = server.message().await;
+    assert_eq!(
+        turn["clientContent"]["turns"][0]["parts"][0]["text"],
+        "Hello!"
+    );
+
+    link.audio.send(vec![1; 320]).await.unwrap();
+    let Saw::Message(audio) = server.next().await else {
+        panic!("audio");
+    };
+    strict(
+        &audio,
+        &[fixture!("gemini-bidi/client-audio.json")],
+        &[],
+        &[".realtimeInput.audio.data", ".realtimeInput.audio.mimeType"],
+    );
+
+    // The document's "..." stands for the sound.
+    let sound = fixture!("gemini-bidi/server-audio.json").replace("\"...\"", "\"AAA=\"");
+    server.say(sound);
+    assert_eq!(event(&mut link).await, Event::Audio(vec![0]));
+    server.say(fixture!("gemini-bidi/server-interrupted.json"));
+    assert_eq!(event(&mut link).await, Event::Interrupted);
+    server.say(fixture!("gemini-bidi/server-turn-complete.json"));
+    server.say(fixture!("gemini-bidi/server-transcript-user.json"));
+    assert!(matches!(event(&mut link).await, Event::Heard(_)));
+    server.say(fixture!("gemini-bidi/server-transcript-model.json"));
+    assert!(matches!(event(&mut link).await, Event::Said(_)));
+    server.say(fixture!("gemini-bidi/server-filler.json").replace("\"...\"", "\"AAA=\""));
+    assert!(matches!(event(&mut link).await, Event::Audio(_)));
+    server.say(fixture!("gemini-bidi/server-tool-call.json"));
+    let Event::Call(call) = event(&mut link).await else {
+        panic!("the call");
+    };
+    assert_eq!(
+        (call.id.as_str(), call.args["destination"].as_str()),
+        ("call_123", Some("Seattle"))
+    );
+
+    // A picture follows: the model is not to answer the response, but the picture.
+    let answer = |call| Command::Result {
+        call,
+        ok: true,
+        text: "done".into(),
+        shows: true,
+    };
+    link.commands.send(answer(call.clone())).unwrap();
+    let sent = server.message().await;
+    strict(
+        &sent,
+        &[fixture!("gemini-bidi/client-tool-response.json")],
+        &[
+            ".toolResponse.functionResponses.name",
+            ".toolResponse.functionResponses.scheduling",
+        ],
+        &[
+            ".toolResponse.functionResponses.id",
+            ".toolResponse.functionResponses.response.output",
+        ],
+    );
+    assert_eq!(
+        sent["toolResponse"]["functionResponses"][0]["scheduling"],
+        "SILENT"
+    );
+    let show = |silent| Command::Show {
+        jpeg: Some(vec![0xff, 0xd8]),
+        text: "The screen.".into(),
+        silent,
+    };
+    link.commands.send(show(false)).unwrap();
+    let still = server.message().await;
+    strict(
+        &still,
+        &[fixture!("gemini-bidi/client-turn.json")],
+        &[],
+        &[
+            ".clientContent.turns.parts.inlineData.data",
+            ".clientContent.turns.parts.text",
+            ".clientContent.turnComplete",
+        ],
+    );
+    // A silent one would cut the model off for nothing, so it goes as video, like a frame.
+    link.commands.send(show(true)).unwrap();
+    link.commands
+        .send(Command::Picture(vec![0xff, 0xd8]))
+        .unwrap();
+    for _ in 0..2 {
+        strict(
+            &server.message().await,
+            &[fixture!("gemini-bidi/client-video.json")],
+            &[],
+            &[".realtimeInput.video.data", ".realtimeInput.video.mimeType"],
+        );
+    }
+    // A call taken back gets no response.
+    server.say(fixture!("gemini-bidi/server-tool-cancel.json"));
+    server.say(fixture!("gemini-bidi/server-usage.json"));
+    // 400 text, 600 audio in; 200 audio and 10 thought tokens out. Each report is one turn.
+    assert_eq!(event(&mut link).await, Event::Cost(4_545_000));
+    server.say(fixture!("gemini-bidi/server-usage.json"));
+    assert_eq!(event(&mut link).await, Event::Cost(9_090_000));
+    link.commands.send(answer(call)).unwrap();
+    link.commands.send(Command::Picture(vec![1])).unwrap();
+    assert!(server.message().await["realtimeInput"]["video"].is_object());
+
+    // The turn that was due ends with something; the next, asked and empty, is lost.
+    server.say(fixture!("gemini-bidi/server-answer.json").replace("\"...\"", "\"AAA=\""));
+    assert!(matches!(event(&mut link).await, Event::Audio(_)));
+    server.say(fixture!("gemini-bidi/server-transcript-user.json"));
+    assert!(matches!(event(&mut link).await, Event::Heard(_)));
+    server.say(fixture!("gemini-bidi/server-turn-complete.json"));
+    assert_eq!(event(&mut link).await, Event::Lost);
+
+    // No handle yet: the server's warning changes nothing.
+    server.say(fixture!("gemini-bidi/server-go-away.json"));
+    server.say(fixture!("gemini-bidi/server-resumption.json"));
+    server.say(fixture!("gemini-bidi/server-go-away.json"));
+    assert!(matches!(server.next().await, Saw::Gone));
+    assert!(matches!(server.next().await, Saw::Socket { .. }));
+    let setup = server.message().await;
+    assert_eq!(setup["setup"]["sessionResumption"]["handle"], "handle_1");
+    server.say(fixture!("gemini-bidi/server-setup-complete.json"));
+    assert_eq!(event(&mut link).await, Event::Ready);
+
+    // Ending is closing: nothing is waited for.
+    let began = std::time::Instant::now();
+    link.commands.send(Command::End).unwrap();
+    assert!(matches!(server.next().await, Saw::Gone));
+    link.done.await.unwrap().unwrap();
+    assert!(began.elapsed() < Duration::from_secs(2));
 }
 
 #[tokio::test]

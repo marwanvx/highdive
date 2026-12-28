@@ -1,0 +1,6 @@
+{
+  "sessionResumptionUpdate": {
+    "newHandle": "handle_1",
+    "resumable": true
+  }
+}

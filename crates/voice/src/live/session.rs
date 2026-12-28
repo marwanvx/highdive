@@ -44,6 +44,9 @@ const NO_PICTURE: &str = "There is no picture of the screen right now.";
 const UNPROVEN: &str = "Answered, nothing confirms that anything was done";
 /// The daemon's answer to a request it handed to the task that runs.
 const ADDED: &str = "Added to the running task.";
+const RETRIES: u8 = 2;
+const AGAIN: &str =
+    "Your answer to what I just said got lost and nothing was done. Do what I asked.";
 const REPLY_MOST: usize = 2000;
 const TICK: Duration = Duration::from_millis(50);
 
@@ -113,6 +116,8 @@ enum Want {
     Look(Call),
     /// For a request that just began: the model is not to answer it.
     Silent,
+    /// To go with asking for a lost answer.
+    Again,
     /// The screen after an action, and what is still to be told about it.
     After {
         report: String,
@@ -187,6 +192,9 @@ struct State {
     unbroken: bool,
     /// Steps the model may give one act.
     most_steps: usize,
+    /// Since the user last began to speak: lost answers asked again, and whether anything ran.
+    retries: u8,
+    acted: bool,
 }
 
 /// Sample counts, so that a test's audio decides, not its clock.
@@ -255,6 +263,8 @@ impl Session {
             hushed: 0,
             unbroken: self.model.duplex(),
             most_steps: self.model.steps(),
+            retries: 0,
+            acted: false,
         };
         // Both calls are admission: nothing is connected to when the limit is spent.
         let minute = if s.screen {
@@ -385,6 +395,7 @@ impl State {
         }
         if onset {
             self.utterance.clear();
+            (self.retries, self.acted) = (0, false);
             // So that a position in the request has a picture to be on. Not the user speaking,
             // and no reason to stay: it touches neither clock.
             if self.screen
@@ -488,6 +499,21 @@ impl State {
                 self.delegation = Some((id, Instant::now() + SETTLE));
             }
             Event::Cost(_) => {}
+            Event::Lost => self.again(),
+        }
+    }
+
+    /// Ask once more for an answer that did not come, never after an action: it could run twice.
+    fn again(&mut self) {
+        record("lost");
+        if self.acted || !self.runs.is_empty() || self.retries == RETRIES {
+            return;
+        }
+        self.retries += 1;
+        if self.screen {
+            self.picture(Want::Again, Duration::ZERO);
+        } else {
+            self.show(None, 0, AGAIN.into(), false);
         }
     }
 
@@ -582,6 +608,7 @@ impl State {
 
     fn start(&mut self, asker: Asker, work: Work, patience: Duration) {
         self.next += 1;
+        self.acted = true;
         let id = self.next;
         self.runs.push(Run {
             id,
@@ -657,6 +684,8 @@ impl State {
 
     fn done(&mut self, id: u64, ok: bool, text: String, how: &str) {
         self.waiting = false;
+        // Also for a run the user has spoken since: its news is no reason to ask for it again.
+        self.acted = true;
         self.active = Instant::now();
         let Some(at) = self.runs.iter().position(|r| r.id == id) else {
             return;
@@ -724,6 +753,7 @@ impl State {
                     self.answer(call, false, NO_PICTURE);
                 }
             }
+            Want::Again => self.show(picture, ticket, AGAIN.into(), false),
             Want::Silent => {
                 if picture.is_some() {
                     self.show(picture, ticket, String::new(), true);

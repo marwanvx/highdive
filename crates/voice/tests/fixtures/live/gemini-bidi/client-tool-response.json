@@ -1,0 +1,15 @@
+{
+  "toolResponse": {
+    "functionResponses": [
+      {
+        "response": {
+          "output": {
+            "flight": "DL 145",
+            "price": "$145"
+          }
+        },
+        "id": "call_123"
+      }
+    ]
+  }
+}

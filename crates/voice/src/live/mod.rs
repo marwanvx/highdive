@@ -3,6 +3,7 @@
 //! (see docs/architecture/voice.md).
 use serde_json::Value;
 
+pub mod bidi;
 pub mod devices;
 pub mod echo;
 pub mod gemini;
@@ -67,6 +68,8 @@ pub enum Event {
     Delegated(String),
     /// What the maker's usage counts come to so far in this session, in nano-USD.
     Cost(u64),
+    /// The model's turn ended with nothing in it, though an answer was due.
+    Lost,
 }
 
 /// One frame from the server, decoded.
@@ -257,6 +260,8 @@ pub fn protocol(
 ) -> Box<dyn Protocol> {
     if model.provider == "openai" {
         Box::new(openai::GptLive::new(model.id, key, setup, base))
+    } else if model.id == "gemini-4-live" {
+        Box::new(bidi::GeminiBidi::new(model.id, key, setup, base))
     } else {
         Box::new(gemini::Gemini::new(model.id, key, setup, base))
     }

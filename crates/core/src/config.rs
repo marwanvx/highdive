@@ -327,7 +327,7 @@ impl Config {
         }
         if !config.live_model.is_empty() && crate::live::model(&config.live_model).is_none() {
             return Err(io::Error::other(
-                "live_model must be empty or gemini-live-1, gpt-live-1.2 or gemini-live-duplex-1",
+                "live_model must be empty or gemini-live-1, gemini-4-live, gpt-live-1.2 or gemini-live-duplex-1",
             ));
         }
         if !config.voice_language.is_empty()

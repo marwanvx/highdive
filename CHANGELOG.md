@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- A new live model, Gemini 4 Live, which you choose like the others. It is not yet tested against Google's service.
 - Live conversation can click, hover and scroll at a place on the screen, not only at a control it can name.
 - With the screen shared, Gemini Live also gets a full-size picture when you start to speak and after each step it takes.
 - Gemini Live Duplex takes one step at a time, is told to check the screen before it says something worked, and no longer shows as speaking while it is silent.

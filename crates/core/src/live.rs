@@ -20,7 +20,7 @@ pub struct Model {
 }
 
 /// From the makers' pricing pages, read on 2026-12-27 (USD).
-pub const MODELS: [Model; 3] = [
+pub const MODELS: [Model; 4] = [
     Model {
         id: "gemini-live-1",
         name: "Gemini Live",
@@ -29,6 +29,17 @@ pub const MODELS: [Model; 3] = [
         env_key: "GEMINI_API_KEY",
         price: "About $0.02 a minute of talk, more in long talks; more with the screen. Billed by Google per token.",
         // $0.005 in and $0.018 out: each minute heard and spoken.
+        minute: 23_000_000,
+        minute_screen: 38_000_000,
+        screen: true,
+    },
+    Model {
+        id: "gemini-4-live",
+        name: "Gemini 4 Live",
+        maker: "Google",
+        provider: "gemini",
+        env_key: "GEMINI_API_KEY",
+        price: "About $0.02 a minute of talk, more in long talks; more with the screen. Billed by Google per token.",
         minute: 23_000_000,
         minute_screen: 38_000_000,
         screen: true,

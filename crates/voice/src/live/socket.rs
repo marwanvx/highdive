@@ -23,6 +23,8 @@ const PING: Duration = Duration::from_secs(5);
 const DEAF: Duration = Duration::from_secs(20);
 const CLOSE: Duration = Duration::from_secs(3);
 const RECONNECTS: u32 = 3;
+/// A connection that lasted this long was not failing: makers end them on a schedule.
+const LASTED: Duration = Duration::from_secs(60);
 
 fn record(what: &'static str, code: Option<u16>) {
     debuglog::record(Entry::Live { what, code });
@@ -106,10 +108,14 @@ pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), 
     let mut reconnects = 0;
     let mut started = false;
     loop {
+        let began = Instant::now();
         match connection(&mut *protocol, &mut wire, &mut started).await {
             Left::Done => return Ok(()),
             Left::Failed(why) => return Err(why),
             Left::Lost(why) => {
+                if began.elapsed() >= LASTED {
+                    reconnects = 0;
+                }
                 // A first connection that never worked is not a lost one.
                 if !started || reconnects == RECONNECTS || !protocol.resume() {
                     return Err(why);
@@ -223,6 +229,8 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
         send!(Message::Text(text.into()));
     }
     let mut ready = false;
+    // What was told before the server said it started: it takes nothing until then.
+    let mut early = Vec::new();
     let mut trouble = None;
     let mut heard = Instant::now();
     let opened = Instant::now();
@@ -252,6 +260,10 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             }
             command = wire.commands.recv() => match command {
                 None | Some(Command::End) => break,
+                Some(command) if !ready => {
+                    early.push(command);
+                    continue;
+                }
                 Some(command) => {
                     for text in protocol.encode(&command) {
                         send!(Message::Text(text.into()));
@@ -307,6 +319,11 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                 ready = true;
                 *started = true;
                 record("ready", None);
+                for command in early.drain(..) {
+                    for text in protocol.encode(&command) {
+                        send!(Message::Text(text.into()));
+                    }
+                }
                 if wire.events.send(Event::Ready).await.is_err() {
                     return Left::Done;
                 }
@@ -317,11 +334,18 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             }
         }
     }
-    // Ask the maker to end the session, and take its last usage counts.
-    for text in protocol.closing() {
+    // Ask the maker to end the session, and take its last usage counts. One with nothing to ask
+    // ends with the socket.
+    let asked = protocol.closing();
+    let wait = if asked.is_empty() {
+        Duration::ZERO
+    } else {
+        CLOSE
+    };
+    for text in asked {
         send!(Message::Text(text.into()));
     }
-    let _ = timeout(CLOSE, async {
+    let _ = timeout(wait, async {
         while let Some(Ok(message)) = socket.next().await {
             let Message::Text(text) = message else {
                 continue;

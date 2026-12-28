@@ -642,6 +642,40 @@ async fn a_video_only_model_gets_one_frame_a_second_and_one_step_at_a_time() {
     rig.end().await;
 }
 
+#[tokio::test]
+async fn a_lost_answer_is_asked_again_twice_and_never_after_an_action() {
+    let (_dir, path, _) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        model: "gemini-4-live",
+        stills: true,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    let again = |command| match command {
+        Command::Show { text, silent, .. } => {
+            assert!(!silent && text.contains("got lost"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    };
+    for _ in 0..3 {
+        rig.send(Event::Lost).await;
+    }
+    again(rig.told().await);
+    again(rig.told().await);
+    // A new request: two more, unless something ran for it.
+    rig.mic.send(Ok(speech())).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    assert!(rig.commands.try_recv().is_err(), "no third time");
+    rig.call("act", json!({"steps":[{"op":"key","keys":["Down"]}]}))
+        .await;
+    assert!(rig.result().await.0);
+    rig.send(Event::Lost).await;
+    sleep(Duration::from_millis(100)).await;
+    assert!(rig.commands.try_recv().is_err(), "it could run twice");
+    rig.end().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn sound_that_never_stops_does_not_keep_the_session_speaking() {
     let rig = start(Opts::default());
