@@ -87,21 +87,14 @@ pub fn pays(text: &str) -> bool {
         .any(|t| any(text, t, &["buy", "pay", "transfer"]))
 }
 
-/// Plain substring match of `key` in every language. Short ASCII entries (pin, otp) stay whole words.
+/// Plain substring match of `key` in every language.
 pub fn contains(text: &str, key: &str) -> bool {
     let text = norm(text);
-    let tokens = words(&text);
     tables()
         .values()
         .filter_map(|t| t.get(key))
         .flatten()
-        .any(|entry| {
-            if entry.is_ascii() && entry.len() <= 4 {
-                tokens.contains(&entry.as_str())
-            } else {
-                text.contains(entry.as_str())
-            }
-        })
+        .any(|entry| text.contains(entry.as_str()))
 }
 
 pub struct Langs {

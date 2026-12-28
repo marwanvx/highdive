@@ -39,8 +39,6 @@ pub enum Outcome {
     Refused(String),
 }
 
-const HANDED_BACK: &str =
-    "Paused: fill in the password or payment field yourself, then say continue.";
 const NO_ANSWER: &str = "Paused: the provider did not answer. Say continue to try again.";
 
 fn interruption(state: State) -> Option<Outcome> {
@@ -58,12 +56,7 @@ impl<D: Desktop> Tools<D> {
             Some(End::Done { summary, success }) => Some(Outcome::Done { summary, success }),
             Some(End::Partial(text)) => Some(Outcome::Partial(text)),
             Some(End::Asked(question)) => Some(Outcome::Asked(question)),
-            None => match interruption(self.supervisor().state()) {
-                Some(Outcome::Paused(_)) if self.handed_back => {
-                    Some(Outcome::Paused(HANDED_BACK.into()))
-                }
-                end => end,
-            },
+            None => interruption(self.supervisor().state()),
         }
     }
 

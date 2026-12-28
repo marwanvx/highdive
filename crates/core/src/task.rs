@@ -127,7 +127,6 @@ pub enum Phase {
     Correction,
     ApprovalDeclined,
     PolicyDenied,
-    UserHandoff,
     VisualChanging,
     VisualUnchanged,
     AgentReportedFailure,

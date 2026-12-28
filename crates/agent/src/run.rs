@@ -19,7 +19,7 @@ use highdive_core::{
         Target, Text,
     },
     overlay::{self, Shape},
-    risk::in_terminal,
+    risk::{self, in_terminal},
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
@@ -372,8 +372,6 @@ pub struct Tools<D> {
     pub(crate) watch: progress::Progress,
     /// Nothing changed for too many model turns: the task pauses.
     pub(crate) stuck: bool,
-    /// Paused at a password or payment field, which is for the user to fill in.
-    pub(crate) handed_back: bool,
     /// A step of a group that is not its last: settle only briefly.
     quiet: bool,
     /// A live model's `act` is answered as soon as its last input is sent: nothing here depends
@@ -473,7 +471,6 @@ impl<D: Desktop> Tools<D> {
             limited: false,
             watch: Default::default(),
             stuck: false,
-            handed_back: false,
             quiet: false,
             unwaited: false,
             typing_on: false,
@@ -665,7 +662,6 @@ impl<D: Desktop> Tools<D> {
         self.limited = false;
         self.watch = Default::default();
         self.stuck = false;
-        self.handed_back = false;
         self.quiet = false;
         self.unwaited = false;
         self.typing_on = false;
@@ -740,6 +736,21 @@ impl<D: Desktop> Tools<D> {
         }
         self.acted |= call.policy().effect() || call.policy() == Policy::Move;
         self.launch_unfocused = false;
+        let mut call = call;
+        // Typing into a hidden field is private even when the model did not say so, and the line
+        // about it is written here, before anything looks at where it lands.
+        if self.observer.is_some()
+            && let Call::TypeText {
+                sensitive,
+                element: None,
+                ..
+            } = &mut call
+            && *sensitive != Some(true)
+            && let Some(element) = Box::pin(self.desktop.input_context(None)).await.element
+            && risk::private_field(&element)
+        {
+            *sensitive = Some(true);
+        }
         let seen = self.observer.is_some().then(|| describe(&call));
         if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
             f(seen, None);
@@ -905,14 +916,6 @@ impl<D: Desktop> Tools<D> {
                     })
             }
             Err(Blocked::UnknownFocus) => Err(UNKNOWN_FOCUS.into()),
-            Err(Blocked::HandBack) => {
-                self.phase(Phase::UserHandoff);
-                // The executor here lives for one effect, so the pause has to outlive it.
-                self.supervisor.pause();
-                self.handed_back = true;
-                self.remove_pointer().await;
-                Err("credentials and payments are for the user to do; stop and ask them".into())
-            }
             Err(Blocked::Deny) => Err(match state {
                 State::Paused => "paused by the user".into(),
                 State::Stopped => "stopped by the user".into(),

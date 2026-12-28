@@ -345,44 +345,65 @@ fn enter_asks_only_where_something_says_it_sends_pays_or_deletes() {
 }
 
 #[test]
-fn credential_and_payment_fields_are_handed_back() {
-    for (role, name) in [
-        ("document", "Security code"),
-        ("password text", ""),
-        ("entry", "Password"),
-        ("entry", "Confirm passcode"),
-        ("entry", "PIN"),
-        ("entry", "Card number"),
-        ("entry", "CVV"),
-        ("entry", "Security code"),
-        ("entry", "暗証番号"),
-        ("entry", "IBAN"),
+fn a_fields_name_does_not_make_it_private() {
+    for name in [
+        "Password",
+        "Confirm passcode",
+        "PIN",
+        "Enter OTP",
+        "Card number",
+        "CVV",
+        "Security code",
+        "Mot de passe",
+        "暗証番号",
+        "비밀번호",
+        "كلمة المرور",
     ] {
-        for event in [
-            click(),
-            text("x"),
-            chord(ENTER),
-            chord(CTRL_L),
-            InputEvent::DoubleClick(Button::Left),
-        ] {
-            assert_eq!(input_risk(&event, &el(role, name)), Manual, "{role} {name}");
+        for event in [click(), text("x"), chord(&[30])] {
+            assert_eq!(input_risk(&event, &el("entry", name)), Reversible, "{name}");
         }
     }
-    // Leaving or moving past a secret field types nothing into it.
-    for codes in [&[1u32][..], &[15], &[42, 15], &[108]] {
-        assert_eq!(
-            input_risk(&chord(codes), &el("password text", "")),
-            Reversible
-        );
+}
+
+#[test]
+fn typing_into_a_hidden_field_asks_and_touching_it_does_not() {
+    let hidden = el("password text", "");
+    let replace = InputEvent::Element(ElementOp::Replace(Text {
+        text: "x".into(),
+        sensitive: false,
+    }));
+    // A letter, Shift+letter, a digit, AltGr+digit, the keypad, Space, and pasting.
+    let typing = [
+        text("hunter2"),
+        replace,
+        chord(&[30]),
+        chord(&[42, 30]),
+        chord(&[2]),
+        chord(&[100, 3]),
+        chord(&[79]),
+        chord(SPACE),
+        chord(&[29, 47]),
+        chord(&[42, 110]),
+        InputEvent::Hold(vec![30]),
+    ];
+    for event in &typing {
+        assert_eq!(input_risk(event, &hidden), Irreversible, "{event:?}");
     }
-    // Looking is fine; it is touching the field that is handed back.
-    assert_eq!(
-        input_risk(
-            &InputEvent::Scroll { dx: 0, dy: 1 },
-            &el("password text", "")
-        ),
-        Reversible
-    );
+    for event in [
+        click(),
+        InputEvent::DoubleClick(Button::Left),
+        InputEvent::Move { x: 1., y: 1. },
+        InputEvent::Scroll { dx: 0, dy: 1 },
+        chord(ENTER),
+        chord(CTRL_L),
+        chord(&[29, 30]),
+        chord(&[1]),
+        chord(&[15]),
+        chord(&[14]),
+        chord(&[111]),
+    ] {
+        assert_eq!(input_risk(&event, &hidden), Reversible, "{event:?}");
+    }
 }
 
 #[test]
@@ -475,9 +496,9 @@ fn setting_an_element_is_judged_like_typing_or_clicking_it() {
         &[(
             "secret",
             on(ElementOp::Replace(word("x"))),
-            el("entry", "Password"),
+            el("password text", ""),
         )],
-        Risk::Manual,
+        Risk::Irreversible,
     );
     check(
         &[(
@@ -763,23 +784,8 @@ fn every_language_table_has_every_category() {
     );
     for lang in shipped {
         for key in [
-            "send",
-            "post",
-            "delete",
-            "buy",
-            "pay",
-            "submit",
-            "confirm",
-            "transfer",
-            "install",
-            "run",
-            "discard",
-            "message",
-            "credential",
-            "payment",
-            "navigate",
-            "cancel",
-            "dismiss",
+            "send", "post", "delete", "buy", "pay", "submit", "confirm", "transfer", "install",
+            "run", "discard", "message", "navigate", "cancel", "dismiss",
         ] {
             assert!(!words::entries(lang, key).is_empty(), "{lang} {key}");
         }
@@ -797,15 +803,6 @@ fn every_table_entry_is_recognised_by_the_policy() {
                 assert_eq!(
                     input_risk(&click(), &el("push button", word)),
                     Irreversible,
-                    "{lang} {key} {word}"
-                );
-            }
-        }
-        for key in ["credential", "payment"] {
-            for word in words::entries(lang, key) {
-                assert_eq!(
-                    input_risk(&click(), &el("entry", word)),
-                    Manual,
                     "{lang} {key} {word}"
                 );
             }
@@ -911,38 +908,6 @@ fn sending_is_recognised_in_other_languages() {
     }
     assert!(!sending(&el("push button", "Annuler")));
     assert!(!sending(&el("push button", "Suivant")));
-}
-
-#[test]
-fn password_and_payment_fields_are_handed_back_in_other_languages() {
-    for (name, locale) in [
-        ("Mot de passe", "fr_FR.UTF-8"),
-        ("Passwort", "de_DE"),
-        ("Contraseña", "es_ES"),
-        ("Senha", "pt_BR"),
-        ("Пароль", "ru_RU"),
-        ("Şifre", "tr_TR"),
-        ("密码", "zh_CN"),
-        ("パスワード", "ja_JP"),
-        ("पासवर्ड", "hi_IN"),
-        ("كلمة المرور", "ar_EG"),
-        ("رقم البطاقة", "ar_EG"),
-        ("비밀번호", "ko_KR"),
-        ("카드번호", "ko_KR"),
-        ("סיסמה", "he_IL"),
-        ("หมายเลขบัตร", "th_TH"),
-        ("شماره کارت", "fa_IR"),
-        ("Numéro de carte", "fr"),
-        ("Kartennummer", "de"),
-        ("Número de tarjeta", "es"),
-        ("Номер карты", "ru"),
-    ] {
-        assert_eq!(
-            input_risk(&text("x"), &rich("entry", name, locale, Default::default())),
-            Manual,
-            "{name}"
-        );
-    }
 }
 
 #[test]
@@ -1150,10 +1115,4 @@ fn typed_spaces_press_what_the_space_key_presses() {
         ],
         Reversible,
     );
-}
-
-#[test]
-fn otp_is_a_word_not_letters_inside_one() {
-    check(&[("path", text("x"), el("entry", "RootPath"))], Reversible);
-    check(&[("code", text("1"), el("entry", "Enter OTP"))], Manual);
 }

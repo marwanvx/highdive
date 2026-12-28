@@ -80,7 +80,7 @@ Stop ends the task but cannot undo what was already done. Typing on the keyboard
 
 Say or type "pause" to pause. **Carry on** (shown for a minute), or saying or typing "continue", resumes with a fresh look at the window.
 
-Highdive also pauses by itself when a task stops making progress, and when it reaches a password or payment field: fill it in yourself, then say "continue".
+Highdive also pauses by itself when a task stops making progress. It does not stop at password or card fields: give it what to type, or it asks you (see [Safety](SAFETY.md#passwords)).
 
 ## Voice
 

@@ -16,8 +16,8 @@ Choose it in **Settings → AI provider and key**. Codex goes through the signed
 - with more than one screen, their number and sizes and which one holds the pictured window;
 - where your Documents and Downloads folders are, with your home folder written as `~` (a folder whose path holds your account name elsewhere is left out);
 - images of the focused window, control labels and text read from the screen;
-- the kind and name of the field you are in when you ask, never for a password or payment field;
-- the text you have selected there when you ask, at most 1,000 characters, never from a password or payment field;
+- the kind and name of the field you are in when you ask, never for a hidden password field;
+- the text you have selected there when you ask, at most 1,000 characters, never from a hidden password field;
 - tool results, and the model's notes of facts it found;
 - the names of installed and running apps (not the titles of other windows);
 - clipboard text, if a read is allowed;
@@ -44,9 +44,9 @@ Off by default. While a session is open (from the mic button until it ends), eve
 
 A frame shows the focused window, with the menus and drop-downs its app opened. Everything else is blacked out. This is filtering, not a guarantee:
 
-- On GNOME, password fields and notifications are masked where accessibility reports them. **If the password-field scan times out (after one longer retry), or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider without password masks.** After a timeout the next tool result says the check was skipped. A password field that is found but cannot be masked blocks the frame. A password field, or a notification only accessibility reports, that appears or moves between the scan and the picture is not masked.
+- On GNOME, password fields and notifications are masked where accessibility reports them, as far as a search of at most half a second finds them. **If that search fails or takes longer, or the app exposes no accessibility information or its window cannot be matched, the screenshot still goes to the provider, with only the masks found by then.** A password field normally shows dots. After a failed or slow search the next tool result says it did not finish. A password field, or a notification only accessibility reports, that appears or moves between the scan and the picture is not masked.
 - On native X11 **password fields are not masked**.
-- On Windows, password fields that the app reports are masked, and no picture is taken if the search for them does not end within 5 s. A field in an app that does not report it is not masked, nor one on a very long web page that has only just opened, until the browser reports it. Windows of other programs that cover the focused one are blacked out, but what a click-through overlay draws is in the picture, and notifications have not been checked.
+- On Windows, password fields that the app reports are masked, as far as a search of at most half a second (one second if UI Automation hangs) finds them. **If that search fails or takes longer, the screenshot still goes to the provider without these masks**, and the next tool result says the search did not finish. A field in an app that does not report it is not masked, nor one on a very long web page that has only just opened, until the browser reports it. Windows of other programs that cover the focused one are blacked out, but what a click-through overlay draws is in the picture, and notifications have not been checked.
 - Private text in ordinary fields and documents is visible.
 
 The setting **See buttons and text in apps** makes more apps share the names of their controls and their text, and report their password fields. It turns on your desktop's accessibility support, which other programs of your account can use too. A new install on Linux turns it on; the switch in Settings turns it off.

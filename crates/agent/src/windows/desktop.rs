@@ -19,7 +19,7 @@ use highdive_desktop::{
     adapters::{HeldButton, Input},
     blocked::Block,
     capture::{
-        filter::{ModelFrame, Rect, Scene, denied},
+        filter::{ModelFrame, Rect, Scene},
         stack::Unseen,
     },
     coords::{Layout, Limit, ModelPoint},
@@ -69,23 +69,20 @@ impl Camera {
     }
 }
 
-/// Where the password fields are. A search that fails twice gives no picture; where UI Automation
-/// cannot be had at all, a task works from the picture, as on Linux.
-async fn passwords(values: &mut Values, window: u64) -> io::Result<Vec<Rect>> {
+/// Where the password fields are, as far as they were found in time. A slow or failed search never
+/// costs the picture: a password field shows dots anyway.
+async fn passwords(values: &mut Values, window: u64) -> Vec<Rect> {
     let started = Instant::now();
-    let found = match values.passwords(window).await {
-        Err(_) => values.passwords(window).await,
-        found => found,
-    };
-    let found = match found {
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => {
-            capture_stats::record("mask_unknown", Duration::ZERO);
-            Vec::new()
+    let found = values.passwords(window).await.unwrap_or_else(|why| {
+        capture_stats::record("mask_unknown", Duration::ZERO);
+        // Unsupported: UI Automation cannot be had at all, and a task works from the picture.
+        if why.kind() != io::ErrorKind::Unsupported {
+            capture_stats::unverified("the password-field scan");
         }
-        found => found?,
-    };
+        Vec::new()
+    });
     capture_stats::record("password_scan", started.elapsed());
-    Ok(found)
+    found
 }
 
 pub(crate) struct WindowsDesktop {
@@ -134,9 +131,7 @@ impl WindowsDesktop {
     }
 
     fn front(&self) -> io::Result<u64> {
-        self.win32
-            .focused()
-            .ok_or_else(|| Unseen::NoWindow.into())
+        self.win32.focused().ok_or_else(|| Unseen::NoWindow.into())
     }
 
     async fn scene(&self) -> io::Result<Scene> {
@@ -206,12 +201,9 @@ impl WindowsDesktop {
                         return Err(io::ErrorKind::Interrupted.into());
                     }
                     if !local && after {
-                        if fields.is_none() {
-                            let failed = || denied("password_scan");
-                            let found = searched.recv().map_err(|_| failed())?;
-                            fields = Some(found.map_err(|_| failed())?);
-                        }
-                        scene.passwords.extend(fields.iter().flatten());
+                        let found =
+                            fields.get_or_insert_with(|| searched.recv().unwrap_or_default());
+                        scene.passwords.extend(found.iter());
                     }
                     scene.marks.clone_from(&marks);
                     if local {

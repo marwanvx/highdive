@@ -4,7 +4,6 @@ Highdive judges every effect before it runs, whichever model proposed it. The ou
 
 - **Run**: no question.
 - **Ask**: the bar shows the action and waits for your answer.
-- **Hand back**: the task pauses and you do that part yourself.
 - **Refuse**: it never runs.
 
 ## Approvals
@@ -12,7 +11,7 @@ Highdive judges every effect before it runs, whichever model proposed it. The ou
 **Settings → Ask before risky actions** has two modes. A change applies to the next task.
 
 - **On** (the default, `approvals = "dangerous"`).
-- **Off, full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Hand-backs and refusals still apply.
+- **Off, full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Refusals still apply.
 
 To approve, click **Allow** or type **yes** in the bar (or answer `y` in `highdive ask`). A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. Any other text typed at a prompt also means no and goes to the task as your correction.
 
@@ -41,7 +40,7 @@ An approval covers one action on the window and control it was asked about. If e
 | `script`: list and read; create, append, copy or move to a free name | Run | Run |
 | `script`: overwrite or delete (one question covers all files of one call) | Ask | Run, shown |
 | `script`: read or write a path with a hidden (dot) name; write a program, script, desktop entry or installer | Ask | Run, shown |
-| Click, typing or keys in a password, PIN, one-time-code or payment-card field | Hand back | Hand back |
+| Type or paste into a field the system marks as a hidden password | Ask | Run, shown without the text |
 | Typing or keys into a terminal | Ask | Run, shown |
 | Windows: typing or keys into the Start menu or search, the Run box or an address bar, which run what is typed | Ask | Run, shown |
 | The launcher keys Alt+F2 and Alt+Space, and on Windows also Win+R and Win+X | Refuse | Refuse |
@@ -57,7 +56,7 @@ A drag always runs, including a drop on the trash. Executable bits, `#!` headers
 
 A click, Enter or Space on a control is judged by what the desktop's accessibility tree and the window report. No app or task needs to be known. Few kinds of window are judged: terminals, on Windows the places that run what is typed, and, for Enter, a title naming a checkout, payment or chat.
 
-**Structure, in any language.** A password field is handed back. These buttons ask, unless the label is a known dismissal such as cancel, close or later:
+**Structure, in any language.** These buttons ask, unless the label is a known dismissal such as cancel, close or later:
 
 - a button the toolkit marks destructive;
 - a button of an alert;
@@ -75,13 +74,20 @@ In a dialog that warns that changes will be lost, every button asks except cance
 
 A control that cannot be identified does not otherwise ask by itself.
 
+## Passwords
+
+Highdive has no word list for passwords or cards, and a field's name does not matter: it knows a password only if you gave it one. The model is told never to make up a password or card number, and to ask you when one is needed.
+
+Only the system's own mark for a hidden field counts. Typing or pasting there asks once; clicking or focusing it does not. Its content is never read for the model or logged, and what is typed there goes by keys, never through the clipboard, and is not written out in the bar or a log. A password you put in your request goes to your provider with the request.
+
+Before a picture, Highdive looks for hidden fields to mask them, for at most half a second. **A search that fails or takes longer does not hold the picture back:** the masks found by then are kept, and the next tool result says the search did not finish. An unmasked password field normally shows dots. A field that is showing its password is not marked as hidden by every app, and is then in the picture like any other text.
+
 ## Known gaps
 
 - Only control labels are checked, not the text being typed. A prompt does not show hidden recipients or form contents.
 - Word tables are short. A button whose label they miss is treated as ordinary unless the structure rules above catch it.
-- Some apps expose little or no structure: Chromium and Electron without accessibility, confined Flatpak or Snap apps, canvas-drawn interfaces, games. Then control labels cannot be checked and **password and card fields are not handed back**. The window title, dialog message, terminal app list, Delete and Ctrl+Enter rules remain.
+- Some apps expose little or no structure: Chromium and Electron without accessibility, confined Flatpak or Snap apps, canvas-drawn interfaces, games. Then control labels cannot be checked and **a password field is not known as one**: typing there does not ask. The window title, dialog message, terminal app list, Delete and Ctrl+Enter rules remain.
 - A message box with no name, in a window whose title names no message or chat, is not recognised: **Enter there sends without a question.**
-- A password or card field in a language without a word table is recognised only if the toolkit marks it as a password. Korean, Hebrew, Thai and Persian have password and card words only.
 - A terminal is recognised by its accessibility role, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised, and typing there does not ask.
 - On Windows a terminal is recognised by its window class or package, by a list of program names, and inside another program only when it is built on xterm.js, as VS Code's is. A terminal a program draws itself is not recognised. If accessibility reports no control, an xterm.js one is not recognised either.
 - On Windows, double Escape does nothing while an administrator window is in front, because Windows hides the keys from ordinary programs. Highdive sends no input there; the Stop button still works.

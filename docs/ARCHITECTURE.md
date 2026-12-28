@@ -46,7 +46,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 3. Anything else, "scroll down" and "volume up" included, goes to the daemon. With no provider chosen, the task ends there and nothing is sent.
 4. The worker prepares the engine and the desktop backend, and reuses them for later requests while the settings match.
 5. The engine sends the request with a filtered picture of the focused window. The model replies with tool calls.
-6. Each call is parsed against a fixed schema. Each effect goes through the executor, which refuses it, hands it to the user, asks for approval or dispatches it.
+6. Each call is parsed against a fixed schema. Each effect goes through the executor, which refuses it, asks for approval or dispatches it.
 7. A fresh view goes back to the model until it finishes, asks a question, pauses or is stopped.
 
 ## Invariants

@@ -1,6 +1,6 @@
 //! How risky one input is, given what it lands on. Typing and clicking within an attended task are
 //! reversible; an input that commits (send, delete, pay, ...) needs a confirmation bound to what it
-//! lands on, and credential or payment fields are handed back to the user. What an input lands on
+//! lands on, and so does typing into a field the system marks as hidden. What an input lands on
 //! is trusted metadata from the accessibility tree or window manager, never page text the model read.
 use crate::action::{Button, ElementOp, InputEvent, Risk};
 use words::Langs;
@@ -177,45 +177,6 @@ const DISCARD: &[&str] = &[
     "lose your changes",
     "will be lost",
 ];
-/// English, then the caseless scripts with no table yet: Korean, Hebrew, Thai, Persian.
-const CREDENTIAL: &[&str] = &[
-    "password",
-    "passcode",
-    "passphrase",
-    "one-time",
-    "비밀번호",
-    "인증번호",
-    "סיסמה",
-    "סיסמא",
-    "קוד אימות",
-    "รหัสผ่าน",
-    "รหัสยืนยัน",
-    "رمز عبور",
-    "گذرواژه",
-    "کلمه عبور",
-];
-const PAYMENT: &[&str] = &[
-    "카드 번호",
-    "카드번호",
-    "신용카드",
-    "유효기간",
-    "מספר כרטיס",
-    "כרטיס אשראי",
-    "หมายเลขบัตร",
-    "บัตรเครดิต",
-    "شماره کارت",
-    "تاریخ انقضا",
-    "card number",
-    "credit card",
-    "debit card",
-    "cvv",
-    "cvc",
-    "security code",
-    "expiry",
-    "expiration",
-    "iban",
-];
-
 fn editable(e: &Element) -> bool {
     let role = e.role.to_ascii_lowercase();
     role == "text"
@@ -380,19 +341,27 @@ fn discarding(ctx: &Context, langs: &Langs) -> bool {
     })
 }
 
-fn manual_field(ctx: &Context) -> bool {
-    ctx.element.as_ref().is_some_and(private_field)
-}
-
-/// A password, credential or payment field: the user fills it in, and nothing about it is read for the model.
+/// A field the system itself marks as hidden: its content is never read for the model or logged.
 pub fn private_field(e: &Element) -> bool {
     e.role.to_ascii_lowercase().contains("password")
-        || (editable(e)
-            && (has_phrase(&e.name, CREDENTIAL)
-                || has_phrase(&e.name, PAYMENT)
-                || words::contains(&e.name, "credential")
-                || words::contains(&e.name, "payment")
-                || has_word(&e.name, &["pin", "otp"])))
+}
+
+/// Whether this puts something into the field that has the keyboard: text, a paste, or a key that
+/// prints. Moving, selecting and Enter do not.
+fn types(event: &InputEvent) -> bool {
+    match event {
+        InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_)) => true,
+        InputEvent::Chord(codes) | InputEvent::Hold(codes) => {
+            codes.split_last().is_some_and(|(key, mods)| {
+                // Evdev: the keys that print, on any layout and the keypad. Shift and AltGr only
+                // pick the character; Ctrl+V and Shift+Insert paste.
+                matches!(key, 2..=13 | 16..=27 | 30..=41 | 43..=53 | 55 | 57 | 71..=83 | 86 | 98)
+                    && mods.iter().all(|m| matches!(m, 42 | 54 | 100))
+                    || matches!((mods, key), ([29 | 97], 47) | ([42 | 54], 110))
+            })
+        }
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -435,7 +404,7 @@ fn key_risk(k: Key, ctx: &Context, langs: &Langs) -> Risk {
     if hit { Irreversible } else { Reversible }
 }
 
-/// Escape, Tab and cursor keys type nothing into a secret field, so they never hand back.
+/// Escape, Tab and cursor keys: they only move about.
 /// Evdev: Esc 1, Tab 15, Home 102, Up 103, PgUp 104, Left 105, Right 106, End 107, Down 108, PgDn 109.
 fn navigation(codes: &[u32]) -> bool {
     matches!(codes.split_last(), Some((1 | 15 | 102..=109, mods)) if mods.iter().all(|m| matches!(m, 42 | 54)))
@@ -497,14 +466,6 @@ pub fn input_risk(event: &InputEvent, ctx: &Context) -> Risk {
 fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     use InputEvent::*;
     let langs = Langs::of(ctx.element.as_ref().map_or("", |e| e.locale.as_str()));
-    if matches!(
-        event,
-        Element(_) | Click(_) | DoubleClick(_) | Text(_) | Chord(_) | Hold(_)
-    ) && !matches!(event, Chord(codes) | Hold(codes) if navigation(codes))
-        && manual_field(ctx)
-    {
-        return Risk::Manual;
-    }
     let runs_typed = windows && ctx.window.as_ref().is_some_and(win::launcher_window)
         || match &ctx.element {
             Some(element) => element.structure.runs_typed,
@@ -523,6 +484,10 @@ fn risk_on(event: &InputEvent, ctx: &Context, windows: bool) -> Risk {
     }
     if matches!(event, Chord(codes) | Hold(codes) if launcher(codes, ctx, windows)) {
         return Risk::Forbidden;
+    }
+    // What goes into a hidden field is a secret, so it is asked about once.
+    if ctx.element.as_ref().is_some_and(private_field) && types(event) {
+        return Risk::Irreversible;
     }
     match event {
         Move { .. } | Scroll { .. } | Drag { .. } => Risk::Reversible,

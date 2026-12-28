@@ -12,10 +12,7 @@ use ::windows::{
     },
     core::PWSTR,
 };
-use highdive_core::{
-    action::Context,
-    risk::{self, in_terminal},
-};
+use highdive_core::{action::Context, risk::in_terminal};
 use std::ops::Range;
 
 /// Longer texts are read this far.
@@ -321,18 +318,11 @@ pub(super) fn selected(s: &mut Session, window: u64) -> io::Result<Option<(Strin
             unsafe { element.GetCachedPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) };
         let Ok(pattern) = pattern else { continue };
         let found = selection_of(&pattern).map_err(failed)?;
-        let field = field(element);
         if let Some((ranges, more)) = found {
-            let private = field
-                && risk::private_field(&action::Element {
-                    role: "textbox".into(),
-                    name: name(element),
-                    ..Default::default()
-                });
-            return Ok((!private && !ranges.is_empty()).then(|| (ranges.join("\n"), more)));
+            return Ok((!ranges.is_empty()).then(|| (ranges.join("\n"), more)));
         }
         // A field with nothing selected: what is around it is not looked at.
-        if field {
+        if field(element) {
             break;
         }
     }

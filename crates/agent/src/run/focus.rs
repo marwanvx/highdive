@@ -68,7 +68,7 @@ fn selection_line(selected: &str, more: bool) -> Option<String> {
     Some(format!("\nSelected text on the screen: {shown:?}{cut}."))
 }
 
-/// Nothing about a field that is the user's to fill in, and nothing for a whole document: its title
+/// Nothing about a hidden field, and nothing for a whole document: its title
 /// is in the picture.
 fn focus_line(control: &Element) -> Option<String> {
     if risk::private_field(control) || control.role == "document" {
@@ -145,14 +145,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn nothing_is_said_about_a_field_that_is_the_users_alone() {
-        for (role, name) in [
-            ("password text", ""),
-            ("textbox", "Password"),
-            ("textbox", "Card number"),
-            ("textbox", "PIN"),
-            ("document", "Inbox"),
-        ] {
+    async fn nothing_is_said_about_a_hidden_field() {
+        for (role, name) in [("password text", ""), ("document", "Inbox")] {
             let selected = |s: &Shared| {
                 // A page's selection does go with it: the document only has no line of its own.
                 if role != "document" {

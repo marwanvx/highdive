@@ -310,11 +310,9 @@ impl SceneSource for Gnome {
         let started = Instant::now();
         match self.bus.get(atspi::connect).await {
             Some(bus) => {
-                let masked = accessibility::protect(&mut scene, &bus, &top).await;
-                if masked.is_err() {
+                if !accessibility::protect(&mut scene, &bus, &top).await {
                     self.bus.forget();
                 }
-                masked?;
             }
             None => highdive_core::capture_stats::record("mask_unknown", Duration::ZERO),
         }

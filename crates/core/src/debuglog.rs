@@ -248,7 +248,6 @@ fn category(message: &str) -> &'static str {
     [
         ("not approve", "not_approved"),
         ("safety policy", "policy"),
-        ("for the user to do", "handed_back"),
         ("action limit", "action_limit"),
         ("skipped", "skipped"),
         ("bad arguments", "invalid_arguments"),
@@ -270,7 +269,6 @@ fn category(message: &str) -> &'static str {
         ("covered", "covered"),
         ("mask_", "password_mask"),
         ("changed_", "screen_changed"),
-        ("password_scan", "password_mask"),
         ("stream_closed", "stream_closed"),
         ("unavailable", "capture_unavailable"),
         ("stopped", "stopped"),
@@ -512,7 +510,10 @@ mod tests {
             true,
             "Launch sent for Secret. It has not taken focus; the focused window is x.",
         );
-        assert!(unfocused.contains(r#""note":"focus_unconfirmed""#), "{unfocused}");
+        assert!(
+            unfocused.contains(r#""note":"focus_unconfirmed""#),
+            "{unfocused}"
+        );
         assert!(!unfocused.contains("Secret"));
         assert!(!line(true, "focus confirmed").contains("note"));
     }

@@ -505,7 +505,7 @@ async fn the_control_with_the_keyboard_is_named_and_a_password_field_gives_nothi
 }
 
 #[tokio::test]
-async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_field_of_the_users() {
+async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_password_field() {
     let read = async |nodes: &[(&'static str, Node)]| {
         let bus = bus(nodes, None).await;
         user::selected_in(&bus, APP, "/win").await
@@ -521,9 +521,6 @@ async fn the_selection_is_read_where_the_keyboard_is_and_never_from_a_field_of_t
     let mut password = typed.clone();
     password.role = 40;
     assert_eq!(read(&[window(&["/pw"]), ("/pw", password)]).await, None);
-    let mut card = typed.clone();
-    card.name = "Card number";
-    assert_eq!(read(&[window(&["/card"]), ("/card", card)]).await, None);
     let mut unfocused = typed.clone();
     unfocused.states = SHOWN;
     assert_eq!(read(&[window(&["/to"]), ("/to", unfocused)]).await, None);

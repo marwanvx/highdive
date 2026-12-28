@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Highdive no longer stops at a field because it is named like a password or a card: it fills in what you gave it and asks when it lacks it. Typing into a field your system marks as a hidden password asks first; **Full access** skips the question.
+- A slow or failed search for password fields no longer costs the screenshot: after half a second the picture goes without the masks not found yet, and the assistant is told.
 - On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.
 - A typed request no longer starts blind because Highdive still had the keyboard when it first looked at the screen.
 - **Stop** now closes a paused task instead of leaving the bar stuck on **Carry on**.

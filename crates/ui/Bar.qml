@@ -561,7 +561,7 @@ Window {
                 said.say(text, false, true)
             } else if (state === "paused") {
                 bar.reset("Paused")
-                // It may say what only the user can do, such as filling in a password.
+                // It may say what only the user can do, such as saying continue.
                 said.say(text, false, true)
                 pauseTimer.restart()
             } else if (state === "stopped") {

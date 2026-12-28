@@ -250,21 +250,13 @@ fn a_character_no_single_key_makes_is_typed() {
 }
 
 #[test]
-fn a_password_field_is_handed_back_before_anything_is_set() {
-    for (name, args) in [
-        ("type_text", REPLACE),
-        ("set_value", r#"{"element":"1","number":5}"#),
-    ] {
-        let how = Operability {
-            number: true,
-            ..replaceable()
-        };
-        let (mut t, s) = offering(true, how, vec![reachable("textbox", "Secret", 100)]);
-        *s.context.lock().unwrap() = context("password text", "Secret");
-        let r = run(&mut t, name, args);
-        assert!(!r.ok && r.text.contains("for the user to do"), "{}", r.text);
-        assert!(sets(&s).is_empty() && sent(&s).is_empty());
-    }
+fn replacing_a_hidden_field_asks_before_anything_is_set() {
+    let items = vec![reachable("textbox", "Secret", 100)];
+    let (mut t, s) = offering(false, replaceable(), items);
+    *s.context.lock().unwrap() = context("password text", "Secret");
+    let r = run(&mut t, "type_text", REPLACE);
+    assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
+    assert!(sets(&s).is_empty() && sent(&s).is_empty());
 }
 
 #[test]
