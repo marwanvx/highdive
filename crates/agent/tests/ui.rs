@@ -2903,6 +2903,46 @@ fn status(ui: &mut Ui, state: &str, text: &str) {
     });
 }
 
+/// How far the bar's own black body reaches is all the agent's picture depends on.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn playful_words_fill_the_wait_without_moving_the_bar() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(1200);
+    let light = reach(&c, bar);
+    let shot = |name: &str| {
+        let g = geometry(&c, bar);
+        shoot(&c, root, (g.0 - 40, g.1 - 10, g.2 + 80, g.3 + 20), name);
+    };
+    shot("musing-0-light");
+    pause(2300);
+    let words = reach(&c, bar);
+    assert!(
+        words > light + 60,
+        "no words after two seconds: {light} {words}"
+    );
+    shot("musing-1");
+    for n in 2..5 {
+        pause(5000);
+        assert!(
+            reach(&c, bar).abs_diff(words) <= 2,
+            "new words moved the bar"
+        );
+        shot(&format!("musing-{n}"));
+    }
+    status(&mut ui, "working", r#"open_app {"name":"Discord"}"#);
+    pause(900);
+    shot("musing-5-step");
+    status(&mut ui, "stopped", "");
+    pause(900);
+    status(&mut ui, "working", "click {}");
+    pause(900);
+    assert!(reach(&c, bar) + 40 < words, "words of the last task stayed");
+}
+
 const LONG: &str = "no, not that one: open the spreadsheet with last month's numbers, fix the total in the third column, then save it and send it to Sam";
 
 #[test]
@@ -2912,7 +2952,8 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
     let (c, root, _, _) = connect();
     status(&mut ui, "working", "click {}");
     let bar = until("the bar", || window(&c, root, "Highdive"));
-    pause(900);
+    // With no step to tell, its playful words come after two seconds.
+    pause(3000);
     let width = |c: &RustConnection| geometry(c, bar).2;
     let busy = width(&c);
     // A correction is confirmed inside the bar as it is.

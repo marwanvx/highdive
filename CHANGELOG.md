@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- While Highdive works and has no step to show, the bar says something playful that changes now and then, such as "Diving in…", instead of only its light.
+
 ## [0.2.4] - 2026-12-28
 
 - On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.

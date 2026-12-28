@@ -16,6 +16,9 @@ Item {
     // What it does now, if there is something to tell, and what kind of work it is: act open read click type scroll.
     property string step
     property string doing: "act"
+    // Shown while it works and has no step to tell: one of labels.musings, changed now and then.
+    property string musing
+    readonly property bool mused: musing !== "" && label.own === ""
     property list<string> milestones: []
     property int current: 0
     property bool queued: false
@@ -91,7 +94,7 @@ Item {
     function wide(tooled) {
         return Math.min(most, phase === "Waiting" ? 420
             : phase === "Speaking" ? tall
-            : label.own === "" ? tall + (tooled ? tools.length * 34 : 0)
+            : label.own === "" ? tall + (mused ? musings.width + 24 : 0) + (tooled ? tools.length * 34 : 0)
             : Math.min(working ? 400 : most, unnoted.implicitWidth + tall + 24) + (offered ? carry.implicitWidth + 4 : 0)
                 + (tooled ? tools.length * 34 : 0))
     }
@@ -121,6 +124,31 @@ Item {
         hinting.stop()
         hinted = null
         hint = ""
+    }
+    // As wide as its longest words: a bar that changes its size makes the agent look at the screen again.
+    Column {
+        id: musings
+        visible: false
+        Repeater {
+            model: pill.labels.musings ?? []
+            Text {
+                required property string modelData
+                text: modelData
+                textFormat: Text.PlainText
+                font { pixelSize: label.size; weight: Font.Medium; letterSpacing: -0.1 }
+            }
+        }
+    }
+    onWorkingChanged: if (!working) musing = ""
+    Timer {
+        // A short task ends without any.
+        interval: pill.musing === "" ? 2000 : 5000
+        repeat: true
+        running: pill.working && label.own === ""
+        onTriggered: {
+            const others = (pill.labels.musings ?? []).filter(words => words !== pill.musing)
+            if (others.length > 0) pill.musing = others[Math.floor(Math.random() * others.length)]
+        }
     }
     Timer { id: hinting; property string words; interval: 500; onTriggered: pill.hint = words }
     Component.onCompleted: fit()
@@ -432,7 +460,7 @@ Item {
                     : pill.tooled ? pill.tools.length * 34 + 14
                     : 16))
                 // Only its first line, so that a long message with line breaks still fits.
-                text: noted ? pill.note.replace(/\s+/g, " ").slice(0, 200) : own
+                text: noted ? pill.note.replace(/\s+/g, " ").slice(0, 200) : pill.mused ? pill.musing : own
                 color: pill.contrast || pill.phase !== "Idle" || pill.note !== "" ? "#ffffff" : "#b6bdca"
                 shimmer: pill.working && !noted && !pill.reduced
                 plain: pill.plain

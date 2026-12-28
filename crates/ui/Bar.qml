@@ -167,6 +167,12 @@ Window {
         listening: qsTr("Listening"), thinking: qsTr("Thinking…"), paused: qsTr("Paused"),
         error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partly done"),
         held: qsTr("Waiting for you"),
+        // For the moments with no step to tell.
+        musings: [qsTr("Diving in…"), qsTr("Boogieing…"), qsTr("Making waves…"), qsTr("Holding my breath…"),
+            qsTr("Asking the fish…"), qsTr("Dodging sharks…"), qsTr("Doggy-paddling…"), qsTr("Cannonballing…"),
+            qsTr("Bubbling…"), qsTr("Going deeper…"), qsTr("Chasing bubbles…"), qsTr("Surfing…"),
+            qsTr("Bribing a crab…"), qsTr("Moonwalking…"), qsTr("Belly-flopping…"), qsTr("Treasure hunt…"),
+            qsTr("Snorkelling…"), qsTr("Wiggling…"), qsTr("Splashing…"), qsTr("Racing a turtle…")],
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         restartAdmin: qsTr("Restart as administrator"),

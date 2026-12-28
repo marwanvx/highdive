@@ -10,7 +10,7 @@ A new install shows the Highdive logo for a moment, then opens a short setup gui
 
 The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. The buttons appear when the pointer is on the bar. While Highdive is busy, a round Stop button stands beside it and Settings is hidden.
 
-While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows only its light when there is nothing to tell. That and the reply may be the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
+While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows a few playful words, such as "Diving in…", when there is nothing to tell. That and the reply may be the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
