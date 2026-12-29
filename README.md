@@ -60,13 +60,15 @@ Change your mind while it works: "no, the other one", or "also add the weight". 
 
 ## Download
 
-**[Get the latest version](https://github.com/marwanvx/highdive/releases/latest)** and choose the file for your computer:
+Click your computer to get the newest version:
 
 | Your computer | File |
 |---|---|
-| **Windows 10 or 11** | the one that ends in `setup.exe` |
-| **Ubuntu 24.04 or later** | the one that ends in `amd64.deb` |
-| **Ubuntu on an ARM computer** | the one that ends in `arm64.deb` |
+| **[Windows 10 or 11](https://github.com/marwanvx/highdive/releases/latest/download/Highdive-windows-x64-setup.exe)** | [Highdive-windows-x64-setup.exe](https://github.com/marwanvx/highdive/releases/latest/download/Highdive-windows-x64-setup.exe) |
+| **[Ubuntu 24.04 or later](https://github.com/marwanvx/highdive/releases/latest/download/highdive_amd64.deb)** | [highdive_amd64.deb](https://github.com/marwanvx/highdive/releases/latest/download/highdive_amd64.deb) |
+| **[Ubuntu on an ARM computer](https://github.com/marwanvx/highdive/releases/latest/download/highdive_arm64.deb)** | [highdive_arm64.deb](https://github.com/marwanvx/highdive/releases/latest/download/highdive_arm64.deb) |
+
+Older versions and checksums are on the [releases page](https://github.com/marwanvx/highdive/releases).
 
 **On Windows:** open the file and follow the steps. Windows warns you first: [here is why](#windows-warns-me-is-that-normal).
 
