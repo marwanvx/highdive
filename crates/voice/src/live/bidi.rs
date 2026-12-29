@@ -1,7 +1,7 @@
 //! Gemini 4 Live over the Live API WebSocket (`BidiGenerateContent`). Fields and names are those
 //! of Google's API reference and guides.
 use super::{
-    Call, Command, Decoded, Event, Failure, Protocol, Setup, base64, gemini::token_cost,
+    Call, Command, Decoded, Event, Failed, Failure, Protocol, Setup, base64, gemini::token_cost,
     pcm_base64, pcm_from,
 };
 use serde_json::{Value, json};
@@ -249,8 +249,9 @@ impl Protocol for GeminiBidi {
         if message["goAway"].is_object() && self.handle.is_some() {
             out.push(Decoded::Reconnect);
         }
-        if let Some(code) = message["error"]["code"].as_u64() {
-            out.push(Decoded::Trouble(Failure::from_status(code as u16, "")));
+        if message["error"].is_object() {
+            let failed = Failed::from_error(&message["error"], None, Failure::Busy);
+            out.push(Decoded::Trouble(failed));
         }
         out
     }

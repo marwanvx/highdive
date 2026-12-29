@@ -139,7 +139,7 @@ fn start(opts: Opts) -> Rig {
         commands,
         events: events_in,
         // The script decides when the connection ends: by dropping `events`.
-        done: tokio::spawn(async { Err(Failure::Network) }),
+        done: tokio::spawn(async { Err(Failure::Network.into()) }),
         line: Default::default(),
     };
     Rig {

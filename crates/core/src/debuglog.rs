@@ -99,11 +99,18 @@ pub enum Entry {
     Approval {
         yes: bool,
     },
-    /// A step of a live conversation by a fixed name, with the socket's close code where one came.
+    /// A step of a live conversation by a fixed name; of a failure, its name, the maker's error
+    /// code from our list, the HTTP status or close code and the kind of message sent last.
     Live {
         what: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<u16>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last: Option<&'static str>,
     },
     TaskEnd {
         task: u64,

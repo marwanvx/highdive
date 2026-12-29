@@ -103,6 +103,7 @@ A position (`x`, `y` from 0 to 1000 on a click, hover or scroll) is on the last 
 - Gemini 4 Live cuts itself off at every message of ours that is a turn, so what needs no answer goes as video, and a result that a picture follows is scheduled silent. A dropped connection resumes with the server's handle. A turn that ends with nothing in it is asked for again, at most twice for a request and never after an action.
 - A session ends on the mic button, Stop, two quiet minutes, 30 s with no answer, the daily limit or a failure, always with one sentence.
 - The whole start, the keyring's question and the spending file included, has 45 s; then the bar says so and the microphone closes, so it cannot stay on "Connecting…" (`cli/src/live.rs`).
+- A failure's sentence ends with the maker's error code and the HTTP status or close code, such as "(too_many_requests, HTTP 429)", and the debug log adds what kind of message went last. Both hold only words from a list of ours (`CODES` in `mod.rs`) and numbers, never the server's text.
 - The wire formats follow the makers' documents and SDKs and are tested only against local servers that speak their examples (`crates/voice/tests/fixtures/live/`) and, for WebRTC, a peer on the same computer (`rtc_tests.rs`). No real session has been run with this code.
 
 ## Spoken replies

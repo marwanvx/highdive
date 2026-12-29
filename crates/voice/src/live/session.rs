@@ -1,10 +1,9 @@
 //! One conversation: the microphone goes out as it comes, the model's voice comes back, and its
 //! tool calls go to the daemon's door. The loop never waits for any of them.
-use super::{Call, Command, Event, Failure};
+use super::{Call, Command, Event, Failed, Failure};
 use crate::{FRAME_SIZE, Gate, mic::Meter};
 use highdive_core::{
     commands::Phrases,
-    debuglog::{self, Entry},
     live::Model,
     task::{EndKind, TaskEvent},
 };
@@ -102,7 +101,7 @@ pub struct Link {
     pub audio: mpsc::Sender<Vec<i16>>,
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::Receiver<Event>,
-    pub done: JoinHandle<Result<(), Failure>>,
+    pub done: JoinHandle<Result<(), Failed>>,
     pub line: Arc<Line>,
 }
 
@@ -246,7 +245,7 @@ fn samples(time: Duration) -> usize {
 }
 
 fn record(what: &'static str) {
-    debuglog::record(Entry::Live { what, code: None });
+    super::record(what, None);
 }
 
 fn clip(text: &str) -> String {
@@ -992,6 +991,7 @@ impl State {
             self.picture(Want::Video, Duration::ZERO);
         }
         if self.spoke.is_some_and(|at| now - at >= UNANSWERED) {
+            record("unanswered");
             return Some(Failure::Silent.sentence(self.link.maker));
         }
         if self.speaker.playing() || !self.runs.is_empty() {

@@ -109,6 +109,16 @@ fn tell(bus: &Bus, state: &str, text: &str, screen: bool) {
     });
 }
 
+fn record(what: &'static str) {
+    highdive_core::debuglog::record(highdive_core::debuglog::Entry::Live {
+        what,
+        why: None,
+        error: None,
+        code: None,
+        last: None,
+    });
+}
+
 /// What a talk tells the bar.
 type Tell = Arc<dyn Fn(&str, &str, bool) + Send + Sync>;
 
@@ -181,10 +191,7 @@ fn begin<M: Send + 'static>(
         // Also given up if the talk's thread died without a word.
         if start.recv_timeout(limit).is_err() && !ended.swap(true, Ordering::SeqCst) {
             late.store(true, Ordering::SeqCst);
-            highdive_core::debuglog::record(highdive_core::debuglog::Entry::Live {
-                what: "start_timeout",
-                code: None,
-            });
+            record("start_timeout");
             slot.lock().unwrap().take();
             tell("ended", TOO_LONG, false);
         }
@@ -215,6 +222,7 @@ fn talk(
     let daemon = highdive_core::control_path()?;
     // The keyring may ask for a password, so this is not on the control thread.
     let key = key(model)?;
+    record("key_read");
     let runtime = runtime()?;
     if held.over() {
         return Ok(());

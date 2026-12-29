@@ -2,11 +2,10 @@
 //! Every wait has a limit, nothing but audio is ever sent twice or queued without bound, and pictures
 //! never stand in the voice's way: one waits at most, and the next goes when the last has arrived.
 use super::{
-    Command, Decoded, Event, Failure, Protocol,
+    Command, Decoded, Event, Failed, Failure, Protocol, record,
     session::{Line, Link},
 };
 use futures_util::{SinkExt, StreamExt};
-use highdive_core::debuglog::{self, Entry};
 use serde_json::Value;
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -69,15 +68,22 @@ fn can_wait(command: &Command) -> bool {
     )
 }
 
-fn record(what: &'static str, code: Option<u16>) {
-    debuglog::record(Entry::Live { what, code });
-}
-
 enum Left {
     Done,
     /// The connection went; try again if the maker allows.
-    Lost(Failure),
-    Failed(Failure),
+    Lost(Failed),
+    Failed(Failed),
+}
+
+/// What kind of message a command is, for the debug log.
+fn kind(command: &Command) -> &'static str {
+    match command {
+        Command::Picture(_) | Command::Show { silent: true, .. } => "video",
+        Command::Show { .. } => "turn",
+        Command::Result { .. } => "tool_result",
+        Command::News { .. } => "news",
+        Command::End => "end",
+    }
 }
 
 pub struct Wire {
@@ -86,6 +92,8 @@ pub struct Wire {
     pub commands: mpsc::UnboundedReceiver<Command>,
     pub events: mpsc::Sender<Event>,
     pub line: Arc<Line>,
+    /// The kind of message that went last.
+    pub last: &'static str,
 }
 
 /// Connect in the background. Audio sent before the model is ready waits, ten seconds at most,
@@ -115,6 +123,7 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
                 commands: told,
                 events,
                 line,
+                last: "",
             },
         )),
     }
@@ -122,7 +131,7 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
 
 /// Open a session, wait for its start, and end it at once: the check before first use. Gives what
 /// the maker says that cost.
-pub async fn check(protocol: Box<dyn Protocol>) -> Result<u64, Failure> {
+pub async fn check(protocol: Box<dyn Protocol>) -> Result<u64, Failed> {
     let mut link = open(protocol);
     let mut cost = 0;
     let mut ready = false;
@@ -145,12 +154,12 @@ pub async fn check(protocol: Box<dyn Protocol>) -> Result<u64, Failure> {
     match (ready, link.done.await) {
         (true, _) => Ok(cost),
         (false, Ok(Err(why))) => Err(why),
-        (false, _) => Err(Failure::Silent),
+        (false, _) => Err(Failure::Silent.into()),
     }
 }
 
 /// Runs the session until [`Command::End`] (or a dropped sender) or a failure.
-pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), Failure> {
+pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), Failed> {
     // ring, as for downloads: no C++ build. An Err means a provider is already installed.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -160,8 +169,14 @@ pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), 
         let began = Instant::now();
         match connection(&mut *protocol, &mut wire, &mut started).await {
             Left::Done => return Ok(()),
-            Left::Failed(why) => return Err(why),
-            Left::Lost(why) => {
+            Left::Failed(mut why) => {
+                why.last = Some(wire.last).filter(|last| !last.is_empty());
+                record("failed", Some(why));
+                return Err(why);
+            }
+            Left::Lost(mut why) => {
+                why.last = Some(wire.last).filter(|last| !last.is_empty());
+                record("lost", Some(why));
                 if began.elapsed() >= LASTED {
                     reconnects = 0;
                 }
@@ -179,7 +194,7 @@ pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), 
     }
 }
 
-pub(super) fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, Failure> {
+pub(super) fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, Failed> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(CONNECT))
         .http_status_as_error(false)
@@ -197,59 +212,83 @@ pub(super) fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Resul
     let text = response.body_mut().read_to_string().unwrap_or_default();
     let body: Value = serde_json::from_str(&text).unwrap_or_default();
     if status >= 300 {
-        let code = body["error"]["code"].as_str().unwrap_or_default();
-        return Err(Failure::from_status(status, code));
+        let error = &body["error"];
+        return Err(Failed::from_error(error, Some(status), Failure::Rejected));
     }
     Ok(body)
 }
 
-fn refused(error: Error) -> Failure {
+fn refused(error: Error) -> Failed {
     match error {
         Error::Http(response) => {
             let body = response.body().as_deref().unwrap_or_default();
             let body: Value = serde_json::from_slice(body).unwrap_or_default();
-            let code = body["error"]["code"].as_str().unwrap_or_default();
-            Failure::from_status(response.status().as_u16(), code)
+            let status = Some(response.status().as_u16());
+            Failed::from_error(&body["error"], status, Failure::Rejected)
         }
-        _ => Failure::Network,
+        _ => Failure::Network.into(),
     }
 }
 
-/// What a close frame says, read only for these words.
-fn closed_because(reason: &str) -> Option<Failure> {
+/// What a close frame says, read only for these words: the word of ours that stands for them, and
+/// the failure they mean, if any.
+fn closed_because(reason: &str) -> Option<(&'static str, Option<Failure>)> {
     let reason = reason.to_ascii_lowercase();
     [
-        ("api key", Failure::Key),
-        ("quota", Failure::Limit),
-        ("rate limit", Failure::Limit),
-        ("billing", Failure::Credit),
-        ("credit", Failure::Credit),
-        ("not found", Failure::Model),
+        ("api key", "api_key", Some(Failure::Key)),
+        ("quota", "quota", Some(Failure::Limit)),
+        ("rate limit", "rate_limit", Some(Failure::Limit)),
+        (
+            "too many requests",
+            "too_many_requests",
+            Some(Failure::Limit),
+        ),
+        (
+            "too_many_requests",
+            "too_many_requests",
+            Some(Failure::Limit),
+        ),
+        (
+            "resource has been exhausted",
+            "resource_exhausted",
+            Some(Failure::Limit),
+        ),
+        (
+            "resource_exhausted",
+            "resource_exhausted",
+            Some(Failure::Limit),
+        ),
+        ("billing", "billing", Some(Failure::Credit)),
+        ("credit", "credit", Some(Failure::Credit)),
+        ("not found", "not_found", Some(Failure::Model)),
+        // Seen when a session is resumed before the server has let the old connection go.
+        ("already connected", "already_connected", None),
     ]
     .into_iter()
-    .find_map(|(word, why)| reason.contains(word).then_some(why))
+    .find_map(|(words, word, why)| reason.contains(words).then_some((word, why)))
 }
 
 async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut bool) -> Left {
+    wire.last = "";
     let (url, headers) = protocol.socket();
     if let Some((address, body)) = protocol.create() {
         let headers = headers.clone();
         let made = tokio::task::spawn_blocking(move || post(&address, &headers, &body)).await;
-        match made.unwrap_or(Err(Failure::Network)) {
+        match made.unwrap_or(Err(Failure::Network.into())) {
             Ok(response) => {
                 if let Err(why) = protocol.created(&response) {
-                    return Left::Failed(why);
+                    return Left::Failed(why.into());
                 }
             }
             Err(why) => return Left::Lost(why),
         }
     }
     let Ok(mut request) = url.into_client_request() else {
-        return Left::Failed(Failure::Network);
+        return Left::Failed(Failure::Network.into());
     };
     for (name, value) in headers {
         let Ok(mut value) = HeaderValue::from_str(&value) else {
-            return Left::Failed(Failure::Key);
+            return Left::Failed(Failure::Key.into());
         };
         value.set_sensitive(true);
         request.headers_mut().insert(name, value);
@@ -258,14 +297,15 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
         Ok(Ok((socket, _))) => socket,
         Ok(Err(error)) => {
             let why = refused(error);
-            return if why == Failure::Network || why == Failure::Busy {
+            return if matches!(why.why, Failure::Network | Failure::Busy) {
                 Left::Lost(why)
             } else {
                 Left::Failed(why)
             };
         }
-        Err(_) => return Left::Lost(Failure::Network),
+        Err(_) => return Left::Lost(Failure::Network.into()),
     };
+    record("connected", None);
     // The newest picture that has not gone yet, those on their way, and when the next may go.
     let mut waiting: Option<Command> = None;
     let mut sending: Option<Sending> = None;
@@ -277,7 +317,7 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             let ahead = sending.as_ref().map_or(0, |s| s.bytes);
             match timeout(SEND + time_for(message.len() + ahead), socket.send(message)).await {
                 Ok(Ok(())) => {}
-                _ => return Left::Lost(Failure::Network),
+                _ => return Left::Lost(Failure::Network.into()),
             }
         }};
     }
@@ -294,7 +334,9 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             }
             let at = Instant::now();
             let mut bytes = 0;
+            let kind = kind(&command);
             for text in protocol.encode(&command) {
+                wire.last = kind;
                 // Base64 in the message is a third longer than the picture.
                 bytes += text.len() / 4 * 3;
                 send!(Message::Text(text.into()));
@@ -312,12 +354,14 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
         }};
     }
     for text in protocol.opening() {
+        wire.last = "setup";
         send!(Message::Text(text.into()));
     }
+    record("setup_sent", None);
     let mut ready = false;
     // What was told before the server said it started: it takes nothing until then.
     let mut early = Vec::new();
-    let mut trouble = None;
+    let mut trouble: Option<Failed> = None;
     let mut heard = Instant::now();
     let opened = Instant::now();
     let mut ping = interval(PING);
@@ -343,12 +387,18 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                     }
                     Some(Ok(Message::Close(frame))) => {
                         let code = frame.as_ref().map(|f| u16::from(f.code));
-                        record("closed", code);
-                        let why = frame.and_then(|f| closed_because(&f.reason)).or(trouble);
+                        let said = frame.and_then(|f| closed_because(&f.reason));
+                        let why = said.and_then(|(_, why)| why).or(trouble.map(|t| t.why));
+                        let failed = Failed {
+                            code: said.map(|(word, _)| word).or(trouble.and_then(|t| t.code)),
+                            number: trouble.and_then(|t| t.number).or(code),
+                            ..why.unwrap_or(Failure::Closed).into()
+                        };
+                        record("closed", Some(Failed { number: code, ..failed }));
                         return match why {
-                            Some(why) if why.fatal() => Left::Failed(why),
-                            why if !ready => Left::Failed(why.unwrap_or(Failure::Closed)),
-                            why => Left::Lost(why.unwrap_or(Failure::Closed)),
+                            Some(why) if why.fatal() => Left::Failed(failed),
+                            _ if !ready => Left::Failed(failed),
+                            _ => Left::Lost(failed),
                         };
                     }
                     Some(Ok(Message::Pong(data))) => {
@@ -368,7 +418,7 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                         continue;
                     }
                     Some(Ok(_)) => continue,
-                    _ => return Left::Lost(trouble.unwrap_or(Failure::Network)),
+                    _ => return Left::Lost(trouble.unwrap_or(Failure::Network.into())),
                 }
             }
             command = wire.commands.recv() => match command {
@@ -406,17 +456,18 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                 // The sender is gone with the session.
                 let Some(audio) = audio else { break };
                 let text = protocol.audio(&audio);
+                wire.last = "audio";
                 send!(Message::Text(text.into()));
                 continue;
             }
             _ = ping.tick() => {
                 if !ready && opened.elapsed() >= READY {
-                    return Left::Failed(trouble.unwrap_or(Failure::Silent));
+                    return Left::Failed(trouble.unwrap_or(Failure::Silent.into()));
                 }
                 // A pong waits behind the pictures.
                 let ahead = sending.as_ref().map_or(Duration::ZERO, |s| time_for(s.bytes));
                 if heard.elapsed() >= DEAF + ahead {
-                    return Left::Lost(Failure::Silent);
+                    return Left::Lost(Failure::Silent.into());
                 }
                 // No pong at all must not end the pictures.
                 if sending.as_ref().is_some_and(|s| s.at.elapsed() >= SEND * 2 + ahead) {
@@ -428,7 +479,7 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             }
             () = sleep_until(free_at), if free_at > Instant::now() => continue,
             () = sleep(READY.saturating_sub(opened.elapsed())), if !ready => {
-                return Left::Failed(trouble.unwrap_or(Failure::Silent));
+                return Left::Failed(trouble.unwrap_or(Failure::Silent.into()));
             }
         };
         for item in decoded {
@@ -438,15 +489,15 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                 Decoded::Reconnect => {
                     record("server_reconnect", None);
                     let _ = timeout(SEND, socket.close(None)).await;
-                    return Left::Lost(Failure::Closed);
+                    return Left::Lost(Failure::Closed.into());
                 }
                 Decoded::Closed => {
                     record("server_closed", None);
-                    return Left::Failed(trouble.unwrap_or(Failure::Closed));
+                    return Left::Failed(trouble.unwrap_or(Failure::Closed.into()));
                 }
                 Decoded::Trouble(why) => {
-                    record("server_error", None);
-                    if !ready || why.fatal() {
+                    record("server_error", Some(why));
+                    if !ready || why.why.fatal() {
                         return Left::Failed(why);
                     }
                     trouble = Some(why);
@@ -480,6 +531,7 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
         CLOSE
     };
     for text in asked {
+        wire.last = "end";
         send!(Message::Text(text.into()));
     }
     let _ = timeout(wait, async {

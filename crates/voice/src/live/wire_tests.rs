@@ -1,7 +1,9 @@
 //! Both wires against a local server that speaks from the makers' own examples
 //! (tests/fixtures/live/*/SOURCES.md). What we send is checked strictly: a field that is in no
 //! example and not listed here by name fails, and so does a missing one.
-use super::{Command, Event, Failure, Protocol, prompt, protocol, session::Link, socket::open};
+use super::{
+    Command, Event, Failed, Failure, Protocol, prompt, protocol, session::Link, socket::open,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
@@ -258,7 +260,7 @@ async fn failed(link: Link) -> Failure {
         .expect("it ends")
         .is_some()
     {}
-    link.done.await.unwrap().expect_err("a failure")
+    link.done.await.unwrap().expect_err("a failure").why
 }
 
 /// Create, connect, and the server's word that it started.
@@ -939,6 +941,65 @@ async fn errors_and_closes_from_the_server_end_it_with_their_reason() {
     assert!(matches!(event(&mut link).await, Event::Audio(_)));
 }
 
+/// What a session that fails ends with, all of it.
+async fn ends_with(mut link: Link) -> Failed {
+    while timeout(Duration::from_secs(20), link.events.recv())
+        .await
+        .expect("it ends")
+        .is_some()
+    {}
+    link.done.await.unwrap().expect_err("a failure")
+}
+
+#[tokio::test]
+async fn a_failure_tells_the_code_and_number_and_what_went_last_and_none_of_their_text() {
+    // A limit at the door, as Google words it.
+    for id in ["gemini-live-1", "gemini-4-live"] {
+        let server = Server::start(Some(Refuse(429, "too_many_requests"))).await;
+        let failed = ends_with(open(model(id, &server.base))).await;
+        assert_eq!(
+            failed.sentence("Google"),
+            "Google's usage limit is reached. Try again later. (too_many_requests, HTTP 429)"
+        );
+    }
+    // In a message, and in the words of a close frame.
+    for say in [
+        Say::Text(r#"{"error": {"code": "too_many_requests", "message": "Ann"}}"#.into()),
+        Say::Close(1011, "too_many_requests: Ann"),
+    ] {
+        let mut server = Server::start(None).await;
+        let link = open(model("gemini-4-live", &server.base));
+        server.next().await;
+        server.message().await;
+        server.say.send(say).unwrap();
+        let failed = ends_with(link).await;
+        assert_eq!(failed.why, Failure::Limit);
+        assert_eq!(failed.code, Some("too_many_requests"));
+        assert!(!failed.sentence("Google").contains("Ann"), "{failed:?}");
+    }
+    // A refusal of what was sent, after some sound.
+    let mut server = Server::start(None).await;
+    let mut link = open(model("gemini-4-live", &server.base));
+    server.next().await;
+    server.message().await;
+    server.say(fixture!("gemini-bidi/server-setup-complete.json"));
+    assert_eq!(event(&mut link).await, Event::Ready);
+    link.audio.send(vec![1; 320]).await.unwrap();
+    server.next().await;
+    server.say(r#"{"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Ann"}}"#);
+    server.say.send(Say::Close(1007, "Ann said")).unwrap();
+    let failed = ends_with(link).await;
+    assert_eq!(
+        (failed.why, failed.code, failed.number, failed.last),
+        (
+            Failure::Rejected,
+            Some("invalid_argument"),
+            Some(400),
+            Some("audio")
+        )
+    );
+}
+
 #[tokio::test]
 async fn a_socket_that_opens_and_says_nothing_is_given_up() {
     let mut server = Server::start(None).await;
@@ -963,7 +1024,7 @@ async fn the_check_is_ready_or_says_why_and_leaves_no_session() {
 
     let server = Server::start(Some(Refuse(401, "invalid_api_key"))).await;
     let check = super::socket::check(model("gemini-live-1", &server.base));
-    assert_eq!(check.await, Err(Failure::Key));
+    assert_eq!(check.await.map_err(|f| f.why), Err(Failure::Key));
 }
 
 #[tokio::test]
