@@ -348,7 +348,7 @@ Window {
                 sent = false
                 // Later: Qt says visible before Windows shows the window.
                 if (bar.windows) Qt.callLater(daemon.takeKeyboard, title)
-                keyboard.left = 5
+                keyboard.left = active ? 0 : 5
                 daemon.composing(true)
             } else if (!sent) {
                 // Sent text ends the hold in the daemon instead, once it has arrived.
@@ -363,7 +363,7 @@ Window {
             interval: 120
             repeat: true
             running: bar.windows && box.visible && left > 0
-            onTriggered: { left--; daemon.takeKeyboard(box.title) }
+            onTriggered: { left--; if (!box.active) daemon.takeKeyboard(box.title) }
         }
         placeholder: bar.phase === "Question" ? bar.words.answer : bar.words.placeholder
         sendLabel: bar.words.send
