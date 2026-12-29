@@ -6,6 +6,11 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 - While Highdive works and has no step to show, the bar says something playful that changes now and then, such as "Diving in…", instead of only its light.
 - A message sent while a task runs is confirmed with "Got it", with room for it. Your words were drawn over the bar's buttons.
+- Live conversation with the screen shared now works on a slow upload line: your voice goes first, and the pictures adapt.
+- In a live conversation the bar's light moves with your voice, and the bar says if the microphone gives no sound.
+- Live conversation works on Windows. It crashed as soon as the model was ready, and the bar stayed on "Connecting…".
+- Live conversation no longer stays on "Connecting…": after 45 seconds it says that it could not start.
+- When a live conversation fails, the bar gives the company's error code, and a usage limit is named as one.
 - Settings now says which AI does typed tasks, which one answers the microphone, and when Live is running.
 - Switching off "Let it see your screen" now takes effect at once, and choosing another Live model no longer turns it back on.
 - In Settings, a row's value now lines up with its arrow.
