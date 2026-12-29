@@ -973,7 +973,8 @@ impl<D: Desktop> Tools<D> {
     /// Record only a name already matched against the offered catalogue.
     pub(crate) fn invalid_arguments(&mut self, name: &str, why: &str) {
         if let Some(observer) = &mut self.observer {
-            observer(name, Some(&ToolResult::failed("", why.into())));
+            let why = format!("bad arguments: {why}");
+            observer(name, Some(&ToolResult::failed("", why)));
         }
         self.phase(Phase::InvalidToolArguments);
     }

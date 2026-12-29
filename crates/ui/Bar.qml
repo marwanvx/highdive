@@ -348,11 +348,22 @@ Window {
                 sent = false
                 // Later: Qt says visible before Windows shows the window.
                 if (bar.windows) Qt.callLater(daemon.takeKeyboard, title)
+                keyboard.left = 5
                 daemon.composing(true)
             } else if (!sent) {
                 // Sent text ends the hold in the daemon instead, once it has arrived.
                 daemon.composing(false)
             }
+        }
+        // Windows may refuse at first. Once the box has had the keyboard, leaving it is the user's choice.
+        onActiveChanged: if (active) keyboard.left = 0
+        Timer {
+            id: keyboard
+            property int left: 0
+            interval: 120
+            repeat: true
+            running: bar.windows && box.visible && left > 0
+            onTriggered: { left--; daemon.takeKeyboard(box.title) }
         }
         placeholder: bar.phase === "Question" ? bar.words.answer : bar.words.placeholder
         sendLabel: bar.words.send
