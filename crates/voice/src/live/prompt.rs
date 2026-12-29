@@ -95,7 +95,7 @@ fn tools(steps: usize) -> Vec<Value> {
         function(
             "task",
             "Hand longer work to Highdive's agent. Also corrects the running one.",
-            json!({"request": {"type": "string", "description": "in the user's words"}}),
+            json!({"request": {"type": "string", "description": "the whole request in the user's words, with every detail from this conversation it depends on"}}),
             &["request"],
         ),
         function("stop", "Stop what Highdive is doing.", json!({}), &[]),
