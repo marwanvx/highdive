@@ -22,8 +22,9 @@ Column {
     readonly property bool screenDefault: !(current && current.screen) || cfg.live_screen
     // The key pasted here is being saved, and the model is turned on when it is.
     property bool savingFirst: false
-    readonly property string does: current ? ability(current, cfg.live_screen)
-        : qsTr("Talk and be answered aloud, with your screen in view if you like.")
+    readonly property string does: !current ? qsTr("Talk and be answered aloud, with your screen in view if you like.")
+        : current.screen && cfg.live_screen ? qsTr("Answers when you press the microphone, and sees your screen.")
+        : qsTr("Answers when you press the microphone.")
     function ability(model, sees) {
         return !model.screen ? qsTr("It hears you. It cannot see your screen.")
             : sees ? qsTr("It hears you and sees your screen.")

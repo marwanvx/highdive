@@ -32,6 +32,9 @@ Window {
         keyboard: qsTr("Keyboard shortcuts"), pointer: qsTr("Highdive's pointer"), permissions: qsTr("Permissions"),
         instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
+    // A live conversation is running: the bar says so.
+    property bool talking: false
+
     // The pages with two ways in go back the way they came. A row to return to is kept by the page it opened.
     property string aiFrom: ""
     property string modelFrom: ""
@@ -272,11 +275,12 @@ Window {
         : justSaved ? qsTr("Saved")
         : modelsLoading ? qsTr("Checking models")
         : working ? qsTr("Checking the key")
+        : talking && livePage.current ? qsTr("Live is running: %1").arg(livePage.current.name)
         : !setupComplete ? qsTr("Needs setup")
         : voicePage.missing !== "" ? qsTr("Voice is not ready yet") : qsTr("Ready")
     readonly property color moodColor: problem !== "" ? "#ff8f8a"
         : justSaved ? "#7fe0b0"
-        : !working && (!setupComplete || voicePage.missing !== "") ? "#ffbe6b" : "#8f96a4"
+        : !working && !talking && (!setupComplete || voicePage.missing !== "") ? "#ffbe6b" : "#8f96a4"
 
     signal reloaded()
     signal keySettled()
@@ -808,6 +812,7 @@ Window {
                             id: modelRow
                             glyph: "spark"
                             title: qsTr("Model")
+                            hint: livePage.current ? qsTr("For typed tasks and longer work") : ""
                             value: page.modelText
                                 + (page.setupComplete && page.hears(page.config.engine, page.config.model) ? qsTr(" · Audio") : "")
                             wanting: !page.setupComplete && !page.working

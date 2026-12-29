@@ -19,6 +19,7 @@ Window {
         id: preferencesWindow
         reduced: !bar.animations
         textScale: bar.textScale
+        talking: bar.live !== ""
         transientParent: null
         clearOfBar: bar.windows && bar.spot === "" ? bar.home.y - bar.core - bar.full.y + Math.ceil((pill.brim + pill.tall + pill.foot) * bar.textScale) + bar.gap
             + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0

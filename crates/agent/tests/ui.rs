@@ -3595,6 +3595,15 @@ fn arrows(c: &RustConnection, root: Window, page: Window) -> Vec<(i16, i16)> {
         .collect()
 }
 
+/// How many lines of words a row has, around its arrow.
+fn lines(c: &RustConnection, root: Window, page: Window, middle: i16) -> usize {
+    let ink = inked(c, root, page, (68, 200), (middle - 27, middle + 28));
+    ink.iter()
+        .enumerate()
+        .filter(|&(i, &y)| i == 0 || y > ink[i - 1] + 1)
+        .count()
+}
+
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn a_settings_rows_value_is_level_with_its_arrow() {
@@ -3627,6 +3636,47 @@ fn a_settings_rows_value_is_level_with_its_arrow() {
         );
     }
     assert!(valued >= 4, "only {valued} rows with a value");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn settings_say_which_ai_is_used_when_and_that_live_is_running() {
+    let on = "voice_language = \"en\"\nlive_model = \"gemini-live-1\"\nlive_screen = true\n";
+    let (_dir, mut ui) = bar_with_stub(on, &live_stub());
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    pause(900);
+    let rows = arrows(&c, root, page);
+    // Model: its name and what it is for. Live conversation: its name and two lines of hint.
+    assert_eq!(lines(&c, root, page, rows[0].1), 2);
+    assert_eq!(lines(&c, root, page, rows[3].1), 3);
+    // The line under "Highdive", right of the dots.
+    let header = || {
+        pause(900);
+        let g = geometry(&c, page);
+        let (_, _, w, h) = geometry(&c, root);
+        let bgr = screen(&c, root, w, h);
+        (40..66)
+            .flat_map(|y| (80..300).map(move |x| (g.0 + x, g.1 + y)))
+            .map(|(x, y)| pixel(&bgr, w, x as usize, y as usize))
+            .collect::<Vec<_>>()
+    };
+    let idle = header();
+    live(&mut ui, "listening", "", true);
+    assert!(header() != idle, "a talk runs and Settings does not say so");
+    shoot_page(&c, root, page, "live-running");
+    live(&mut ui, "ended", "", false);
+    assert!(
+        header() == idle,
+        "the talk ended and Settings still says so"
+    );
+    // With Live off, neither is said: the model does everything.
+    ui.set_config("voice_language = \"en\"\n");
+    ui.send(&VoiceEvent::Open {
+        page: Page::Settings,
+    });
+    pause(900);
+    assert_eq!(lines(&c, root, page, arrows(&c, root, page)[0].1), 1);
 }
 
 /// Every state of a live conversation, as the bar draws it.
