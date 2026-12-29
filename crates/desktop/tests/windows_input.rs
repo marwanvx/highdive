@@ -249,7 +249,9 @@ async fn input_is_refused_when_the_frame_no_longer_holds() {
     wait_until("the movement to be seen", || {
         (watch.touches() > before).then_some(())
     });
-    refused(&mut injector, text("no"), "keyboard or mouse was used").await;
+    act(&mut injector, text("?"))
+        .await
+        .expect("a moved mouse alone is not taking over");
 
     injector.saw(window.id());
     // SAFETY: a window handle and numbers.
