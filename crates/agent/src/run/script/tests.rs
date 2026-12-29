@@ -111,7 +111,6 @@ fn every_function_on_new_files_runs_without_asking() {
     assert!(b.asked().is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn replace_and_trim_give_the_new_text_and_change_it_in_place() {
     let mut b = bench(true);
@@ -123,6 +122,7 @@ fn replace_and_trim_give_the_new_text_and_change_it_in_place() {
     assert_eq!(said, "c+b\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn overwriting_keeps_permissions_and_copies_are_never_executable() {
     let mut b = bench(true);
