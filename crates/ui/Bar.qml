@@ -314,10 +314,16 @@ Window {
         }
         onDragged: (dx, dy) => bar.drag(dx, dy)
         onDropped: bar.drop()
-        onType: if (bar.typing) bar.closeBox()
-                else bar.typing = true
+        // The second half of a double-click is not a wish to close it.
+        onType: if (!bar.typing) bar.typing = true
+                else if (Date.now() - box.opened > 500) bar.closeBox()
         onSettings: preferencesWindow.openSettings()
-        onQuit: bar.quit()
+        onQuit: {
+            // So that a log tells this from a bar that vanished.
+            console.info("highdive: closed by the user")
+            daemon.shown("closed")
+            bar.quit()
+        }
         onStop: {
             if (bar.live !== "") bar.microphone(false)
             // "close" would send what was said, so Stop ends the listener and it starts over, mic off.
@@ -342,8 +348,10 @@ Window {
         longest: preferencesWindow.maxRequest
         property double startedPrompt: 0
         property bool sent: false
+        property double opened: 0
         onVisibleChanged: {
             if (visible) {
+                opened = Date.now()
                 startedPrompt = bar.approvalId
                 sent = false
                 // Later: Qt says visible before Windows shows the window.

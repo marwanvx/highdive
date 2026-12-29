@@ -1451,6 +1451,285 @@ fn the_type_shortcut_opens_the_text_box_from_idle() {
     });
 }
 
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn an_open_text_box_outlasts_whatever_the_task_does() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    let open = || window(&c, root, "Highdive input");
+    let focus = |on: Window| {
+        c.set_input_focus(InputFocus::PARENT, on, x11rb::CURRENT_TIME)
+            .unwrap()
+            .check()
+            .unwrap();
+    };
+    let status = |ui: &mut Ui, state: &str, text: &str| {
+        ui.send(&VoiceEvent::Status {
+            state: state.into(),
+            text: text.into(),
+        });
+        pause(250);
+    };
+    // A double-click opens it as a click does.
+    let g = geometry(&c, bar);
+    for _ in 0..2 {
+        click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
+        pause(60);
+    }
+    let input = until("the text box", open);
+    focus(input);
+    pause(300);
+    for (state, text) in [
+        ("working", "open_app {\"name\":\"Pinta\"}"),
+        ("stopped", ""),
+        ("working", ""),
+        ("done", "Done."),
+        ("model", ""),
+        ("failed", "That did not work."),
+        ("working", ""),
+        ("question", "Which one?"),
+        ("working", ""),
+        ("paused", "Say continue."),
+        ("stopped", ""),
+    ] {
+        status(&mut ui, state, text);
+        assert_eq!(open(), Some(input), "gone after {state}");
+    }
+    // The app the stopped task had opened comes up, and the user goes back to the box.
+    focus(root);
+    pause(1500);
+    assert_eq!(open(), Some(input), "gone with the keyboard");
+    focus(input);
+    pause(5500);
+    assert_eq!(open(), Some(input), "gone though the keyboard came back");
+    // Left alone and empty it goes.
+    focus(root);
+    until("the box to close", || open().is_none().then_some(()));
+}
+
+/// Clicks, keys and events in no sensible order: the bar stays, says nothing went wrong in it, and still takes a
+/// request afterwards. A failure names its seed.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_bar_survives_clicks_keys_and_events_in_any_order() {
+    use std::os::unix::fs::PermissionsExt;
+    let seeds = std::env::var("HIGHDIVE_SEEDS").map_or(2, |n| n.parse().unwrap());
+    for seed in 1..=seeds {
+        println!("seed {seed}");
+        let dir = tempfile::tempdir().unwrap();
+        let (errors, script) = (dir.path().join("errors"), dir.path().join("bar"));
+        let run = format!(
+            "#!/bin/sh\nexec '{}' 2>'{}'\n",
+            ui_binary().display(),
+            errors.display()
+        );
+        std::fs::write(&script, run).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut ui = Ui::start_binary("", &[], script);
+        let (c, root, _, _) = connect();
+        until("the bar", || window(&c, root, "Highdive"));
+        // The daemon's side of what the bar sends.
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (listener, lines) = (ui.daemon.try_clone().unwrap(), heard.clone());
+        listener.set_nonblocking(false).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let mut line = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut line);
+                let _ = (&stream).write_all(b"{\"acting\":false}\n");
+                lines.lock().unwrap().push(line);
+            }
+        });
+        let mut state = seed as u64 * 7919;
+        let mut any = |n: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        };
+        let states = [
+            "working",
+            "model",
+            "capturing",
+            "checking",
+            "recovering",
+            "waiting",
+            "administrator",
+            "paused",
+            "stopped",
+            "failed",
+            "done",
+            "partial",
+            "question",
+            "queued",
+            "unqueued",
+            "steer",
+            "answer",
+            "busy",
+        ];
+        let lives = [
+            "connecting",
+            "listening",
+            "speaking",
+            "working",
+            "waiting",
+            "ended",
+        ];
+        let texts = [
+            "",
+            "Done.",
+            "open_app {\"name\":\"Pinta\"}",
+            "plan {\"steps\":[\"a\",\"b\"],\"current\":2}",
+            "مرحبا كيف الحال",
+            "A longer reply that needs more than one line, to be read while something else goes on.",
+        ];
+        let mut done = Vec::new();
+        for _ in 0..150 {
+            let text = texts[any(texts.len())].to_string();
+            let what = any(14);
+            let event = match what {
+                0..=3 => Some(VoiceEvent::Status {
+                    state: states[any(states.len())].into(),
+                    text,
+                }),
+                4 => Some(VoiceEvent::Approval {
+                    id: any(3) as u64,
+                    text: "Press Send".into(),
+                }),
+                5 => Some(VoiceEvent::Live {
+                    state: lives[any(lives.len())].into(),
+                    text,
+                    screen: any(2) == 0,
+                }),
+                6 => Some(match any(6) {
+                    0 => VoiceEvent::Listening,
+                    1 => VoiceEvent::Push { down: any(2) == 0 },
+                    2 => VoiceEvent::Level {
+                        percent: any(101) as u8,
+                    },
+                    3 => VoiceEvent::Heard {
+                        text,
+                        done: any(2) == 0,
+                    },
+                    4 => VoiceEvent::Retry { text },
+                    _ => VoiceEvent::Speaking {
+                        active: any(2) == 0,
+                    },
+                }),
+                7 => Some(VoiceEvent::Open { page: Page::Text }),
+                _ => None,
+            };
+            if let Some(event) = event {
+                done.push(serde_json::to_string(&event).unwrap());
+                let line = serde_json::to_string(&event).unwrap() + "\n";
+                if ui
+                    .subscriber
+                    .as_mut()
+                    .unwrap()
+                    .write_all(line.as_bytes())
+                    .is_err()
+                {
+                    // It is closing: why is read below.
+                    until("the bar to end", || ui.child.try_wait().unwrap());
+                }
+            } else {
+                match what {
+                    8..=10 => {
+                        // Anywhere on the bar but on X, which ends Highdive: at the end, or before the Stop button.
+                        let Some(bar) = window(&c, root, "Highdive") else {
+                            continue;
+                        };
+                        let g = geometry(&c, bar);
+                        let from_right = any(g.2 as usize) as i16;
+                        if (20..=60).contains(&from_right) || (69..=109).contains(&from_right) {
+                            continue;
+                        }
+                        let x = g.0 + g.2 as i16 - from_right;
+                        done.push(format!("click {} of {}", x - g.0, g.2));
+                        for _ in 0..1 + any(2) {
+                            click(&c, root, x, g.1 + g.3 as i16 / 2);
+                        }
+                    }
+                    11 => {
+                        done.push("keys".into());
+                        type_keys(&c, &text_keys("hi there"));
+                    }
+                    12 => {
+                        done.push("escape".into());
+                        type_keys(&c, &[ESCAPE]);
+                    }
+                    _ => {
+                        let on = window(&c, root, "Highdive input")
+                            .filter(|_| any(2) == 0)
+                            .unwrap_or(root);
+                        done.push("focus".into());
+                        let _ = c
+                            .set_input_focus(InputFocus::PARENT, on, x11rb::CURRENT_TIME)
+                            .unwrap()
+                            .check();
+                    }
+                }
+            }
+            pause(20 + any(120) as u64);
+            if let Some(ended) = ui.child.try_wait().unwrap() {
+                // X, which moves as the bar grows. The rest of this order is lost; anything else is a crash.
+                let said = std::fs::read_to_string(&errors).unwrap();
+                assert!(
+                    ended.success() && said.contains("highdive: closed by the user"),
+                    "seed {seed}: the bar ended ({ended:?}) after {done:#?}"
+                );
+                break;
+            }
+        }
+        let wrong: Vec<_> = std::fs::read_to_string(&errors)
+            .unwrap()
+            .lines()
+            .filter(|l| {
+                l.contains("Error:") && l.contains(".qml")
+                    || l.contains("Binding loop")
+                    || l.contains("Unable to assign")
+            })
+            .map(str::to_owned)
+            .collect();
+        assert!(wrong.is_empty(), "seed {seed}: {wrong:#?} after {done:#?}");
+        if ui.child.try_wait().unwrap().is_some() {
+            continue;
+        }
+        // Back to rest, and a request goes through.
+        ui.send(&VoiceEvent::Approval {
+            id: 0,
+            text: String::new(),
+        });
+        ui.send(&VoiceEvent::Live {
+            state: "ended".into(),
+            text: String::new(),
+            screen: false,
+        });
+        ui.send(&VoiceEvent::Status {
+            state: "stopped".into(),
+            text: String::new(),
+        });
+        pause(600);
+        if window(&c, root, "Highdive input").is_none() {
+            ui.send(&VoiceEvent::Open { page: Page::Text });
+        }
+        let input = until("the text box", || window(&c, root, "Highdive input"));
+        let g = geometry(&c, input);
+        click(&c, root, g.0 + 100, g.1 + 20);
+        type_keys(&c, &text_keys("last words"));
+        type_keys(&c, &[RETURN]);
+        until("the request", || {
+            heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("last words"))
+                .then_some(())
+        });
+    }
+}
+
 /// The overlay and the settings page share the daemon's stream with the bar but not its three `gsettings` reads.
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]

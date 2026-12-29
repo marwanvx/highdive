@@ -23,6 +23,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - A long task pauses after 1000 steps instead of 200. Every key press is a step, so a game or a long form reached 200 quickly.
 - Long sessions cost less: when the conversation has grown long, a new task keeps only the one before it, and Codex shortens its own sooner.
 - Highdive waits 60 seconds instead of 30 before it asks a silent Codex again, so a long answer is no longer thrown away.
+- The text box no longer disappears before you type, when another window takes the keyboard for a moment, such as an app that a stopped task had opened, or when you double-click to open it. Left empty and unused, it closes after five seconds.
 - On Windows, the text box tries again for the keyboard when Windows does not give it at once.
 - The note about a new conversation now says that the task began one. It read as if the conversation had just been lost.
 

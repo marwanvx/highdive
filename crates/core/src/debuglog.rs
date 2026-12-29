@@ -53,7 +53,7 @@ pub enum Entry {
     Crash {
         code: String,
     },
-    /// The bar's window by a fixed word: shown, hidden or minimized.
+    /// The bar's window by a fixed word: shown, hidden, minimized, or closed by the user.
     Bar {
         state: &'static str,
     },
@@ -299,6 +299,8 @@ fn category(message: &str) -> &'static str {
         ("skipped", "skipped"),
         ("bad arguments", "invalid_arguments"),
         ("unknown tool", "unknown_tool"),
+        // Its words may be "service unavailable".
+        ("provider answered 5", "provider"),
         // The codes of a capture, which a failed look gives as its whole answer.
         ("own_window", "own_window"),
         ("no_window", "no_window"),
@@ -545,6 +547,10 @@ mod tests {
         assert_eq!(action("Secret"), "tool");
         assert_eq!(
             category("the provider answered 429: \"Secret\""),
+            "provider"
+        );
+        assert_eq!(
+            category("the provider answered 503: Service unavailable"),
             "provider"
         );
         assert_eq!(status("the provider answered 429: Secret"), Some(429));

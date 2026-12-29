@@ -483,6 +483,7 @@ impl ffi::Status {
             state: match how.to_string().as_str() {
                 "hidden" => "hidden",
                 "minimized" => "minimized",
+                "closed" => "closed",
                 _ => "shown",
             },
         });
