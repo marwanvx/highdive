@@ -1393,13 +1393,16 @@ async fn halt(request: Request) -> io::Result<bool> {
     halt_at(&path, matches!(request, Request::Pause {})).await
 }
 
+/// How long the daemon may take to confirm. It acts at once; a slow computer may answer late.
+const CONFIRM: Duration = Duration::from_secs(2);
+
 pub async fn halt_at(path: &Path, pause: bool) -> io::Result<bool> {
     let request = if pause {
         Request::Pause {}
     } else {
         Request::Stop {}
     };
-    let reply = timeout(Duration::from_millis(500), exchange(path, request)).await??;
+    let reply = timeout(CONFIRM, exchange(path, request)).await??;
     Ok(reply == ACTING.as_bytes())
 }
 
@@ -1426,11 +1429,7 @@ async fn answer_blocking(id: u64, yes: bool) -> io::Result<bool> {
 }
 
 pub async fn answer_at(path: &Path, id: u64, yes: bool) -> io::Result<bool> {
-    let reply = timeout(
-        Duration::from_millis(500),
-        exchange(path, Request::Approve { id, yes }),
-    )
-    .await??;
+    let reply = timeout(CONFIRM, exchange(path, Request::Approve { id, yes })).await??;
     Ok(reply == ANSWERED.as_bytes())
 }
 

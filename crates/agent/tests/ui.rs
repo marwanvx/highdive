@@ -832,6 +832,8 @@ fn the_bar_stays_where_the_user_drags_it_and_opens_upward_at_the_bottom() {
     let r = geometry(&c, reply);
     assert!(clear(r, i), "{r:?} {i:?}");
     shoot(&c, root, (0, h as i16 - 300, w, 300), "bar-low");
+    // A click within half a second of the first is the second half of a double-click, which keeps it open.
+    pause(500);
     let at = grab();
     click(&c, root, at.0, at.1);
     until("the box to close", || {
