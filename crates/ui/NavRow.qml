@@ -15,8 +15,9 @@ Item {
 
     // What the name, the value and the hint have between the icon and the arrow.
     readonly property real space: width - words.x - 38
-    // The value does not fit beside the name: it goes under it.
-    readonly property bool stacked: value !== "" && name.implicitWidth + 16 + shown.implicitWidth > space
+    // The value does not fit beside the name, or would leave a hint less than half: it goes under the name.
+    readonly property bool stacked: value !== "" && (name.implicitWidth + 16 + shown.implicitWidth > space
+        || hint !== "" && shown.implicitWidth + 16 > space / 2)
 
     width: parent ? parent.width : 300
     implicitHeight: Math.max(54, words.implicitHeight + 24)
@@ -74,7 +75,8 @@ Item {
                 id: shown
                 visible: row.value !== ""
                 x: row.stacked ? 0 : parent.width - width
-                y: row.stacked ? name.height + 3 : 0
+                // Level with the arrow, also when a hint makes the row higher than its name.
+                y: row.stacked ? name.height + 3 : (words.height - height) / 2
                 width: row.stacked ? parent.width : implicitWidth
                 // Words may take two lines; a model ID has nowhere to break and is elided.
                 wrapMode: row.stacked ? Text.Wrap : Text.NoWrap
@@ -88,7 +90,8 @@ Item {
         }
         Text {
             visible: row.hint !== ""
-            width: parent.width
+            // Not under a value at the side.
+            width: parent.width - (row.value === "" || row.stacked ? 0 : shown.width + 16)
             text: row.hint
             color: "#8f96a4"
             font.pixelSize: 12

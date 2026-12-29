@@ -3555,6 +3555,80 @@ fn a_live_model_saved_or_typed_as_the_typed_model_leads_to_live_conversation() {
     assert!(ui.config_text().contains(r#"model = "gemini-live-1""#));
 }
 
+/// The ink of the settings page in a part of it: every row of pixels that is not the background there.
+fn inked(c: &RustConnection, root: Window, page: Window, x: (i16, i16), y: (i16, i16)) -> Vec<i16> {
+    let g = geometry(c, page);
+    let (_, _, w, h) = geometry(c, root);
+    let bgr = screen(c, root, w, h);
+    let at = |px: i16, py: i16| pixel(&bgr, w, (g.0 + px) as usize, (g.1 + py) as usize);
+    (y.0..y.1)
+        .filter(|&py| {
+            let bare = at(x.0, py);
+            (x.0..x.1).any(|px| at(px, py).iter().zip(bare).any(|(a, b)| a.abs_diff(b) > 40))
+        })
+        .collect()
+}
+
+/// The arrows of the rows on the settings page: the left edge of their ink and their middle.
+fn arrows(c: &RustConnection, root: Window, page: Window) -> Vec<(i16, i16)> {
+    let g = geometry(c, page);
+    let (_, _, w, h) = geometry(c, root);
+    let bgr = screen(c, root, w, h);
+    let arrow = |px: i16, py: i16| {
+        let p = pixel(&bgr, w, (g.0 + px) as usize, (g.1 + py) as usize);
+        about(p, [0x6b, 0x72, 0x80])
+    };
+    let across = g.2 as i16 - 70..g.2 as i16 - 20;
+    let mut found: Vec<(i16, i16, i16)> = Vec::new();
+    for py in 80..g.3 as i16 {
+        let Some(left) = across.clone().find(|&px| arrow(px, py)) else {
+            continue;
+        };
+        match found.last_mut() {
+            Some((x, _, end)) if py - *end < 8 => (*x, *end) = ((*x).min(left), py),
+            _ => found.push((left, py, py)),
+        }
+    }
+    found
+        .into_iter()
+        .map(|(x, top, end)| (x, (top + end) / 2))
+        .collect()
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_settings_rows_value_is_level_with_its_arrow() {
+    // The row of live conversation has a hint under its name and a value beside it.
+    let (_dir, mut ui) = bar_with_stub(
+        "voice_language = \"en\"\nlive_model = \"gemini-live-1\"\nlive_screen = true\n",
+        &live_stub(),
+    );
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    pause(900);
+    shoot_page(&c, root, page, "rows-home");
+    let mut valued = 0;
+    for (left, middle) in arrows(&c, root, page) {
+        // The end of the value, where no hint may be either.
+        let ink = inked(
+            &c,
+            root,
+            page,
+            (left - 44, left - 6),
+            (middle - 26, middle + 27),
+        );
+        let (Some(&top), Some(&bottom)) = (ink.first(), ink.last()) else {
+            continue;
+        };
+        valued += 1;
+        assert!(
+            ((top + bottom) / 2 - middle).abs() <= 3,
+            "the value beside the arrow at {middle} spans {top} to {bottom}"
+        );
+    }
+    assert!(valued >= 4, "only {valued} rows with a value");
+}
+
 /// Every state of a live conversation, as the bar draws it.
 fn show_live_states(ui: &mut Ui, prefix: &str) {
     let (c, root, _, _) = connect();
