@@ -10,7 +10,7 @@ use crate::{
     tools::{GROUP, OPS, parse_offered, step},
 };
 use highdive_core::debuglog::utc;
-use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Position};
+use rhai::{Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Position};
 use std::{
     cell::RefCell,
     fs::{self, File},
@@ -358,6 +358,7 @@ fn interpret(code: &str, host: Host) {
     engine.register_fn("sleep", |_: f64| -> Result<(), Fail> {
         Err(fail("sleep is not available"))
     });
+    returning_text(&mut engine);
     register(&mut engine, &host);
     let error = engine.run(code).err().map(|mut error| {
         let line = error.take_position().line();
@@ -369,6 +370,45 @@ fn interpret(code: &str, host: Host) {
     });
     let output = output.borrow().0.clone();
     let _ = tx.send(Ask::Done { output, error });
+}
+
+/// Rhai's own `replace` and `trim` change the text and return nothing. Models know them from other
+/// languages, so `write(path, read(path).replace(a, b))` failed. These do both.
+fn returning_text(engine: &mut Engine) {
+    fn replace(text: &mut ImmutableString, from: &str, to: &str) -> ImmutableString {
+        // An empty `from` would match between all letters; Rhai's leaves the text alone too.
+        if !from.is_empty() {
+            *text = text.replace(from, to).into();
+        }
+        text.clone()
+    }
+    engine.register_fn("replace", replace);
+    engine.register_fn(
+        "replace",
+        |text: &mut ImmutableString, from: char, to: &str| {
+            replace(text, from.encode_utf8(&mut [0; 4]), to)
+        },
+    );
+    engine.register_fn(
+        "replace",
+        |text: &mut ImmutableString, from: &str, to: char| {
+            replace(text, from, to.encode_utf8(&mut [0; 4]))
+        },
+    );
+    engine.register_fn(
+        "replace",
+        |text: &mut ImmutableString, from: char, to: char| {
+            replace(
+                text,
+                from.encode_utf8(&mut [0; 4]),
+                to.encode_utf8(&mut [0; 4]),
+            )
+        },
+    );
+    engine.register_fn("trim", |text: &mut ImmutableString| -> ImmutableString {
+        *text = text.trim().into();
+        text.clone()
+    });
 }
 
 fn register(engine: &mut Engine, host: &Rc<Host>) {

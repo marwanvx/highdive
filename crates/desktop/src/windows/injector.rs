@@ -280,7 +280,14 @@ impl Injector {
         }
         let holding = !self.holding.lock().unwrap().held.is_empty();
         if let Some(frame) = self.frame {
-            if self.watch.touches() != frame.touches {
+            // The hand on the mouse matters only while a button or key of ours is down: a click or a
+            // scroll puts the pointer where it belongs first, and typing does not depend on it.
+            let used = if holding {
+                self.watch.touches() != frame.touches
+            } else {
+                self.watch.actions() != frame.actions
+            };
+            if used {
                 return Err(refuse(
                     "the keyboard or mouse was used since the screenshot, so nothing was sent: take a new one",
                 ));

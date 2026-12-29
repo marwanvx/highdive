@@ -188,9 +188,9 @@ async fn work_that_changes_the_screen_runs_on_to_the_ceiling_and_continue_carrie
     let mut agent = Agent::new(engine, tools);
     assert_eq!(
         agent.run("go").await.unwrap(),
-        Outcome::Paused("Paused after 200 steps. Say continue.".into())
+        Outcome::Paused("Paused after 1000 steps. Say continue.".into())
     );
-    assert_eq!(seen.lock().unwrap().len(), 201);
+    assert_eq!(seen.lock().unwrap().len(), 1001);
     // Say continue: a request with a fresh budget; the engine keeps the conversation.
     agent.engine.endless = None;
     agent.engine.script.push_back(done());
@@ -200,7 +200,7 @@ async fn work_that_changes_the_screen_runs_on_to_the_ceiling_and_continue_carrie
     ));
     // The pause ended without done, so the model is told its actions may have run.
     assert!(
-        seen.lock().unwrap()[201]
+        seen.lock().unwrap()[1001]
             .starts_with("request continue\n[Previous request ended before done.")
     );
 }

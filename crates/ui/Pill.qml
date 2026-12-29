@@ -16,6 +16,9 @@ Item {
     // What it does now, if there is something to tell, and what kind of work it is: act open read click type scroll.
     property string step
     property string doing: "act"
+    // Shown while it works and has no step to tell: one of labels.musings, changed now and then.
+    property string musing
+    readonly property bool mused: musing !== "" && label.own === ""
     property list<string> milestones: []
     property int current: 0
     property bool queued: false
@@ -60,6 +63,8 @@ Item {
     // "Held": the task goes on, but only once the user has done something.
     readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held", "Live"].includes(phase)
     readonly property bool voiced: phase === "Listening" || phase === "Speaking"
+    // The ball follows the microphone: while a request is taken, and all through a live conversation.
+    readonly property bool hearing: voiced || phase === "Live" && live !== "connecting" && live !== "waiting"
     // The one button that stands in the body beside the state: carry on, or restart.
     readonly property bool offered: phase === "Paused" || restartable && phase !== "Waiting"
     readonly property bool working: phase === "Thinking" || phase === "Acting"
@@ -91,7 +96,7 @@ Item {
     function wide(tooled) {
         return Math.min(most, phase === "Waiting" ? 420
             : phase === "Speaking" ? tall
-            : label.own === "" ? tall + (tooled ? tools.length * 34 : 0)
+            : label.own === "" ? tall + (mused || label.noted ? musings.width + 24 : 0) + (tooled ? tools.length * 34 : 0)
             : Math.min(working ? 400 : most, unnoted.implicitWidth + tall + 24) + (offered ? carry.implicitWidth + 4 : 0)
                 + (tooled ? tools.length * 34 : 0))
     }
@@ -121,6 +126,31 @@ Item {
         hinting.stop()
         hinted = null
         hint = ""
+    }
+    // As wide as its longest words: a bar that changes its size makes the agent look at the screen again.
+    Column {
+        id: musings
+        visible: false
+        Repeater {
+            model: pill.labels.musings ?? []
+            Text {
+                required property string modelData
+                text: modelData
+                textFormat: Text.PlainText
+                font { pixelSize: label.size; weight: Font.Medium; letterSpacing: -0.1 }
+            }
+        }
+    }
+    onWorkingChanged: if (!working) musing = ""
+    Timer {
+        // A short task ends without any.
+        interval: pill.musing === "" ? 2000 : 5000
+        repeat: true
+        running: pill.working && label.own === ""
+        onTriggered: {
+            const others = (pill.labels.musings ?? []).filter(words => words !== pill.musing)
+            if (others.length > 0) pill.musing = others[Math.floor(Math.random() * others.length)]
+        }
     }
     Timer { id: hinting; property string words; interval: 500; onTriggered: pill.hint = words }
     Component.onCompleted: fit()
@@ -205,7 +235,7 @@ Item {
         pill.rest = pill.lively ? 0 : pill.rest + dt
         if (pill.reduced) {
             pill.w = pill.wantW; pill.h = pill.wantH; pill.d = pill.busy ? 1 : 0
-            pill.lift = pill.voiced ? 1 : 0; pill.beam = 0; pill.flash = 0
+            pill.lift = pill.hearing ? 1 : 0; pill.beam = 0; pill.flash = 0
             pill.loud = Qt.vector3d(pill.level, pill.level * 0.6, 0)
             return
         }
@@ -218,12 +248,12 @@ Item {
         pill.h = spring(pill.h, pill.wantH, "h", 230, 23)
         pill.d = spring(pill.d, pill.busy ? 1 : 0, "d", 150, 17)
         const ease = (now, to, rate) => now + (to - now) * (1 - Math.exp(-rate * dt))
-        pill.lift = ease(pill.lift, pill.voiced ? 1 : 0, 7)
+        pill.lift = ease(pill.lift, pill.hearing ? 1 : 0, 7)
         pill.beam = ease(pill.beam, pill.phase === "Waiting" ? 0.75 : 0, 6)
         pill.flash = ease(pill.flash, 0, 2.4)
         // The spoken voice has no known level here, so it moves gently while it speaks.
         const t = pill.clock, to = pill.phase === "Speaking"
-            ? 0.3 + 0.5 * Math.abs(Math.sin(t * 6)) * (0.65 + 0.35 * Math.sin(t * 2.6)) : pill.voiced ? pill.level : 0
+            ? 0.3 + 0.5 * Math.abs(Math.sin(t * 6)) * (0.65 + 0.35 * Math.sin(t * 2.6)) : pill.hearing ? pill.level : 0
         // Sounds hit at once and fall away slower, the high ones quickest.
         const hear = (now, to, fall) => ease(now, to, to > now ? 38 : fall)
         pill.loud = Qt.vector3d(hear(pill.loud.x, to, 6), hear(pill.loud.y, to * 0.7, 9), hear(pill.loud.z, to * to * 0.8, 15))
@@ -409,7 +439,7 @@ Item {
 
             Line {
                 id: label
-                // The words without a note, which never changes the bar's size.
+                // The words without a note, which changes the bar's size only where there are none.
                 readonly property string own: pill.phase === "Waiting" ? pill.labels.allowTitle
                     : pill.phase === "Live" ? [pill.labels.live, (pill.labels.liveStates ?? {})[pill.live]]
                         .join("  ·  ")
@@ -432,7 +462,7 @@ Item {
                     : pill.tooled ? pill.tools.length * 34 + 14
                     : 16))
                 // Only its first line, so that a long message with line breaks still fits.
-                text: noted ? pill.note.replace(/\s+/g, " ").slice(0, 200) : own
+                text: noted ? pill.note.replace(/\s+/g, " ").slice(0, 200) : pill.mused ? pill.musing : own
                 color: pill.contrast || pill.phase !== "Idle" || pill.note !== "" ? "#ffffff" : "#b6bdca"
                 shimmer: pill.working && !noted && !pill.reduced
                 plain: pill.plain

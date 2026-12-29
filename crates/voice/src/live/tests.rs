@@ -62,6 +62,7 @@ struct Rig {
     speaker: Fake,
     status: Statuses,
     spent: Arc<Mutex<u64>>,
+    loud: Arc<Mutex<Vec<u8>>>,
     session: JoinHandle<String>,
 }
 
@@ -95,6 +96,8 @@ fn start(opts: Opts) -> Rig {
     let (commands, commands_out) = mpsc::unbounded_channel();
     let (events, events_in) = mpsc::channel(64);
     let speaker = Fake::default();
+    let loud = Arc::new(Mutex::new(Vec::new()));
+    let levels = loud.clone();
     let status = Statuses::default();
     let said = status.clone();
     let spent = Arc::new(Mutex::new(0));
@@ -106,6 +109,7 @@ fn start(opts: Opts) -> Rig {
         daemon: opts.daemon,
         mic: heard,
         speaker: Box::new(speaker.clone()),
+        level: Box::new(move |percent| levels.lock().unwrap().push(percent)),
         charge: Box::new(move |nano| {
             let mut total = total.lock().unwrap();
             *total += nano;
@@ -131,7 +135,8 @@ fn start(opts: Opts) -> Rig {
         commands,
         events: events_in,
         // The script decides when the connection ends: by dropping `events`.
-        done: tokio::spawn(async { Err(Failure::Network) }),
+        done: tokio::spawn(async { Err(Failure::Network.into()) }),
+        line: Default::default(),
     };
     Rig {
         mic,
@@ -141,6 +146,7 @@ fn start(opts: Opts) -> Rig {
         speaker,
         status,
         spent,
+        loud,
         session: tokio::spawn(session.run(link)),
     }
 }
@@ -201,7 +207,14 @@ async fn closed(mut commands: mpsc::UnboundedReceiver<Command>, events: mpsc::Se
 
 /// A daemon whose worker does as the words say.
 pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) {
-    fn worker(mut jobs: Jobs, seen: Arc<Mutex<Vec<String>>>) {
+    daemon_showing(b"jpeg".to_vec())
+}
+
+/// And whose screen is `screen`.
+pub(super) fn daemon_showing(
+    screen: Vec<u8>,
+) -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) {
+    fn worker(mut jobs: Jobs, seen: Arc<Mutex<Vec<String>>>, screen: Vec<u8>) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -210,7 +223,7 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
         runtime.block_on(async move {
             while let Some(mut job) = jobs.next().await {
                 if job.kind == JobKind::View {
-                    supervisor.viewed(b"jpeg".to_vec());
+                    supervisor.viewed(screen.clone());
                     let _ = job.events.send(TaskEvent::End(Ended {
                         kind: EndKind::Done,
                         text: String::new(),
@@ -272,7 +285,7 @@ pub(super) fn daemon() -> (tempfile::TempDir, PathBuf, Arc<Mutex<Vec<String>>>) 
     std::thread::spawn(move || {
         run_in(&root, move |jobs| {
             let _ = ready.send(());
-            worker(jobs, theirs)
+            worker(jobs, theirs, screen)
         })
         .unwrap()
     });
@@ -403,6 +416,43 @@ async fn a_short_sound_holds_the_voice_and_it_goes_on() {
         assert_eq!((heard.cuts, heard.held), (0, false));
         assert_eq!(heard.queued, 240_000);
     }
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_bar_is_told_how_loud_the_microphone_is_and_when_it_gives_nothing() {
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    for chunk in speech().chunks(1600).take(20) {
+        rig.mic.send(Ok(chunk.to_vec())).await.unwrap();
+        sleep(Duration::from_millis(100)).await;
+    }
+    {
+        let loud = rig.loud.lock().unwrap();
+        // About fifteen a second, and speech moves it.
+        assert!((25..=35).contains(&loud.len()), "{}", loud.len());
+        assert!(loud.iter().any(|&percent| percent > 30), "{loud:?}");
+    }
+    let notes = |rig: &Rig| {
+        let status = rig.status.lock().unwrap();
+        status.iter().filter(|s| s.1.contains("no sound")).count()
+    };
+    // A quiet room is not a dead microphone.
+    for _ in 0..80 {
+        rig.mic.send(Ok(vec![0.001; 1600])).await.unwrap();
+    }
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(notes(&rig), 0);
+    for _ in 0..59 {
+        rig.mic.send(Ok(vec![0.; 1600])).await.unwrap();
+    }
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(notes(&rig), 0, "not before six seconds");
+    for _ in 0..30 {
+        rig.mic.send(Ok(vec![0.; 1600])).await.unwrap();
+    }
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(notes(&rig), 1, "said once");
     rig.end().await;
 }
 

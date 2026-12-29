@@ -458,7 +458,7 @@ async fn without_video_it_says_so_and_goes_on_with_sound() {
     let mut cloud = Cloud::start(Answer::Refuses(401, "invalid_api_key")).await;
     let link = cloud.client(source());
     let ended = timeout(Duration::from_secs(20), link.done).await.unwrap();
-    assert_eq!(ended.unwrap(), Err(Failure::Key));
+    assert_eq!(ended.unwrap().map_err(|f| f.why), Err(Failure::Key));
     assert!(cloud.socket.try_recv().is_err());
 }
 

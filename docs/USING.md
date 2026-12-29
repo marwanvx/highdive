@@ -10,7 +10,7 @@ A new install shows the Highdive logo for a moment, then opens a short setup gui
 
 The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. The buttons appear when the pointer is on the bar. While Highdive is busy, a round Stop button stands beside it and Settings is hidden.
 
-While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows only its light when there is nothing to tell. That and the reply may be the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
+While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows a few playful words, such as "Diving in…", when there is nothing to tell. That and the reply may be the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
@@ -121,12 +121,12 @@ Talk and be answered aloud, and let a model that can see watch your screen while
 
 1. In Settings, open **Live conversation** and pick a model. Each says whether it can see your screen, and its maker and price.
 2. It uses your Google Gemini or OpenAI key, the same one as under **AI provider and key**. If none is saved, paste it there.
-3. Read what leaves your computer, beside the button: your voice for the whole conversation and, with **Let it see your screen** on, a picture of the window in front about once a second. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. The switch starts on for a model that can see; switch it off if you only want to talk. It costs money for every minute and counts toward your daily spending limit. On its free plan Google may use what you send to improve its products.
+3. Read what leaves your computer, beside the button: your voice for the whole conversation and, with **Let it see your screen** on, a picture of the window in front about once a second. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. The switch starts on for a model that can see; switch it off if you only want to talk. Off counts at once, also if you leave without pressing **Turn on**, and another model you pick stays off. It costs money for every minute and counts toward your daily spending limit. On its free plan Google allows only a few talks a day (connection checks and reconnections count too) and may use what you send to improve its products.
 4. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not and what to do. If the check fails, Live stays as it was.
 
    GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) when you press **Turn on**, or else at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
 
-To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. You can talk over the model. It does small things itself and hands longer work to your AI model. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. The bar's light moves with your voice; if the microphone gives no sound at all, the bar says so. You can talk over the model. It does small things itself and hands longer work to your AI model. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
 
 It can click by the name of a control, or at a place on the picture it sees. Gemini Live Duplex takes one step at a time.
 
@@ -181,7 +181,7 @@ A provider that does not answer is retried and then the request ends. A retry do
 
 ## Limits
 
-- A task pauses after 8 turns with nothing new, or when the same actions have no effect 4 times; say "continue". It also ends after 200 model turns.
+- A task pauses after 8 turns with nothing new, or when the same actions have no effect 4 times; say "continue". It also pauses after 1000 steps.
 - A result can be partial; the reply says what is left.
 - Some apps expose little to accessibility, which makes them harder to operate. On Linux, **See buttons and text in apps** in Settings → Permissions must be on, as it is after a new install: browsers and many others share nothing without it. Restart apps that were open when it was turned on. Chrome and apps built on it, such as VS Code, also need to be started with `--force-renderer-accessibility`.
 - What each desktop supports is in [Compatibility](COMPATIBILITY.md).

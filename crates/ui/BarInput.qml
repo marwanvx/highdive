@@ -1,8 +1,9 @@
 import QtQuick
 
 // The text box: type a request instead of saying it. It is the one window of the bar that takes the
-// keyboard, so it exists only while the user is typing; Enter sends, Escape closes it. Losing focus closes it only
-// when nothing is typed: a task may open a window over it, and what was typed is not lost. The bar
+// keyboard, so it exists only while the user is typing; Enter sends, Escape closes it. Another
+// window may take the keyboard for a moment, such as an app that a stopped task had opened: an empty box closes only
+// when it stays without, and one with text never, so what was typed is not lost. The bar
 // puts it right under the pill, never over it: separate windows have no stacking order of their own.
 Window {
     id: box
@@ -19,6 +20,8 @@ Window {
     // Whether the user is typing here now: the running task waits meanwhile.
     signal composing(bool open)
     property double renewed: 0
+    // It has had the keyboard since it opened.
+    property bool held: false
     // The longest request, in characters.
     required property int longest
     // Text was cut to that length, which is said rather than done silently.
@@ -34,6 +37,7 @@ Window {
     height: Math.round(50 * unit + area.height - oneLine + (cut ? notice.height : 0))
 
     onVisibleChanged: {
+        held = false
         if (visible) {
             requestActivate()
             field.forceActiveFocus()
@@ -41,9 +45,16 @@ Window {
     }
     onActiveChanged: {
         if (!visible) return
-        if (active) composing(true)
-        else if (field.text === "") dismissed()
-        else composing(false)
+        if (active) held = true
+        composing(active)
+    }
+    Timer {
+        interval: 5000
+        running: box.visible && box.held && !box.active && field.text === ""
+        onTriggered: {
+            console.info("highdive: the empty text box was left and closed")
+            box.dismissed()
+        }
     }
 
     function send() {

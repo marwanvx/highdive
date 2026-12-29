@@ -1319,6 +1319,22 @@ impl Feedback {
     }
 
     pub fn send(&mut self, event: VoiceEvent) {
+        if let Some(session) = &mut self.session {
+            let Err(error) = session.feedback(event.clone()) else {
+                return;
+            };
+            self.session = None;
+            // A daemon that only stopped reading is not tried again for the same event.
+            if matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) {
+                return;
+            }
+            // It went and may be back. This event still goes: a lost "listening" would leave
+            // the bar on "Connecting…".
+            self.tried = None;
+        }
         if self.session.is_none()
             && self
                 .tried
@@ -1617,7 +1633,7 @@ mod tests {
             }
         }
 
-        fn accept(&mut self) -> Option<impl Sized> {
+        fn accept(&mut self) -> Option<(impl tokio::io::AsyncRead + Unpin + use<>, Option<u32>)> {
             let wait = Duration::from_millis(200);
             self.runtime
                 .block_on(async { timeout(wait, self.listener.accept()).await })
@@ -1665,6 +1681,32 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1100));
         feedback.send(VoiceEvent::Idle);
         assert!(daemon.accept().is_some() && feedback.session.is_some());
+    }
+
+    #[test]
+    fn a_word_is_not_lost_with_a_connection_that_died() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sock");
+        let mut daemon = Daemon::at(&path);
+        let mut feedback = Feedback::at(Some(path.clone()));
+        let live = |state: &str| VoiceEvent::Live {
+            state: state.into(),
+            text: String::new(),
+            screen: false,
+        };
+        feedback.send(live("connecting"));
+        drop(daemon.accept().expect("no connection"));
+        daemon.end();
+        let mut daemon = Daemon::at(&path);
+        feedback.send(live("listening"));
+        let (stream, _) = daemon.accept().expect("no new connection");
+        let mut lines = BufReader::new(stream);
+        // The first line asks to listen.
+        let heard = daemon.runtime.block_on(async {
+            read_line(&mut lines).await.unwrap();
+            read_line(&mut lines).await.unwrap()
+        });
+        assert!(String::from_utf8(heard).unwrap().contains("listening"));
     }
 
     #[test]

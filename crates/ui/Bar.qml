@@ -19,6 +19,7 @@ Window {
         id: preferencesWindow
         reduced: !bar.animations
         textScale: bar.textScale
+        talking: bar.live !== ""
         transientParent: null
         clearOfBar: bar.windows && bar.spot === "" ? bar.home.y - bar.core - bar.full.y + Math.ceil((pill.brim + pill.tall + pill.foot) * bar.textScale) + bar.gap
             + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0
@@ -166,7 +167,13 @@ Window {
         queued: qsTr("1 waiting"), send: qsTr("Send"),
         listening: qsTr("Listening"), thinking: qsTr("Thinking…"), paused: qsTr("Paused"),
         error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partly done"),
-        held: qsTr("Waiting for you"),
+        held: qsTr("Waiting for you"), gotIt: qsTr("Got it"),
+        // For the moments with no step to tell.
+        musings: [qsTr("Diving in…"), qsTr("Boogieing…"), qsTr("Making waves…"), qsTr("Holding my breath…"),
+            qsTr("Asking the fish…"), qsTr("Dodging sharks…"), qsTr("Doggy-paddling…"), qsTr("Cannonballing…"),
+            qsTr("Bubbling…"), qsTr("Going deeper…"), qsTr("Chasing bubbles…"), qsTr("Surfing…"),
+            qsTr("Bribing a crab…"), qsTr("Moonwalking…"), qsTr("Belly-flopping…"), qsTr("Treasure hunt…"),
+            qsTr("Snorkelling…"), qsTr("Wiggling…"), qsTr("Splashing…"), qsTr("Racing a turtle…")],
         allowTitle: qsTr("Allow this?"), allow: qsTr("Allow"), deny: qsTr("Don't allow"),
         carryOn: qsTr("Carry on"), hint: qsTr("Or say “no”"), stop: qsTr("Stop"),
         restartAdmin: qsTr("Restart as administrator"),
@@ -292,7 +299,7 @@ Window {
         voiceFailed: bar.voiceFailed
         live: bar.live
         liveScreen: bar.liveScreen
-        level: bar.phase === "Listening" ? bar.peak / 100 : 0
+        level: bar.phase === "Listening" || bar.live !== "" ? bar.peak / 100 : 0
         maxWidth: bar.work.width - 32
         onMicrophone: {
             const start = !bar.voice
@@ -307,10 +314,16 @@ Window {
         }
         onDragged: (dx, dy) => bar.drag(dx, dy)
         onDropped: bar.drop()
-        onType: if (bar.typing) bar.closeBox()
-                else bar.typing = true
+        // The second half of a double-click is not a wish to close it.
+        onType: if (!bar.typing) bar.typing = true
+                else if (Date.now() - box.opened > 500) bar.closeBox()
         onSettings: preferencesWindow.openSettings()
-        onQuit: bar.quit()
+        onQuit: {
+            // So that a log tells this from a bar that vanished.
+            console.info("highdive: closed by the user")
+            daemon.shown("closed")
+            bar.quit()
+        }
         onStop: {
             if (bar.live !== "") bar.microphone(false)
             // "close" would send what was said, so Stop ends the listener and it starts over, mic off.
@@ -335,17 +348,30 @@ Window {
         longest: preferencesWindow.maxRequest
         property double startedPrompt: 0
         property bool sent: false
+        property double opened: 0
         onVisibleChanged: {
             if (visible) {
+                opened = Date.now()
                 startedPrompt = bar.approvalId
                 sent = false
                 // Later: Qt says visible before Windows shows the window.
                 if (bar.windows) Qt.callLater(daemon.takeKeyboard, title)
+                keyboard.left = active ? 0 : 5
                 daemon.composing(true)
             } else if (!sent) {
                 // Sent text ends the hold in the daemon instead, once it has arrived.
                 daemon.composing(false)
             }
+        }
+        // Windows may refuse at first. Once the box has had the keyboard, leaving it is the user's choice.
+        onActiveChanged: if (active) keyboard.left = 0
+        Timer {
+            id: keyboard
+            property int left: 0
+            interval: 120
+            repeat: true
+            running: bar.windows && box.visible && left > 0
+            onTriggered: { left--; if (!box.active) daemon.takeKeyboard(box.title) }
         }
         placeholder: bar.phase === "Question" ? bar.words.answer : bar.words.placeholder
         sendLabel: bar.words.send
@@ -511,9 +537,9 @@ Window {
                 said.hush()
                 return
             }
-            // An accepted correction: the task goes on, so it only shows that it was heard.
+            // An accepted correction: the task goes on, and the user knows what they said.
             if (state === "steer") {
-                bar.tell(text)
+                bar.tell(bar.words.gotIt)
                 return
             }
             bar.restartable = state === "administrator"

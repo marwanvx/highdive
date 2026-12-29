@@ -18,7 +18,7 @@ The schemas are closed: unknown tools and fields are rejected.
 | `plan` | Show the user a short plan |
 | `ask_user`, `done` | End with a question or an answer |
 
-The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `check`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs.
+The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `check`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs. Of a longer call the first 20 steps run, and the model is shown the result and what is left.
 
 An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last until the next request, window switch or launch. System window ids are not sent to the model.
 
@@ -64,11 +64,11 @@ After input, frames are watched for up to 500 ms, ending early once the window h
 
 ### Limits
 
-There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 200 actions (planning, notes and ending are free) and 200 model turns (with Codex, 401 tool calls). A new request resets both.
+There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 1000 actions (planning, notes and ending are free) and 1000 model turns (with Codex, 2001 tool calls). A new request resets both.
 
 ### The conversation
 
-A keyed engine keeps one conversation across requests, in memory only. A request that comes more than two hours after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works.
+A keyed engine keeps one conversation across requests, in memory only. A request that comes more than two hours after the last activity starts a new one, unless the task before it stopped halfway, so "continue" still works. When the last reply read more than 60,000 tokens, a new request keeps only the task before it. Codex is told to shorten its thread at 100,000 tokens.
 
 A session that is replaced, after a task had to be dropped or because settings changed, hands its conversation to the new one (`Keyed::past`, `resume`). It is taken only with the same protocol, server address and key, never with a deleted or edited memory in it, and with another model only on Anthropic and compatible servers, without what the first model signed or heard. The round that was dropped may still be reading its reply: the state is not locked while the provider writes. An error keeps the conversation only if the same history may be sent again (no network, timeout, rate limit, 5xx, a cut-off reply); any other would repeat. A Codex thread is kept after a turn that failed, unless the context is full. It lives in the Codex process, so a change of model or instructions, or a stop not confirmed within 150 ms, starts another. Whenever a conversation is lost, the next reply says so and why. When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request; that connection carries no key and no content.
 

@@ -1,15 +1,28 @@
 //! Both wires against a local server that speaks from the makers' own examples
 //! (tests/fixtures/live/*/SOURCES.md). What we send is checked strictly: a field that is in no
 //! example and not listed here by name fails, and so does a missing one.
-use super::{Command, Event, Failure, Protocol, prompt, protocol, session::Link, socket::open};
+use super::{
+    Call, Command, Event, Failed, Failure, Protocol, prompt, protocol,
+    session::{Link, Session},
+    socket::open,
+    tests::{Fake, daemon, daemon_showing},
+};
 use futures_util::{SinkExt, StreamExt};
+use highdive_core::commands::Phrases;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::mpsc,
-    time::timeout,
+    time::{Instant, sleep, timeout},
 };
 use tokio_tungstenite::{
     accept_hdr_async,
@@ -258,7 +271,7 @@ async fn failed(link: Link) -> Failure {
         .expect("it ends")
         .is_some()
     {}
-    link.done.await.unwrap().expect_err("a failure")
+    link.done.await.unwrap().expect_err("a failure").why
 }
 
 /// Create, connect, and the server's word that it started.
@@ -363,10 +376,6 @@ fn report(name: &str, mut all: Vec<Duration>) -> (Duration, Duration) {
 /// `cargo test -p highdive-voice --lib latency -- --nocapture`.
 #[tokio::test]
 async fn latency_of_our_part_of_each_way() {
-    use super::{
-        session::Session,
-        tests::{Fake, daemon},
-    };
     let (_dir, path, _) = daemon();
     let mut server = Server::start(None).await;
     let link = open(model("gemini-live-1", &server.base));
@@ -378,6 +387,7 @@ async fn latency_of_our_part_of_each_way() {
         daemon: path,
         mic: heard,
         speaker: Box::new(speaker.clone()),
+        level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),
         phrases: highdive_core::commands::Phrases::english(),
@@ -727,11 +737,8 @@ async fn gemini_4_live_from_start_to_close() {
         ],
     );
     // A silent one would cut the model off for nothing, so it goes as video, like a frame.
-    link.commands.send(show(true)).unwrap();
-    link.commands
-        .send(Command::Picture(vec![0xff, 0xd8]))
-        .unwrap();
-    for _ in 0..2 {
+    for command in [show(true), Command::Picture(vec![0xff, 0xd8])] {
+        link.commands.send(command).unwrap();
         strict(
             &server.message().await,
             &[fixture!("gemini-bidi/client-video.json")],
@@ -941,6 +948,65 @@ async fn errors_and_closes_from_the_server_end_it_with_their_reason() {
     assert!(matches!(event(&mut link).await, Event::Audio(_)));
 }
 
+/// What a session that fails ends with, all of it.
+async fn ends_with(mut link: Link) -> Failed {
+    while timeout(Duration::from_secs(20), link.events.recv())
+        .await
+        .expect("it ends")
+        .is_some()
+    {}
+    link.done.await.unwrap().expect_err("a failure")
+}
+
+#[tokio::test]
+async fn a_failure_tells_the_code_and_number_and_what_went_last_and_none_of_their_text() {
+    // A limit at the door, as Google words it.
+    for id in ["gemini-live-1", "gemini-4-live"] {
+        let server = Server::start(Some(Refuse(429, "too_many_requests"))).await;
+        let failed = ends_with(open(model(id, &server.base))).await;
+        assert_eq!(
+            failed.sentence("Google"),
+            "Google's usage limit is reached. Try again later. (too_many_requests, HTTP 429)"
+        );
+    }
+    // In a message, and in the words of a close frame.
+    for say in [
+        Say::Text(r#"{"error": {"code": "too_many_requests", "message": "Ann"}}"#.into()),
+        Say::Close(1011, "too_many_requests: Ann"),
+    ] {
+        let mut server = Server::start(None).await;
+        let link = open(model("gemini-4-live", &server.base));
+        server.next().await;
+        server.message().await;
+        server.say.send(say).unwrap();
+        let failed = ends_with(link).await;
+        assert_eq!(failed.why, Failure::Limit);
+        assert_eq!(failed.code, Some("too_many_requests"));
+        assert!(!failed.sentence("Google").contains("Ann"), "{failed:?}");
+    }
+    // A refusal of what was sent, after some sound.
+    let mut server = Server::start(None).await;
+    let mut link = open(model("gemini-4-live", &server.base));
+    server.next().await;
+    server.message().await;
+    server.say(fixture!("gemini-bidi/server-setup-complete.json"));
+    assert_eq!(event(&mut link).await, Event::Ready);
+    link.audio.send(vec![1; 320]).await.unwrap();
+    server.next().await;
+    server.say(r#"{"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Ann"}}"#);
+    server.say.send(Say::Close(1007, "Ann said")).unwrap();
+    let failed = ends_with(link).await;
+    assert_eq!(
+        (failed.why, failed.code, failed.number, failed.last),
+        (
+            Failure::Rejected,
+            Some("invalid_argument"),
+            Some(400),
+            Some("audio")
+        )
+    );
+}
+
 #[tokio::test]
 async fn a_socket_that_opens_and_says_nothing_is_given_up() {
     let mut server = Server::start(None).await;
@@ -965,7 +1031,7 @@ async fn the_check_is_ready_or_says_why_and_leaves_no_session() {
 
     let server = Server::start(Some(Refuse(401, "invalid_api_key"))).await;
     let check = super::socket::check(model("gemini-live-1", &server.base));
-    assert_eq!(check.await, Err(Failure::Key));
+    assert_eq!(check.await.map_err(|f| f.why), Err(Failure::Key));
 }
 
 #[tokio::test]
@@ -982,4 +1048,230 @@ async fn an_uneven_line_loses_and_reorders_nothing() {
     for n in 0..60 {
         assert_eq!(event(&mut link).await, Event::Heard(format!("{n} ")));
     }
+}
+
+/// A line to `server` that takes `rate` bytes a second from us, and nothing while `stalled`. What
+/// it cannot take yet waits in the buffers on the way, as on a slow line.
+async fn slow_line(server: std::net::SocketAddr, rate: u64, stalled: Arc<AtomicBool>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (client, _) = listener.accept().await.unwrap();
+        let server = tokio::net::TcpStream::connect(server).await.unwrap();
+        let (mut from, mut back) = client.into_split();
+        let (mut answers, mut to) = server.into_split();
+        tokio::spawn(async move { tokio::io::copy(&mut answers, &mut back).await });
+        let mut part = [0; 4096];
+        // By the clock, and what a late timer cost is made up: Windows wakes every 16 ms at best.
+        let mut free = Instant::now();
+        loop {
+            while stalled.load(Ordering::Relaxed) {
+                sleep(Duration::from_millis(20)).await;
+            }
+            let Ok(n @ 1..) = from.read(&mut part).await else {
+                return;
+            };
+            let late = Instant::now() - Duration::from_millis(50);
+            free = free.max(late) + Duration::from_micros(n as u64 * 1_000_000 / rate);
+            tokio::time::sleep_until(free).await;
+            if to.write_all(&part[..n]).await.is_err() {
+                return;
+            }
+        }
+    });
+    base
+}
+
+/// A screen with enough on it to make a JPEG as large as a real one.
+fn busy_screen() -> Vec<u8> {
+    let (width, height) = (1600, 900);
+    let mut seed = 1u32;
+    let bgr: Vec<u8> = (0..width * height * 3)
+        .map(|n| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            if n / (width * 3) % 12 == 0 {
+                (seed >> 24) as u8
+            } else {
+                200
+            }
+        })
+        .collect();
+    highdive_desktop::capture::bgr_to_jpeg(width, height, &bgr).unwrap()
+}
+
+/// A connection to an imitation of Gemini 4 Live over such a line, past the setup message.
+async fn gemini_4_over_a_line(
+    rate: u64,
+) -> (
+    Link,
+    mpsc::UnboundedReceiver<Saw>,
+    mpsc::UnboundedSender<Say>,
+    Arc<AtomicBool>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (saw, mut seen) = mpsc::unbounded_channel();
+    let (say, mut told) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        talk(stream, &saw, &mut told).await;
+    });
+    let stalled = Arc::new(AtomicBool::new(false));
+    let base = slow_line(address, rate, stalled.clone()).await;
+    let model = highdive_core::live::model("gemini-4-live").unwrap();
+    let setup = prompt::setup(model);
+    let link = open(protocol(model, KEY.into(), setup, Some(&base)));
+    while !matches!(seen.recv().await.unwrap(), Saw::Message(_)) {}
+    (link, seen, say, stalled)
+}
+
+#[tokio::test]
+async fn one_picture_waits_the_newest_and_an_answer_stays_behind_its_own() {
+    let (mut link, mut seen, say, _) = gemini_4_over_a_line(200_000).await;
+    say.send(Say::Text(r#"{"setupComplete":{}}"#.into()))
+        .unwrap();
+    assert_eq!(link.events.recv().await, Some(Event::Ready));
+    // Each is told apart by its size.
+    let picture = |kb: usize| Command::Picture(vec![0; kb * 1000]);
+    let call = Call {
+        id: "1".into(),
+        name: "look".into(),
+        args: json!({}),
+    };
+    for command in [picture(90), picture(60), picture(30)] {
+        link.commands.send(command).unwrap();
+    }
+    let mut got = Vec::new();
+    while got.len() < 4 {
+        let next = timeout(Duration::from_secs(10), seen.recv()).await;
+        let Saw::Message(message) = next.expect("a message").unwrap() else {
+            panic!("the connection was lost");
+        };
+        match message["realtimeInput"]["video"]["data"].as_str() {
+            Some(video) => got.push(video.len() * 3 / 4 / 1000),
+            None => got.push(0),
+        }
+        if got.len() == 2 {
+            // The first of the two is on its way, the second waits and the answer is about it.
+            link.commands.send(picture(15)).unwrap();
+            link.commands.send(picture(12)).unwrap();
+            let result = Command::Result {
+                call: call.clone(),
+                ok: true,
+                text: "sent".into(),
+                shows: false,
+            };
+            link.commands.send(result).unwrap();
+        }
+    }
+    assert_eq!(got, [90, 30, 12, 0]);
+}
+
+#[tokio::test]
+async fn a_line_that_takes_nothing_for_a_while_is_slow_not_lost() {
+    let (mut link, mut seen, say, stalled) = gemini_4_over_a_line(50_000_000).await;
+    say.send(Say::Text(r#"{"setupComplete":{}}"#.into()))
+        .unwrap();
+    assert_eq!(link.events.recv().await, Some(Event::Ready));
+    stalled.store(true, Ordering::Relaxed);
+    // More than the buffers on the way hold, so that the send itself has to wait.
+    let jpeg = Some(vec![0; 12_000_000]);
+    let show = Command::Show {
+        jpeg,
+        text: "Now.".into(),
+        silent: false,
+    };
+    link.commands.send(show).unwrap();
+    // Longer than one send was ever given.
+    sleep(Duration::from_secs(7)).await;
+    stalled.store(false, Ordering::Relaxed);
+    let next = timeout(Duration::from_secs(20), seen.recv()).await;
+    let Saw::Message(message) = next.expect("the picture").unwrap() else {
+        panic!("the connection was given up");
+    };
+    assert_eq!(
+        message["clientContent"]["turns"][0]["parts"][1]["text"],
+        "Now."
+    );
+}
+
+#[tokio::test]
+async fn on_a_slow_line_the_voice_still_arrives_in_time_while_the_screen_is_shared() {
+    let screen = busy_screen();
+    assert!(
+        (350_000..700_000).contains(&screen.len()),
+        "{}",
+        screen.len()
+    );
+    // About what the line of the report sends.
+    let (link, mut seen, say, _) = gemini_4_over_a_line(100_000).await;
+    let model = highdive_core::live::model("gemini-4-live").unwrap();
+    let (_dir, daemon, _) = daemon_showing(screen);
+    let (mic, heard) = mpsc::channel(64);
+    let session = Session {
+        model,
+        screen: true,
+        daemon,
+        mic: heard,
+        speaker: Box::new(Fake::default()),
+        level: Box::new(|_| {}),
+        charge: Box::new(|_| Ok(())),
+        status: Box::new(|_, _, _| {}),
+        phrases: Phrases::english(),
+    };
+    let session = tokio::spawn(session.run(link));
+    say.send(Say::Text(r#"{"setupComplete":{}}"#.into()))
+        .unwrap();
+
+    // 20 ms of sound every 20 ms, each chunk numbered in its first sample.
+    let began = Instant::now();
+    let speaking = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(20));
+        let mut sent = Vec::new();
+        for n in 0..500 {
+            tick.tick().await;
+            let mut chunk = vec![0.; 320];
+            chunk[0] = (n as f32 + 1.5) / 32767.;
+            sent.push(Instant::now());
+            mic.send(Ok(chunk)).await.unwrap();
+        }
+        (mic, sent)
+    });
+    let mut arrived = Vec::new();
+    let mut pictures = Vec::new();
+    while arrived.len() < 500 {
+        let next = timeout(Duration::from_secs(30), seen.recv()).await;
+        let Saw::Message(message) = next.expect("the sound arrives").unwrap() else {
+            panic!("the connection was lost");
+        };
+        let input = &message["realtimeInput"];
+        if let Some(audio) = input["audio"]["data"].as_str() {
+            let first = super::pcm_from(audio)[0];
+            arrived.push((first as usize - 1, Instant::now()));
+        } else if let Some(video) = input["video"]["data"].as_str() {
+            pictures.push(video.len());
+        }
+    }
+    let (mic, sent) = speaking.await.unwrap();
+    let late: Vec<Duration> = arrived.iter().map(|&(n, at)| at - sent[n]).collect();
+    let worst = late.iter().max().unwrap();
+    println!(
+        "worst {worst:?} after {:?}, pictures {pictures:?}",
+        began.elapsed()
+    );
+    assert!(
+        *worst < Duration::from_millis(2000),
+        "the voice was held up {worst:?}; pictures {pictures:?}"
+    );
+    // Once the line is measured, the sound waits for a small picture at most.
+    assert!(
+        late[250..].iter().max().unwrap() < &Duration::from_millis(1300),
+        "{:?}",
+        late[250..].iter().max()
+    );
+    assert!(pictures.len() >= 3, "{pictures:?}");
+    assert!(pictures.iter().all(|&len| len < 150_000), "{pictures:?}");
+    drop(mic);
+    session.abort();
 }

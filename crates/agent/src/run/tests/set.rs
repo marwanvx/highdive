@@ -405,6 +405,29 @@ async fn only_a_step_that_may_use_the_keyboard_or_pointer_waits_for_a_late_dialo
 }
 
 #[test]
+fn of_too_many_steps_the_first_run_and_the_rest_is_named() {
+    let (mut t, s) = tools(true);
+    run(&mut t, "screenshot", "");
+    let step = r#"{"op":"set","element":"1","number":1}"#;
+    offer(&s, vec![reachable("slider", "Volume", 100)]);
+    s.operable.lock().unwrap().number = true;
+    run(&mut t, "elements", "");
+    let r = act(
+        &mut t,
+        &format!(r#"{{"steps":[{}]}}"#, [step; 23].join(",")),
+    );
+    assert_eq!(sets(&s).len(), 20, "{}", r.text);
+    assert!(!r.ok, "the rest is still to do");
+    for said in [
+        "Ran 20 of 23",
+        "Look at the result",
+        "Not run: 21 set, 22 set, 23 set",
+    ] {
+        assert!(r.text.contains(said), "{}", r.text);
+    }
+}
+
+#[test]
 fn a_note_is_a_step_beside_a_real_action() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "");

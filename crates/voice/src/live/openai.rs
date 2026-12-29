@@ -1,7 +1,7 @@
 //! GPT-Live's words, over its WebSocket or a WebRTC data channel ([`super::rtc`]), with client
 //! delegation: the model says only that it hands work over, and Highdive takes the request from the
 //! transcript. Fields and names are those of OpenAI's documents and SDK (openai-python 3.76.1).
-use super::{Command, Decoded, Event, Failure, Protocol, Setup, pcm_base64, pcm_from};
+use super::{Command, Decoded, Event, Failed, Failure, Protocol, Setup, pcm_base64, pcm_from};
 use serde_json::{Value, json};
 
 const ADDRESS: &str = "wss://api.openai.com";
@@ -222,16 +222,14 @@ impl Protocol for GptLive {
                 all.push(match text("reason") {
                     // Ours, or the session's own end; a lost connection may be taken up again.
                     "connection_lost" => Decoded::Reconnect,
-                    "content" => Decoded::Trouble(Failure::Closed),
+                    "content" => Decoded::Trouble(Failure::Closed.into()),
                     _ => Decoded::Closed,
                 });
                 return all;
             }
             "error" => {
-                let error = &event["error"];
-                let named = |key: &str| Failure::from_code(error[key].as_str().unwrap_or_default());
-                let failure = named("code").or_else(|| named("type"));
-                Some(Decoded::Trouble(failure.unwrap_or(Failure::Busy)))
+                let failed = Failed::from_error(&event["error"], None, Failure::Busy);
+                Some(Decoded::Trouble(failed))
             }
             _ => None,
         };

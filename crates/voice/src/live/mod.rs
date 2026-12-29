@@ -1,6 +1,7 @@
 //! Live conversation: the microphone goes to a model that answers aloud. One adapter layer
 //! ([`Protocol`]) says each maker's words, [`socket`] carries them and [`session`] acts on them
 //! (see docs/architecture/voice.md).
+use highdive_core::debuglog::{self, Entry};
 use serde_json::Value;
 
 pub mod bidi;
@@ -86,7 +87,7 @@ pub enum Decoded {
     Reconnect,
     /// The session is over on the server.
     Closed,
-    Trouble(Failure),
+    Trouble(Failed),
 }
 
 /// Why a session failed, in words of our own: nothing the server wrote is shown or kept.
@@ -142,42 +143,25 @@ impl Failure {
         )
     }
 
+    /// Its fixed name, for the debug log.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Key => "key",
+            Self::Credit => "credit",
+            Self::Model => "model",
+            Self::Region => "region",
+            Self::Limit => "limit",
+            Self::Busy => "busy",
+            Self::Network => "network",
+            Self::Silent => "silent",
+            Self::Closed => "closed",
+            Self::Rejected => "rejected",
+        }
+    }
+
     /// Both makers' error codes, in any case; anything else is None.
     pub(crate) fn from_code(code: &str) -> Option<Self> {
-        let code = code.to_ascii_lowercase();
-        Some(match code.as_str() {
-            "authentication" | "unauthenticated" | "invalid_api_key" | "permission_denied" => {
-                Self::Key
-            }
-            "payment_required"
-            | "failed_precondition"
-            | "insufficient_quota"
-            | "credit_balance_exhausted" => Self::Credit,
-            c if c.ends_with("spend_limit_exceeded")
-                || c == "organization_usage_limit_exceeded" =>
-            {
-                Self::Credit
-            }
-            "model_not_found" | "invalid_model" | "not_found" => Self::Model,
-            "unsupported_country_region_territory" => Self::Region,
-            "rate_limit_exceeded"
-            | "quota_exceeded"
-            | "too_many_requests"
-            | "resource_exhausted"
-            | "slow_down" => Self::Limit,
-            "api_error"
-            | "server_error"
-            | "service_unavailable"
-            | "server_is_overloaded"
-            | "deadline_exceeded"
-            | "internal"
-            | "unavailable" => Self::Busy,
-            "invalid_request"
-            | "invalid_request_error"
-            | "invalid_argument"
-            | "parameter_unknown" => Self::Rejected,
-            _ => return None,
-        })
+        known(code).map(|(_, why)| why)
     }
 
     pub(crate) fn from_status(status: u16, code: &str) -> Self {
@@ -192,6 +176,128 @@ impl Failure {
             _ => named.unwrap_or(Self::Rejected),
         }
     }
+}
+
+/// The makers' error codes: apart from a close frame's words, all that is ever kept of what they
+/// say.
+const CODES: &[(&str, Failure)] = &[
+    ("authentication", Failure::Key),
+    ("unauthenticated", Failure::Key),
+    ("invalid_api_key", Failure::Key),
+    ("permission_denied", Failure::Key),
+    ("payment_required", Failure::Credit),
+    ("failed_precondition", Failure::Credit),
+    ("insufficient_quota", Failure::Credit),
+    ("credit_balance_exhausted", Failure::Credit),
+    ("organization_usage_limit_exceeded", Failure::Credit),
+    ("model_not_found", Failure::Model),
+    ("invalid_model", Failure::Model),
+    ("not_found", Failure::Model),
+    ("unsupported_country_region_territory", Failure::Region),
+    ("rate_limit_exceeded", Failure::Limit),
+    ("quota_exceeded", Failure::Limit),
+    ("too_many_requests", Failure::Limit),
+    ("resource_exhausted", Failure::Limit),
+    ("slow_down", Failure::Limit),
+    ("api_error", Failure::Busy),
+    ("server_error", Failure::Busy),
+    ("service_unavailable", Failure::Busy),
+    ("server_is_overloaded", Failure::Busy),
+    ("deadline_exceeded", Failure::Busy),
+    ("internal", Failure::Busy),
+    ("unavailable", Failure::Busy),
+    ("invalid_request", Failure::Rejected),
+    ("invalid_request_error", Failure::Rejected),
+    ("invalid_argument", Failure::Rejected),
+    ("parameter_unknown", Failure::Rejected),
+];
+
+/// A maker's code as our own copy of the word.
+fn known(code: &str) -> Option<(&'static str, Failure)> {
+    let code = code.to_ascii_lowercase();
+    if code.ends_with("spend_limit_exceeded") {
+        return Some(("spend_limit_exceeded", Failure::Credit));
+    }
+    CODES.iter().find(|(word, _)| *word == code).copied()
+}
+
+/// Why a session failed, with what tells one cause from another: fixed words and numbers only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub why: Failure,
+    /// The maker's error code, or a word of ours for what its close frame said.
+    pub code: Option<&'static str>,
+    /// An HTTP status, or from 1000 on a WebSocket close code.
+    pub number: Option<u16>,
+    /// The kind of message that went to the server last.
+    pub last: Option<&'static str>,
+}
+
+impl From<Failure> for Failed {
+    fn from(why: Failure) -> Self {
+        Self {
+            why,
+            code: None,
+            number: None,
+            last: None,
+        }
+    }
+}
+
+impl Failed {
+    /// The sentence for the user, with the code and number for a report.
+    pub fn sentence(self, maker: &str) -> String {
+        let number = self.number.map(|n| match n {
+            1000.. => format!("close code {n}"),
+            _ => format!("HTTP {n}"),
+        });
+        let detail: Vec<String> = self
+            .code
+            .map(str::to_owned)
+            .into_iter()
+            .chain(number)
+            .collect();
+        let sentence = self.why.sentence(maker);
+        if detail.is_empty() {
+            sentence
+        } else {
+            format!("{sentence} ({})", detail.join(", "))
+        }
+    }
+
+    /// From the `error` object of a message or a response, whose HTTP status is `status`.
+    pub(crate) fn from_error(error: &Value, status: Option<u16>, unknown: Failure) -> Self {
+        let code = ["code", "status", "type"]
+            .iter()
+            .find_map(|key| known(error[*key].as_str()?));
+        let number = status.or_else(|| {
+            let code = &error["code"];
+            let number = code.as_u64().or_else(|| code.as_str()?.parse().ok())?;
+            u16::try_from(number)
+                .ok()
+                .filter(|n| (100..600).contains(n))
+        });
+        let why = match number {
+            Some(number) => Failure::from_status(number, code.map_or("", |c| c.0)),
+            None => code.map_or(unknown, |c| c.1),
+        };
+        Self {
+            number,
+            code: code.map(|c| c.0),
+            ..why.into()
+        }
+    }
+}
+
+/// A step of a live conversation in the debug log.
+pub(crate) fn record(what: &'static str, failed: Option<Failed>) {
+    debuglog::record(Entry::Live {
+        what,
+        why: failed.map(|f| f.why.name()),
+        error: failed.and_then(|f| f.code),
+        code: failed.and_then(|f| f.number),
+        last: failed.and_then(|f| f.last),
+    });
 }
 
 /// What a session is told at its start.

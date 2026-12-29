@@ -16,12 +16,14 @@ use std::{
     io,
     os::windows::io::AsRawHandle,
     path::{Path, PathBuf},
+    sync::mpsc::{Receiver, Sender, channel},
+    thread,
     time::{Duration, Instant},
 };
 use tokio::{
     io::AsyncWriteExt,
     net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
-    runtime::{Builder, Runtime},
+    runtime::Builder,
     signal::windows::{ctrl_break, ctrl_c, ctrl_close},
     time::{sleep, timeout},
 };
@@ -163,32 +165,56 @@ fn only_readable(name: &str) -> bool {
         })
 }
 
-/// A blocking connection for a caller that is not async.
+/// A blocking connection. The pipe lives on a thread of its own, because a caller may be inside an
+/// async runtime (a live conversation tells the bar from there), where starting another one panics.
 pub(crate) struct Writer {
-    // Dropped before the runtime it is registered with.
-    pipe: NamedPipeClient,
-    runtime: Runtime,
+    lines: Sender<Vec<u8>>,
+    written: Receiver<io::Result<()>>,
 }
 
 /// Connect and send `first`.
 pub(crate) fn writer(path: &Path, first: &[u8]) -> io::Result<Writer> {
-    let runtime = Builder::new_current_thread().enable_all().build()?;
-    let pipe = runtime.block_on(async {
-        let mut pipe = timeout(Duration::from_secs(2), connect(path)).await??;
-        pipe.write_all(first).await?;
-        io::Result::Ok(pipe)
-    })?;
-    Ok(Writer { pipe, runtime })
+    let (lines, waiting) = channel::<Vec<u8>>();
+    let (done, written) = channel();
+    let path = path.to_owned();
+    thread::spawn(move || {
+        let opened = Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .and_then(|runtime| {
+                let pipe = runtime
+                    .block_on(async { timeout(Duration::from_secs(2), connect(&path)).await? })?;
+                Ok((runtime, pipe))
+            });
+        // The pipe is dropped before the runtime it is registered with.
+        let (runtime, mut pipe) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                let _ = done.send(Err(error));
+                return;
+            }
+        };
+        for line in waiting {
+            // A daemon that stops reading must cost one second, not hang the recognizer.
+            let wrote = runtime
+                .block_on(async { timeout(Duration::from_secs(1), pipe.write_all(&line)).await? });
+            if done.send(wrote).is_err() {
+                return;
+            }
+        }
+    });
+    let mut writer = Writer { lines, written };
+    io::Write::write_all(&mut writer, first)?;
+    Ok(writer)
 }
 
 impl io::Write for Writer {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let pipe = &mut self.pipe;
-        // A daemon that stops reading must cost one second, not hang the recognizer.
-        self.runtime.block_on(async {
-            timeout(Duration::from_secs(1), pipe.write_all(buffer)).await??;
-            Ok(buffer.len())
-        })
+        // When the thread has ended, what it said last, if anything, is the reason.
+        let _ = self.lines.send(buffer.to_vec());
+        let wrote = self.written.recv();
+        wrote.unwrap_or_else(|_| Err(io::ErrorKind::BrokenPipe.into()))?;
+        Ok(buffer.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -237,7 +263,33 @@ mod tests {
         os::windows::{fs::OpenOptionsExt, process::CommandExt},
         process::{Child, Command, Stdio},
     };
-    use tokio::io::AsyncReadExt;
+    use tokio::{io::AsyncReadExt, runtime::Runtime};
+
+    #[test]
+    fn a_line_can_be_sent_from_inside_an_async_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sock");
+        let served = path.clone();
+        let (ready, bound) = channel();
+        let server = thread::spawn(move || {
+            runtime().block_on(async {
+                let mut listener = Listener::bind(&served).unwrap();
+                ready.send(()).unwrap();
+                let (mut pipe, _) = listener.accept().await.unwrap();
+                let mut said = String::new();
+                // The client's end of the pipe closing may be reported as an error.
+                let _ = pipe.read_to_string(&mut said).await;
+                said
+            })
+        });
+        bound.recv().unwrap();
+        // As a live conversation does when it tells the bar that it is ready.
+        runtime().block_on(async {
+            let mut pipe = writer(&path, b"first\n").unwrap();
+            pipe.write_all(b"second\n").unwrap();
+        });
+        assert_eq!(server.join().unwrap(), "first\nsecond\n");
+    }
 
     fn runtime() -> Runtime {
         Builder::new_current_thread().enable_all().build().unwrap()

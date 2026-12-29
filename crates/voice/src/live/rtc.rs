@@ -3,13 +3,13 @@
 //! does no I/O of its own, so the loop here carries its packets. When the video connection cannot be
 //! made, the session says so and goes on over the socket with sound only.
 use super::{
-    Command, Decoded, Event, Failure, Protocol,
+    Command, Decoded, Event, Failed, Failure, Protocol,
     openai::GptLive,
+    record,
     session::Link,
     socket::{self, CLOSE, CONNECT, LASTED, READY, RECONNECTS, Wire},
     video::Screen,
 };
-use highdive_core::debuglog::{self, Entry};
 use openh264::OpenH264API;
 use std::{collections::VecDeque, net::SocketAddr, time::Duration};
 use str0m::{
@@ -32,16 +32,12 @@ const DEAF: Duration = Duration::from_secs(20);
 /// What the microphone gives, and the model's voice is asked in.
 const RATE: u32 = 16000;
 
-fn record(what: &'static str) {
-    debuglog::record(Entry::Live { what, code: None });
-}
-
 enum Left {
     Done,
     /// The server ended the session, or the account cannot have one.
-    Ended(Failure),
+    Ended(Failed),
     /// The connection could not be made, or went.
-    Lost(Failure),
+    Lost(Failed),
 }
 
 /// `screen` gives the video library, or why there is none; it may have to download it first.
@@ -56,8 +52,12 @@ pub fn open(
         audio: heard,
         commands: told,
         events,
+        line: Default::default(),
+        last: "",
     };
     Link {
+        // Its video goes as it is encoded, over UDP: nothing queues behind it.
+        line: wire.line.clone(),
         maker: model.maker(),
         output_rate: RATE,
         calls_tools: false,
@@ -76,7 +76,7 @@ async fn run(
     mut model: GptLive,
     screen: impl FnOnce() -> Result<OpenH264API, String> + Send + 'static,
     mut wire: Wire,
-) -> Result<(), Failure> {
+) -> Result<(), Failed> {
     // As in socket::run.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -96,9 +96,16 @@ async fn run(
         let began = Instant::now();
         match connection(&mut model, &mut screen, &mut wire, &mut started).await {
             Left::Done => return Ok(()),
-            Left::Ended(why) => return Err(why),
-            Left::Lost(why) if why.fatal() => return Err(why),
-            Left::Lost(_) => {
+            Left::Ended(why) => {
+                record("failed", Some(why));
+                return Err(why);
+            }
+            Left::Lost(why) if why.why.fatal() => {
+                record("failed", Some(why));
+                return Err(why);
+            }
+            Left::Lost(why) => {
+                record("lost", Some(why));
                 if began.elapsed() >= LASTED {
                     reconnects = 0;
                 }
@@ -112,7 +119,7 @@ async fn run(
                     return sound_only(model, wire, why.into()).await;
                 }
                 reconnects += 1;
-                record("reconnect");
+                record("reconnect", None);
                 sleep(Duration::from_millis(300) * reconnects).await;
                 // What was said meanwhile is gone.
                 while wire.audio.try_recv().is_ok() {}
@@ -122,8 +129,8 @@ async fn run(
 }
 
 /// Say that it cannot see, and go on over the socket.
-async fn sound_only(model: GptLive, wire: Wire, why: String) -> Result<(), Failure> {
-    record("no_video");
+async fn sound_only(model: GptLive, wire: Wire, why: String) -> Result<(), Failed> {
+    record("no_video", None);
     let _ = wire.events.send(Event::Blind(why)).await;
     socket::run(Box::new(model), wire).await
 }
@@ -156,7 +163,7 @@ struct Peer {
 }
 
 /// Offer sound, the screen and the events, and take the server's answer.
-async fn offer(model: &mut GptLive, events: &mpsc::Sender<Event>) -> Result<Peer, Failure> {
+async fn offer(model: &mut GptLive, events: &mpsc::Sender<Event>) -> Result<Peer, Failed> {
     let socket = local(&model.authority())
         .await
         .map_err(|_| Failure::Network)?;
@@ -176,7 +183,7 @@ async fn offer(model: &mut GptLive, events: &mpsc::Sender<Event>) -> Result<Peer
     let (sdp, pending) = change.apply().ok_or(Failure::Rejected)?;
     let (url, headers, body) = model.offer(&sdp.to_sdp_string());
     let made = tokio::task::spawn_blocking(move || socket::post(&url, &headers, &body)).await;
-    let made = made.unwrap_or(Err(Failure::Network))?;
+    let made = made.unwrap_or(Err(Failure::Network.into()))?;
     // Billed from here on, whether or not we get through.
     let _ = events.send(model.created()).await;
     let answer = made["transport"]["sdp"].as_str().unwrap_or_default();
@@ -214,14 +221,14 @@ async fn connection(
     let codecs = opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Voip)
         .and_then(|e| Ok((e, opus::Decoder::new(RATE, opus::Channels::Mono)?)));
     let Ok((mut encoder, mut decoder)) = codecs else {
-        return Left::Lost(Failure::Network);
+        return Left::Lost(Failure::Network.into());
     };
     let mut peer = match offer(model, &wire.events).await {
         Ok(peer) => peer,
         Err(why) => return Left::Lost(why),
     };
     if peer.h264.is_none() && screen.take().is_some() {
-        record("no_video");
+        record("no_video", None);
         let why = "OpenAI did not take the video.".into();
         let _ = wire.events.send(Event::Blind(why)).await;
     }
@@ -234,7 +241,7 @@ async fn connection(
     let mut outbox = VecDeque::new();
     let mut channel = None;
     let mut ready = false;
-    let mut trouble = None;
+    let mut trouble: Option<Failed> = None;
     let mut closing: Option<Instant> = None;
     // The RTP clock of the sound.
     let mut spoken = 0u64;
@@ -252,7 +259,7 @@ async fn connection(
                     let _ = peer.socket.send_to(&t.contents, t.destination).await;
                 }
                 Ok(Output::Event(event)) => happened.push_back(event),
-                Err(_) => return Left::Lost(Failure::Network),
+                Err(_) => return Left::Lost(Failure::Network.into()),
             }
         };
         if let Some(event) = happened.pop_front() {
@@ -263,7 +270,7 @@ async fn connection(
                 | Happened::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                     return match closing {
                         Some(_) => Left::Done,
-                        None => Left::Lost(trouble.unwrap_or(Failure::Network)),
+                        None => Left::Lost(trouble.unwrap_or(Failure::Network.into())),
                     };
                 }
                 Happened::MediaData(data) if data.mid == peer.audio => {
@@ -285,15 +292,15 @@ async fn connection(
                         let event = match item {
                             Decoded::Event(Event::Ready) if ready => continue,
                             Decoded::Event(event) => event,
-                            Decoded::Reconnect => return Left::Lost(Failure::Closed),
+                            Decoded::Reconnect => return Left::Lost(Failure::Closed.into()),
                             Decoded::Closed if closing.is_some() => return Left::Done,
                             Decoded::Closed => {
-                                record("server_closed");
-                                return Left::Ended(trouble.unwrap_or(Failure::Closed));
+                                record("server_closed", None);
+                                return Left::Ended(trouble.unwrap_or(Failure::Closed.into()));
                             }
                             Decoded::Trouble(why) => {
-                                record("server_error");
-                                if why.fatal() {
+                                record("server_error", Some(why));
+                                if why.why.fatal() {
                                     return Left::Ended(why);
                                 }
                                 if !ready {
@@ -307,7 +314,7 @@ async fn connection(
                         if !ready {
                             ready = true;
                             *started = true;
-                            record("ready");
+                            record("ready", None);
                             outbox.extend(early.drain(..).flat_map(|c| model.encode(&c)));
                             if wire.events.send(Event::Ready).await.is_err() {
                                 wire.commands.close();
@@ -331,7 +338,7 @@ async fn connection(
                     continue;
                 }
                 Ok(false) => {}
-                Err(_) => return Left::Lost(Failure::Network),
+                Err(_) => return Left::Lost(Failure::Network.into()),
             }
         }
         let now = Instant::now();
@@ -340,10 +347,10 @@ async fn connection(
         }
         if closing.is_none() {
             if !ready && now - opened >= READY {
-                return Left::Lost(trouble.unwrap_or(Failure::Silent));
+                return Left::Lost(trouble.unwrap_or(Failure::Silent.into()));
             }
             if ready && now - heard >= DEAF {
-                return Left::Lost(Failure::Silent);
+                return Left::Lost(Failure::Silent.into());
             }
         }
         let fed = tokio::select! {
@@ -411,7 +418,7 @@ async fn connection(
             }
         };
         if fed.is_err() {
-            return Left::Lost(Failure::Network);
+            return Left::Lost(Failure::Network.into());
         }
     }
     // Say goodbye on the wire too, so that the server does not wait for us.
@@ -419,6 +426,6 @@ async fn connection(
     while let Ok(Output::Transmit(t)) = peer.rtc.poll_output() {
         let _ = peer.socket.send_to(&t.contents, t.destination).await;
     }
-    record("closed_by_us");
+    record("closed_by_us", None);
     Left::Done
 }

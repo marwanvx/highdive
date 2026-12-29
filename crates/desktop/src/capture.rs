@@ -108,6 +108,36 @@ fn encode_jpeg(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A JPEG made to about `most` bytes, for a line too slow for the whole one: fewer pixels and a
+/// lower quality, but never under `side` pixels on its longer side. Here for the same reason.
+pub fn fit_jpeg(jpeg: &[u8], most: usize, side: u32) -> io::Result<Vec<u8>> {
+    let picture = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map_err(io::Error::other)?
+        .into_rgb8();
+    let (width, height) = picture.dimensions();
+    let least = (f64::from(side) / f64::from(width.max(height))).min(1.);
+    // At quality 55 the same pixels take about two thirds of the bytes.
+    let scale = (most as f64 * 1.5 / jpeg.len() as f64)
+        .sqrt()
+        .clamp(least, 1.);
+    let to = |length: u32| ((f64::from(length) * scale) as u32).max(1);
+    let (width, height, rgb) = if scale < 1. {
+        let small = (to(width), to(height));
+        (
+            small.0,
+            small.1,
+            shrink(width, height, picture.as_raw(), small, true)?,
+        )
+    } else {
+        (width, height, picture.into_raw())
+    };
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 55)
+        .encode(&rgb, width, height, image::ExtendedColorType::Rgb8)
+        .map_err(io::Error::other)?;
+    Ok(bytes)
+}
+
 /// A JPEG as planar 4:2:0 video, in the studio range an H.264 decoder assumes: at most `most` pixels
 /// and `side` on either side, both even. Gives the Y, U and V planes in one buffer, and the size.
 /// Here for the same reason.
@@ -297,6 +327,15 @@ mod tests {
             assert_eq!(pixels(&joined), pixels(&whole), "{width}x{height}");
         }
         assert!(bgr_to_jpeg(0, 0, &[]).is_err());
+        // For a slow line it gets fewer pixels, but no fewer than the caller can read.
+        let noise: Vec<u8> = (0..2000 * 1000 * 3usize)
+            .map(|n| (n.wrapping_mul(2654435761) >> 24) as u8)
+            .collect();
+        let whole = bgr_to_jpeg(2000, 1000, &noise).unwrap();
+        let small = fit_jpeg(&whole, 10_000, 1366).unwrap();
+        let (_, width, height) = jpeg_to_i420(&small, u32::MAX, u32::MAX).unwrap();
+        assert_eq!((width, height), (1366, 682));
+        assert!(small.len() < whole.len() * 3 / 4);
         assert!(bgr_to_jpeg(2, 2, &[0; 11]).is_err());
     }
 }

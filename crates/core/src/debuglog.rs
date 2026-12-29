@@ -53,7 +53,7 @@ pub enum Entry {
     Crash {
         code: String,
     },
-    /// The bar's window by a fixed word: shown, hidden or minimized.
+    /// The bar's window by a fixed word: shown, hidden, minimized, or closed by the user.
     Bar {
         state: &'static str,
     },
@@ -99,11 +99,18 @@ pub enum Entry {
     Approval {
         yes: bool,
     },
-    /// A step of a live conversation by a fixed name, with the socket's close code where one came.
+    /// A step of a live conversation by a fixed name; of a failure, its name, the maker's error
+    /// code from our list, the HTTP status or close code and the kind of message sent last.
     Live {
         what: &'static str,
         #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<u16>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last: Option<&'static str>,
     },
     TaskEnd {
         task: u64,
@@ -292,6 +299,8 @@ fn category(message: &str) -> &'static str {
         ("skipped", "skipped"),
         ("bad arguments", "invalid_arguments"),
         ("unknown tool", "unknown_tool"),
+        // Its words may be "service unavailable".
+        ("provider answered 5", "provider"),
         // The codes of a capture, which a failed look gives as its whole answer.
         ("own_window", "own_window"),
         ("no_window", "no_window"),
@@ -339,6 +348,20 @@ fn category(message: &str) -> &'static str {
         ("to the front", "activation_refused"),
         ("another window took focus", "focus_moved"),
         ("focused window unknown", "focus_changed"),
+        ("keyboard or mouse was used", "user_input"),
+        ("another window is in front", "focus_moved"),
+        ("another window came to the front", "focus_moved"),
+        ("another window is over", "point_covered"),
+        ("window moved since", "window_changed"),
+        ("being held down", "key_held"),
+        ("no control named", "control_not_found"),
+        ("fits several", "several_controls"),
+        ("the text arrived wrong", "text_wrong"),
+        ("field did not change", "field_unchanged"),
+        ("refused the input", "input_refused"),
+        ("no key types", "no_such_key"),
+        ("unknown key", "no_such_key"),
+        ("control character", "no_such_key"),
         ("focus could not be verified", "focus_unconfirmed"),
         ("focus", "focus"),
         ("not found", "not_found"),
@@ -526,6 +549,10 @@ mod tests {
             category("the provider answered 429: \"Secret\""),
             "provider"
         );
+        assert_eq!(
+            category("the provider answered 503: Service unavailable"),
+            "provider"
+        );
         assert_eq!(status("the provider answered 429: Secret"), Some(429));
         assert_eq!(status("the provider answered abc"), None);
         assert_eq!(category("Secret"), "other");
@@ -539,6 +566,19 @@ mod tests {
             ("minimized", "minimized"),
             ("no such element: call elements first", "element_not_found"),
             ("another window took focus", "focus_moved"),
+            (
+                "the keyboard or mouse was used since the screenshot, so nothing was sent: take a new one",
+                "user_input",
+            ),
+            (
+                "another window is over that point, so nothing was sent: take a new screenshot",
+                "point_covered",
+            ),
+            ("no control named \"Secret\" appeared", "control_not_found"),
+            (
+                "\"Secret\" fits several, from the top down: button \"Secret\"",
+                "several_controls",
+            ),
             (
                 "the app gives no text here. Use zoom to read it.",
                 "no_text",

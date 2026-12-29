@@ -2105,6 +2105,28 @@ fn a_long_task_is_still_there_for_the_request_that_follows_it() {
     assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("long task")));
 }
 
+#[test]
+fn a_new_request_after_a_costly_conversation_keeps_only_the_task_before_it() {
+    let engine = keyed(&providers()[0], Replay::new([]));
+    let mut state = engine.state.lock().unwrap();
+    let said = |state: &mut State| {
+        state.history.push(Msg::Model(Model {
+            text: "Done.".into(),
+            calls: vec![],
+            raw: vec![],
+        }));
+    };
+    for task in ["first task", "second task", "third task"] {
+        state.begin(Input::Request(task.into())).unwrap();
+        said(&mut state);
+    }
+    assert_eq!(state.history.len(), 6, "a cheap conversation is whole");
+    state.size = LONG + 1;
+    state.begin(Input::Request("fourth task".into())).unwrap();
+    assert!(matches!(&state.history[0], Msg::User(text, _) if text.starts_with("third task")));
+    assert_eq!(state.history.len(), 3);
+}
+
 #[tokio::test]
 async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
     let cases: [(usize, &str, &str); 5] = [

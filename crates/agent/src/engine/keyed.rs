@@ -269,6 +269,10 @@ fn listed(listing: &Value) -> Models {
 // a model's context.
 const MAX_HISTORY: usize = 160;
 
+/// Past this many input tokens, a new request keeps only the task before it: every reply reads the
+/// whole conversation again, and pays for it.
+const LONG: u64 = 60_000;
+
 /// The most audio a request replays, in base64 characters: 60 MiB decoded. OpenAI refuses more than
 /// 64 MiB of it in one request, earlier turns included (its audio guide, read 2026-12-26).
 const MAX_AUDIO: usize = 80 << 20;
@@ -529,6 +533,8 @@ struct State {
     view: Option<View>,
     thinking: Thinking,
     reply: Reply,
+    /// The input tokens of the last reply.
+    size: u64,
     /// A correction that goes after the next results.
     steer: Option<String>,
     /// Recordings that go with the next request or correction.
@@ -614,7 +620,8 @@ impl State {
                     self.history.clear();
                 }
                 // The new one may be "continue" or an answer, so the task before it stays whole.
-                let spare = self.history.len().saturating_sub(MAX_HISTORY);
+                let kept = if self.size > LONG { 0 } else { MAX_HISTORY };
+                let spare = self.history.len().saturating_sub(kept);
                 if let Some(start) = self.history[..spare]
                     .iter()
                     .rposition(|m| matches!(m, Msg::User(t, _) if !follows(t)))
@@ -858,6 +865,7 @@ fn round(
         end_ms: Some(sent.elapsed().as_millis() as u64),
         ..r.counts
     };
+    state.size = state.reply.input.unwrap_or(state.size);
     state.pending = false;
     // An empty turn says nothing to the model either, and several services refuse one.
     if !r.text.trim().is_empty() || !r.calls.is_empty() {
@@ -973,6 +981,7 @@ impl Keyed {
                 view: None,
                 thinking: Thinking::default(),
                 reply: Reply::default(),
+                size: 0,
                 steer: None,
                 heard: Vec::new(),
                 used: None,

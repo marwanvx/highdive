@@ -866,7 +866,7 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             if done.as_deref().is_some_and(too_long) {
                 return Err(bad(tool, "give a concise done"));
             }
-            if !(1..=MAX_STEPS).contains(&steps.len()) {
+            if steps.is_empty() {
                 return Err(bad(tool, format!("1 to {MAX_STEPS} steps")));
             }
             // All of them first, so a call with a bad step runs nothing.

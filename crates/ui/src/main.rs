@@ -34,7 +34,10 @@ fn main() -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     // SAFETY: nothing else runs yet; Qt starts its threads below.
     unsafe {
-        env::set_var("QT_QPA_PLATFORM", "xcb")
+        env::set_var("QT_QPA_PLATFORM", "xcb");
+        // The machine code that the package's Qt (6.4) makes of our QML fails at "Type error" where the same
+        // QML run from source does not: the bar could not be dragged.
+        env::set_var("QML_DISABLE_DISK_CACHE", "1");
     };
     #[cfg(windows)]
     {

@@ -13,7 +13,13 @@ use std::{
         mpsc::channel,
     },
     thread,
+    time::Duration,
 };
+
+/// The whole start of a talk has this long, the keyring's question included.
+const START: Duration = Duration::from_secs(45);
+const TOO_LONG: &str =
+    "The live conversation did not start in time. Press the microphone to try again.";
 
 /// The key for this model, from the environment or the keyring; asks to unlock it, as this is
 /// something the user just started.
@@ -103,71 +109,173 @@ fn tell(bus: &Bus, state: &str, text: &str, screen: bool) {
     });
 }
 
-/// A session in progress. Dropping `_mic` closes the microphone, which ends it.
-struct Talking {
-    _mic: devices::Mic,
+fn record(what: &'static str) {
+    highdive_core::debuglog::record(highdive_core::debuglog::Entry::Live {
+        what,
+        why: None,
+        error: None,
+        code: None,
+        last: None,
+    });
+}
+
+/// What a talk tells the bar.
+type Tell = Arc<dyn Fn(&str, &str, bool) + Send + Sync>;
+
+/// A session in progress, or starting. Dropping it closes the microphone, which ends it.
+struct Talking<M> {
+    mic: Arc<Mutex<Option<M>>>,
     over: Arc<AtomicBool>,
     thread: thread::JoinHandle<()>,
 }
 
-/// The microphone opens first, so that nothing said while connecting is lost.
-fn start(bus: &Bus) -> Result<Talking> {
+impl<M> Drop for Talking<M> {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::SeqCst);
+        self.mic.lock().unwrap().take();
+    }
+}
+
+/// What a talk's thread shares with the one that may end it.
+struct Held<M> {
+    mic: Arc<Mutex<Option<M>>>,
+    over: Arc<AtomicBool>,
+}
+
+impl<M> Held<M> {
+    fn over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+
+    /// Keep the microphone open; false when the talk has ended meanwhile, and then it closes.
+    fn keep(&self, mic: M) -> bool {
+        let mut slot = self.mic.lock().unwrap();
+        let wanted = !self.over();
+        if wanted {
+            *slot = Some(mic);
+        }
+        wanted
+    }
+}
+
+/// Runs a talk on a thread of its own. Whatever its start waits for (the microphone, the spending
+/// file, the keyring, the network), it is given up after `limit` unless the bar has by then been told
+/// more than "connecting": the bar must never stay on that.
+fn begin<M: Send + 'static>(
+    tell: Tell,
+    limit: Duration,
+    talk: impl FnOnce(Tell, Held<M>) + Send + 'static,
+) -> Talking<M> {
+    let mic = Arc::new(Mutex::new(None));
+    let over = Arc::new(AtomicBool::new(false));
+    // A talk that was given up has nothing more to say, if it ever goes on.
+    let late = Arc::new(AtomicBool::new(false));
+    let (started, start) = channel();
+    let say: Tell = {
+        let (tell, over, late) = (tell.clone(), over.clone(), late.clone());
+        Arc::new(move |state, text, sees| {
+            if late.load(Ordering::SeqCst) {
+                return;
+            }
+            if state == "ended" {
+                over.store(true, Ordering::SeqCst);
+            }
+            if state != "connecting" {
+                let _ = started.send(());
+            }
+            tell(state, text, sees);
+        })
+    };
+    let (slot, ended) = (mic.clone(), over.clone());
+    thread::spawn(move || {
+        // Also given up if the talk's thread died without a word.
+        if start.recv_timeout(limit).is_err() && !ended.swap(true, Ordering::SeqCst) {
+            late.store(true, Ordering::SeqCst);
+            record("start_timeout");
+            slot.lock().unwrap().take();
+            tell("ended", TOO_LONG, false);
+        }
+    });
+    let held = Held {
+        mic: mic.clone(),
+        over: over.clone(),
+    };
+    let thread = thread::spawn(move || talk(say, held));
+    Talking { mic, over, thread }
+}
+
+fn talk(
+    model: &'static Model,
+    screen: bool,
+    bus: &Bus,
+    say: &Tell,
+    held: &Held<devices::Mic>,
+) -> Result<()> {
+    // The microphone opens first, so that nothing said while connecting is lost.
+    let (mic, heard, speaker) = devices::open()?;
+    if !held.keep(mic) {
+        return Ok(());
+    }
+    // GPT-Live's video may yet fail, so nothing says it sees before it is connected.
+    say("connecting", "", screen && !model.delegates());
+    let spend = Spend::from_config()?;
+    let daemon = highdive_core::control_path()?;
+    // The keyring may ask for a password, so this is not on the control thread.
+    let key = key(model)?;
+    record("key_read");
+    let runtime = runtime()?;
+    if held.over() {
+        return Ok(());
+    }
+    let level = {
+        let (bus, over) = (bus.clone(), held.over.clone());
+        move |percent| {
+            if !over.load(Ordering::SeqCst) {
+                bus.lock().unwrap().send(VoiceEvent::Level { percent });
+            }
+        }
+    };
+    let status = {
+        let say = say.clone();
+        move |state: &str, text: &str, sees: bool| {
+            // Told above, when the microphone opened.
+            if state != "connecting" || !text.is_empty() {
+                say(state, text, sees);
+            }
+        }
+    };
+    runtime.block_on(async {
+        let session = Session {
+            model,
+            screen,
+            daemon,
+            mic: heard,
+            speaker,
+            level: Box::new(level),
+            charge: Box::new(charge(spend, model)),
+            status: Box::new(status),
+            phrases: highdive_core::phrases(),
+        };
+        let link = live::open(model, key, prompt::setup(model), screen, None);
+        session.run(link).await;
+    });
+    Ok(())
+}
+
+fn start(bus: &Bus) -> Result<Talking<devices::Mic>> {
     let Some(LiveSettings { model, screen }) = highdive_core::live_settings()? else {
         return Err("Live conversation is off.".into());
     };
-    let spend = Spend::from_config()?;
-    let daemon = highdive_core::control_path()?;
-    let (mic, heard, speaker) = devices::open()?;
-    // GPT-Live's video may yet fail, so nothing says it sees before it is connected.
-    tell(bus, "connecting", "", screen && !model.delegates());
-    let over = Arc::new(AtomicBool::new(false));
-    let (ended, bus) = (over.clone(), bus.clone());
-    let thread = thread::spawn(move || {
-        let say = {
-            let (bus, ended) = (bus.clone(), ended.clone());
-            move |state: &str, text: &str, sees: bool| {
-                if state == "ended" {
-                    ended.store(true, Ordering::SeqCst);
-                }
-                // Told above, when the microphone opened.
-                if state != "connecting" || !text.is_empty() {
-                    tell(&bus, state, text, sees);
-                }
-            }
-        };
-        let fail = |why: String| {
-            ended.store(true, Ordering::SeqCst);
-            tell(&bus, "ended", &why, false);
-        };
-        // The keyring may ask for a password, so this is not on the control thread.
-        let key = match key(model) {
-            Ok(key) => key,
-            Err(e) => return fail(e.to_string()),
-        };
-        let runtime = match runtime() {
-            Ok(runtime) => runtime,
-            Err(e) => return fail(e.to_string()),
-        };
-        runtime.block_on(async {
-            let session = Session {
-                model,
-                screen,
-                daemon,
-                mic: heard,
-                speaker,
-                charge: Box::new(charge(spend, model)),
-                status: Box::new(say),
-                phrases: highdive_core::phrases(),
-            };
-            let link = live::open(model, key, prompt::setup(model), screen, None);
-            session.run(link).await;
-        });
-    });
-    Ok(Talking {
-        _mic: mic,
-        over,
-        thread,
-    })
+    let tell: Tell = {
+        let bus = bus.clone();
+        Arc::new(move |state, text, sees| tell(&bus, state, text, sees))
+    };
+    let bus = bus.clone();
+    Ok(begin(tell, START, move |say, held| {
+        if let Err(why) = talk(model, screen, &bus, &say, &held) {
+            say("ended", &why.to_string(), false);
+        }
+    }))
 }
 
 /// The listener while a live model is chosen. The mic button opens and closes a session; the talk
@@ -186,7 +294,7 @@ pub fn listen(bar: bool) -> Result<()> {
             let _ = tx.send(control);
         },
     );
-    let mut talking: Option<Talking> = None;
+    let mut talking: Option<Talking<devices::Mic>> = None;
     for control in controls {
         let running = talking
             .as_ref()
@@ -216,6 +324,62 @@ pub fn listen(bar: bool) -> Result<()> {
 mod tests {
     use super::*;
     use highdive_agent::spend::Meter;
+
+    #[test]
+    fn a_start_that_hangs_is_given_up_and_its_microphone_closed() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let tell: Tell = {
+            let told = told.clone();
+            Arc::new(move |state, text, _| {
+                told.lock()
+                    .unwrap()
+                    .push((state.to_owned(), text.to_owned()));
+            })
+        };
+        let wait = |ms| thread::sleep(Duration::from_millis(ms));
+        // The microphone, by a mark that says when it is closed.
+        let open = Arc::new(());
+        let mic = open.clone();
+        let hung = begin(
+            tell.clone(),
+            Duration::from_millis(100),
+            move |say, held| {
+                assert!(held.keep(mic));
+                say("connecting", "", false);
+                // Such as a keyring that does not answer.
+                wait(400);
+                assert!(held.over());
+                say("listening", "", false);
+            },
+        );
+        wait(250);
+        assert!(hung.over.load(Ordering::SeqCst));
+        assert_eq!(Arc::strong_count(&open), 1, "the microphone is still open");
+        while !hung.thread.is_finished() {
+            wait(10);
+        }
+        let ended = |text: &str| ("ended".to_owned(), text.to_owned());
+        let connecting = ("connecting".to_owned(), String::new());
+        assert_eq!(
+            std::mem::take(&mut *told.lock().unwrap()),
+            [connecting, ended(TOO_LONG)]
+        );
+        // One that starts in time is left alone, and one that dies is not left connecting.
+        let fine = begin::<()>(tell.clone(), Duration::from_millis(100), |say, _| {
+            say("listening", "", false);
+            thread::sleep(Duration::from_millis(250));
+        });
+        wait(200);
+        assert!(!fine.over.load(Ordering::SeqCst));
+        assert_eq!(told.lock().unwrap().len(), 1);
+        told.lock().unwrap().clear();
+        let _died = begin::<()>(tell, Duration::from_secs(30), |say, _| {
+            say("connecting", "", false);
+            panic!("made up");
+        });
+        wait(200);
+        assert_eq!(told.lock().unwrap().last(), Some(&ended(TOO_LONG)));
+    }
 
     #[test]
     fn the_daily_limit_counts_live_seconds_and_ends_the_session() {

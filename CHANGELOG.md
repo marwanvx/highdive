@@ -4,6 +4,29 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-29
+
+- The bar can be dragged again in the Linux package. Dragging it did nothing.
+- A drawing or another long run of steps is no longer refused as a whole for having more than 20: Highdive does the first 20, shows the model the result and lets it go on.
+- Highdive's scripts can change text in a file and save it in one go. That failed every time, and some long tasks were given up because of it.
+- While Highdive works and has no step to show, the bar says something playful that changes now and then, such as "Diving in…", instead of only its light.
+- A message sent while a task runs is confirmed with "Got it", with room for it. Your words were drawn over the bar's buttons.
+- Live conversation with the screen shared now works on a slow upload line: your voice goes first, and the pictures adapt.
+- In a live conversation the bar's light moves with your voice, and the bar says if the microphone gives no sound.
+- On Windows, moving your mouse no longer makes Highdive's next click or typing fail. Only moving it during a drag stops it.
+- Live conversation works on Windows. It crashed as soon as the model was ready, and the bar stayed on "Connecting…".
+- Live conversation no longer stays on "Connecting…": after 45 seconds it says that it could not start.
+- When a live conversation fails, the bar gives the company's error code, and a usage limit is named as one.
+- Settings now says which AI does typed tasks, which one answers the microphone, and when Live is running.
+- Switching off "Let it see your screen" now takes effect at once, and choosing another Live model no longer turns it back on.
+- In Settings, a row's value now lines up with its arrow.
+- A long task pauses after 1000 steps instead of 200. Every key press is a step, so a game or a long form reached 200 quickly.
+- Long sessions cost less: when the conversation has grown long, a new task keeps only the one before it, and Codex shortens its own sooner.
+- Highdive waits 60 seconds instead of 30 before it asks a silent Codex again, so a long answer is no longer thrown away.
+- The text box no longer disappears before you type, when another window takes the keyboard for a moment, such as an app that a stopped task had opened, or when you double-click to open it. Left empty and unused, it closes after five seconds.
+- On Windows, the text box tries again for the keyboard when Windows does not give it at once.
+- The note about a new conversation now says that the task began one. It read as if the conversation had just been lost.
+
 ## [0.2.4] - 2026-12-28
 
 - On Windows, **Install** now updates Highdive instead of closing it. The update from 0.2.3 cannot be fixed from here: download the installer and run it yourself.
@@ -130,7 +153,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/marwanvx/highdive/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/marwanvx/highdive/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/marwanvx/highdive/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/marwanvx/highdive/compare/v0.2.1...v0.2.2

@@ -44,12 +44,15 @@ const SHARING_POLL: Duration = Duration::from_millis(250);
 /// dropped and the stop is reported. An engine that waits for a model never finishes in time.
 const WIND_DOWN: Duration = Duration::from_millis(50);
 
-const NEW_AFTER_STOP: &str = "This is a new conversation: the last task did not stop in time.";
-const NEW_AFTER_ERROR: &str = "This is a new conversation: the last one ended with an error.";
-const NEW_AFTER_CHANGE: &str = "This is a new conversation: your settings or memories changed.";
+const NEW_AFTER_STOP: &str =
+    "This task began a new conversation: the last task did not stop in time.";
+const NEW_AFTER_ERROR: &str =
+    "This task began a new conversation: the last one ended with an error.";
+const NEW_AFTER_CHANGE: &str =
+    "This task began a new conversation: your settings or memories changed.";
 const NEW_AFTER_SHARING: &str =
-    "This is a new conversation: sharing with the AI provider was turned off.";
-const NEW_AFTER_QUIET: &str = "This is a new conversation: more than two hours had passed.";
+    "This task began a new conversation: sharing with the AI provider was turned off.";
+const NEW_AFTER_QUIET: &str = "This task began a new conversation: more than two hours had passed.";
 
 fn record_session(state: &'static str, why: &'static str) {
     highdive_core::debuglog::record(highdive_core::debuglog::Entry::Session { state, why });

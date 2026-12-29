@@ -149,9 +149,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A model that sends nothing at all for this long, between tool calls, is not coming back.
 const NO_ANSWER: Duration = Duration::from_secs(90);
 
-/// The first try gets less: over a connection that silently died nothing ever comes, and asking
-/// again takes seconds. As for the other online providers.
-const NO_START: Duration = Duration::from_secs(30);
+/// The first try gets less: over a connection that silently died nothing ever comes. A long call is
+/// silent too while the model writes it (41 s was seen), and asking again would throw it away.
+const NO_START: Duration = Duration::from_secs(60);
 
 /// How long a stopped turn gets to acknowledge its interrupt before it is left behind. Whatever
 /// the turn still sends is ignored: it is no longer the current turn.
@@ -541,6 +541,9 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             instructions.push_str(launch::CODING_NOTES);
         }
         config["web_search"] = json!("disabled");
+        // Codex shortens the thread by itself, but only near the model's limit, and every reply reads
+        // it all again.
+        config["model_auto_compact_token_limit"] = json!(100_000);
         // Codex would tell the model its sandbox is read-only, which it reads as a limit on
         // Highdive's tools. The sandbox stays on; only the model-visible text is dropped.
         config["include_permissions_instructions"] = json!(false);

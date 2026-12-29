@@ -1,7 +1,7 @@
 //! Gemini Live 1 and Live Duplex over the Live Interactions WebSocket. Fields and names are those
 //! of Google's documents and SDK (python-genai 3.12.0).
 use super::{
-    Call, Command, Decoded, Event, Failure, Protocol, Setup, base64, pcm_base64, pcm_from,
+    Call, Command, Decoded, Event, Failed, Failure, Protocol, Setup, base64, pcm_base64, pcm_from,
 };
 use serde_json::{Value, json};
 
@@ -152,12 +152,8 @@ impl Gemini {
                 out.push(Decoded::Closed);
             }
             "error" => {
-                let code = event["error"]["code"].as_str().unwrap_or_default();
-                let failure = Failure::from_code(code).or_else(|| {
-                    let number = event["error"]["code"].as_u64()?;
-                    Some(Failure::from_status(number as u16, ""))
-                });
-                out.push(Decoded::Trouble(failure.unwrap_or(Failure::Busy)));
+                let failed = Failed::from_error(&event["error"], None, Failure::Busy);
+                out.push(Decoded::Trouble(failed));
             }
             // Steps, media states, transcript ends and whatever is new.
             _ => {}
