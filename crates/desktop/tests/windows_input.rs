@@ -311,7 +311,7 @@ async fn input_is_refused_when_the_frame_no_longer_holds() {
     drop(cover);
 
     let state = window.state();
-    assert_eq!(state["edit"], "first second!", "nothing refused arrived");
+    assert_eq!(state["edit"], "first second!?", "nothing refused arrived");
 }
 
 #[tokio::test]

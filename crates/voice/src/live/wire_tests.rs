@@ -1063,7 +1063,7 @@ async fn slow_line(server: std::net::SocketAddr, rate: u64, stalled: Arc<AtomicB
         let (mut answers, mut to) = server.into_split();
         tokio::spawn(async move { tokio::io::copy(&mut answers, &mut back).await });
         let mut part = [0; 4096];
-        // By the clock, so that late timers do not slow the line further.
+        // By the clock, and what a late timer cost is made up: Windows wakes every 16 ms at best.
         let mut free = Instant::now();
         loop {
             while stalled.load(Ordering::Relaxed) {
@@ -1072,7 +1072,8 @@ async fn slow_line(server: std::net::SocketAddr, rate: u64, stalled: Arc<AtomicB
             let Ok(n @ 1..) = from.read(&mut part).await else {
                 return;
             };
-            free = free.max(Instant::now()) + Duration::from_micros(n as u64 * 1_000_000 / rate);
+            let late = Instant::now() - Duration::from_millis(50);
+            free = free.max(late) + Duration::from_micros(n as u64 * 1_000_000 / rate);
             tokio::time::sleep_until(free).await;
             if to.write_all(&part[..n]).await.is_err() {
                 return;
