@@ -196,7 +196,7 @@ fn launch() -> std::io::Result<()> {
     use std::{io::ErrorKind, process::Command};
     #[cfg(target_os = "linux")]
     if let Err(e) = highdive_desktop::doctor::opened() {
-        eprintln!("highdive: it would open again at the next login: {e}");
+        core::note!("highdive: it would open again at the next login: {e}");
     }
     #[cfg(target_os = "linux")]
     if env::var_os("DISPLAY").is_none() {

@@ -3587,6 +3587,14 @@ fn every_settings_page_is_drawn() {
             false,
             false,
         ),
+        (
+            "databricks",
+            "engine = \"databricks\"\n",
+            "1",
+            "1.0",
+            false,
+            false,
+        ),
     ];
     for (name, config, scale, text, narrow, every) in looks {
         let it = Look {

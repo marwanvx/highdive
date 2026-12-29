@@ -22,8 +22,10 @@ pub struct Provider {
     pub name: &'static str,
     pub about: &'static str,
     pub protocol: Protocol,
-    /// The API root, the only place its key goes. Empty: the user's own server (`base_url`).
+    /// The API root, the only place its key goes. Empty: at an address of the user's own (`base_url`).
     pub address: &'static str,
+    /// What follows the host of the user's address, whatever else they pasted. Empty: the address is whole.
+    pub path: &'static str,
     pub env_key: &'static str,
     /// Empty: the user must pick a model.
     pub model: &'static str,
@@ -41,6 +43,7 @@ const NONE: Provider = Provider {
     about: "",
     protocol: Protocol::Chat,
     address: "",
+    path: "",
     env_key: "",
     model: "",
     prices: "",
@@ -151,6 +154,17 @@ pub const PROVIDERS: &[Provider] = &[
         ..NONE
     },
     Provider {
+        id: "databricks",
+        name: "Databricks",
+        about: "Models of many makers in your company's workspace.",
+        path: "/ai-gateway/mlflow/v1",
+        env_key: "DATABRICKS_TOKEN",
+        model: "system.ai.claude-sonnet-5-6",
+        key_page: "https://docs.databricks.com/aws/en/dev-tools/auth/pat",
+        icon: include_str!("../icons/databricks.svg"),
+        ..NONE
+    },
+    Provider {
         id: "compatible",
         name: "Your server, OpenAI API",
         about: "A model on this computer, or any server that accepts OpenAI chat requests.",
@@ -171,6 +185,11 @@ impl Provider {
     /// The user says where it is.
     pub fn custom(&self) -> bool {
         self.address.is_empty() && self.protocol != Protocol::Codex
+    }
+
+    /// Only a server of the user's own may do without a key.
+    pub fn needs_key(&self) -> bool {
+        !self.custom() || !self.path.is_empty()
     }
 }
 

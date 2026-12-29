@@ -197,6 +197,7 @@ Window {
     readonly property var provider: providers.find(p => p.id === config.engine) || ({})
     // The user's own server needs an address and may need no key.
     readonly property bool custom: provider.custom === true
+    readonly property bool needsKey: usesKey && provider.needs_key === true
     // Without a default model, one has to be picked.
     readonly property bool needsModel: usesKey && !provider.model
     // A server on this computer bills nothing, so the spend cap does not apply to it.
@@ -213,7 +214,7 @@ Window {
     readonly property bool setupComplete: {
         if (!chosen) return false
         if (custom && config.base_url.trim() === "") return false
-        if (usesKey && !custom && !keyringKeySaved) return false
+        if (needsKey && !keyringKeySaved) return false
         if (needsModel && config.model.trim() === "" || wrongModel) return false
         if (capped && config.daily_spend_cap_cents === 0) return false
         return usesKey || modelState === "ready"
@@ -222,8 +223,8 @@ Window {
         if (!chosen)
             return qsTr("Choose a provider to get started. Nothing is sent until you do.")
         if (custom && config.base_url.trim() === "")
-            return qsTr("Enter the address of your server.")
-        if (usesKey && !custom && !keyringKeySaved && !environmentKeyInBar) {
+            return needsKey ? qsTr("Enter the address of your workspace.") : qsTr("Enter the address of your server.")
+        if (needsKey && !keyringKeySaved && !environmentKeyInBar) {
             if (keyStateKind === "checking" || keyStateKind === "idle")
                 return qsTr("Checking for a saved key…")
             if (keyStateKind === "unavailable")
@@ -247,7 +248,7 @@ Window {
                 return qsTr("Checking which models %1 offers…").arg(providerTitle)
             return qsTr("%1 listed a model. Try a request to check that it works.").arg(providerTitle)
         }
-        if (!custom && !keyringKeySaved && environmentKeyInBar)
+        if (needsKey && !keyringKeySaved && environmentKeyInBar)
             return qsTr("%1 is set for Settings. Make sure the Highdive background process also has it before trying a request.").arg(envKey)
         return qsTr("Settings are in place. Try a request to check that the selected model works.")
     }
@@ -257,7 +258,7 @@ Window {
         if (setupComplete) return config.model !== "" ? config.model : qsTr("Recommended")
         if (working) return qsTr("Checking…")
         if (custom && config.base_url.trim() === "") return qsTr("Needs an address")
-        if (usesKey && !custom && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
+        if (needsKey && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
         if (wrongModel) return qsTr("Choose another model")
         if (needsModel && config.model.trim() === "") return qsTr("Choose a model")
         if (capped && config.daily_spend_cap_cents === 0) return qsTr("Daily limit is $0")
@@ -298,7 +299,7 @@ Window {
     function providerName(engine) {
         if (engine === "") return qsTr("No provider")
         const known = providers.find(p => p.id === engine)
-        if (known && known.custom) {
+        if (known && known.custom && !known.needs_key) {
             let host = String(config.base_url).trim()
                 .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
                 .split(/[/?#]/)[0]
@@ -823,7 +824,7 @@ Window {
                             title: qsTr("AI provider and key")
                             value: page.chosen ? page.providerTitle : qsTr("Not chosen")
                             wanting: !page.chosen || (page.custom && page.config.base_url.trim() === "")
-                                || (page.usesKey && !page.custom && !page.environmentKeyInBar && ["missing", "unavailable"].includes(page.keyStateKind))
+                                || (page.needsKey && !page.environmentKeyInBar && ["missing", "unavailable"].includes(page.keyStateKind))
                             onOpened: page.go(page.chosen ? "ai" : "providers")
                         }
                     }

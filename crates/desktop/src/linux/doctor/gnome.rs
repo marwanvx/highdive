@@ -295,7 +295,7 @@ pub(super) async fn turn_on() -> Result<&'static str, String> {
         return Err(plain(&now));
     }
     if let Err(e) = open_at_next_login(true) {
-        eprintln!("highdive: it will not open by itself after the login: {e}");
+        highdive_core::note!("highdive: it will not open by itself after the login: {e}");
     }
     let asked = async {
         let bus = Connection::session().await?;

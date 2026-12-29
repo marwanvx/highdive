@@ -199,7 +199,7 @@ pub(crate) struct Config {
     /// The provider's model id; empty uses highdive's default for the engine.
     model: String,
     /// Only for the user's own server ("compatible", "compatible-anthropic"): its address, up to
-    /// but not including /chat/completions or /v1/messages.
+    /// but not including /chat/completions or /v1/messages. For Databricks, the workspace's address.
     base_url: String,
     /// Empty means look for codex on PATH and the usual install folders.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -683,6 +683,7 @@ fn settings_value(
                 "name": p.name,
                 "about": p.about,
                 "custom": p.custom(),
+                "needs_key": p.needs_key(),
                 "model": p.model,
                 "key_page": p.key_page,
                 "mark": providers::mark(p.icon),

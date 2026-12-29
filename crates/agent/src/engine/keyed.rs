@@ -23,6 +23,7 @@ use highdive_core::{
 use highdive_desktop::coords::Limit;
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     io,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
@@ -42,11 +43,14 @@ pub(crate) fn provider(engine: &str) -> Option<&'static Provider> {
 }
 
 /// Where this consent sends: the table's address for a listed provider, never one from config.toml.
-fn address<'a>(provider: &Provider, consent: &'a ProviderConsent) -> &'a str {
-    if provider.custom() {
-        consent.base_url.as_deref().unwrap_or_default()
+fn address<'a>(provider: &Provider, consent: &'a ProviderConsent) -> Cow<'a, str> {
+    let own = consent.base_url.as_deref().unwrap_or_default();
+    if !provider.custom() {
+        provider.address.into()
+    } else if let (false, Some(host)) = (provider.path.is_empty(), providers::origin(own)) {
+        format!("{host}{}", provider.path).into()
     } else {
-        provider.address
+        own.into()
     }
 }
 
@@ -154,12 +158,13 @@ fn models_with(
     };
     check_sharing()?;
     let key = read_key(provider, consent.base_url.as_deref());
-    if key.is_none() && !provider.custom() {
+    if key.is_none() && provider.needs_key() {
         return Err(io::Error::other("save a key first"));
     }
     let key = key.as_ref().map(Key::reveal);
     let header = |name, value: Option<String>| value.map(|v| (name, v)).into_iter().collect();
     let base = address(provider, consent);
+    let base = base.as_ref();
     let (url, headers): (String, Vec<_>) = match provider.protocol {
         Protocol::Anthropic => {
             let mut headers: Vec<_> = header("x-api-key", key.map(str::to_owned));
@@ -946,14 +951,14 @@ impl Keyed {
                 "set model in config.toml to the provider's model id",
             ));
         }
-        // Only a server of the user's own may need no key.
-        if key.is_none() && !provider.custom() {
+        if key.is_none() && provider.needs_key() {
             return Err(invalid(format!("no API key for {}", provider.id)));
         }
         let grid = on_grid(&model);
         let on_grid = instructions.replace(crate::host::IN_PIXELS, crate::host::ON_GRID);
         let instructions = if grid { &on_grid } else { instructions };
         let base = address(provider, consent);
+        let base = base.as_ref();
         let (protocol, held, named) = (provider.protocol, key.clone(), model.clone());
         let wire: Box<dyn Wire> = match (provider.protocol, key) {
             (Protocol::Responses, Some(key)) => {

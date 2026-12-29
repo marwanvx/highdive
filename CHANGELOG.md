@@ -6,6 +6,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 - Setup is shorter: one step on Windows and X11, two on GNOME Wayland. It shows the four most used AI providers first, **Get a key** opens the page where you make the key, and **Try it now** runs a first task. Voice moved out of the guide; it is in Settings.
 - On GNOME Wayland, Highdive opens by itself after the log-out its extension needs, and the guide goes on where it was.
+- New AI provider: Databricks. Paste your workspace's address and a token. Not yet tried with a real workspace.
 - Settings shows the marks of OpenAI, Gemini and Deepgram beside their names, also on the voice, live and home pages.
 - **Permissions** says for each part whether it is allowed.
 - Deepgram has a **Get a key** button too. New accounts start with $200 of free credit.

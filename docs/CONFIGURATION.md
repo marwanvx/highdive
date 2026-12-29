@@ -12,7 +12,7 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 |---|---|---|
 | `engine` | `""` | A [provider](#providers). Empty sends nothing. |
 | `model` | `""` | Model ID. Empty uses the provider's default, if it has one. Settings does not take a model of [live conversation](#voice) here. |
-| `base_url` | `""` | Your own server only. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
+| `base_url` | `""` | Your own server, or your Databricks workspace. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
 | `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
 | `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, `/usr/local/bin`, then the copy inside the ChatGPT app (on Windows, the folders of npm, Codex's installer and the Codex app instead). |
 | `thinking` | `"low"` | `low`, `medium` or `high`: how long the model thinks before each step. Settings shows it for models that let it be chosen. The older `speed` still loads: `faster` is `low`, `smarter` is `high`. |
@@ -23,7 +23,7 @@ What a daily limit covers:
 - It counts from when you turn it on.
 - It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
 - OpenAI, Claude, Gemini and DeepSeek use Highdive's price list. A model that is not listed is counted at that provider's highest listed rate.
-- OpenRouter, Vercel AI Gateway, OpenCode and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Servers on this computer are not capped.
+- OpenRouter, Vercel AI Gateway, OpenCode, Databricks and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Servers on this computer are not capped.
 - Codex runs on your ChatGPT plan; its turns are counted but not capped.
 - Deepgram bills speech separately.
 
@@ -40,12 +40,14 @@ What a daily limit covers:
 | `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` | Chat completions, `api.deepseek.com` |
 | `opencode-go` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
 | `opencode-zen` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
+| `databricks` | `system.ai.claude-sonnet-5-6` | `DATABRICKS_TOKEN` | Chat completions at the host of `base_url` + `/ai-gateway/mlflow/v1` |
 | `compatible` | pick one | `HIGHDIVE_COMPATIBLE_API_KEY` | Chat completions at `base_url` + `/chat/completions` |
 | `compatible-anthropic` | pick one | `HIGHDIVE_ANTHROPIC_COMPATIBLE_API_KEY` | Anthropic Messages at `base_url` + `/v1/messages` |
 
 - The model must accept pictures and use tools. The model list leaves out those a provider says cannot, says how many and why, and says when a provider does not tell. You can type the id of one that is not listed.
 - "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
 - A key saved in Settings goes only to the provider it was saved for, and a key for your own server only to that server (scheme, host and port). A key in a variable is not tied to an address: it goes to whatever `base_url` says.
+- For Databricks, paste your workspace's address and a [personal access token](https://docs.databricks.com/aws/en/dev-tools/auth/pat). Choose a Claude or Gemini model: Databricks lets its [newer GPT models](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models) use tools only through another API, which Highdive does not speak to it. It has not been tried with a real workspace.
 - [OpenCode describes Go](https://opencode.ai/v2/docs/console/go/) as made for coding agents and monitors its use. Check that your use is allowed before choosing it.
 
 ### Behaviour
