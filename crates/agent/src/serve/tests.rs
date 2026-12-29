@@ -697,12 +697,7 @@ async fn consent_withdrawn_after_the_first_task_sends_nothing_for_the_second() {
         }
     });
     std::thread::spawn(move || run_in(&root, worker).unwrap());
-    for _ in 0..200 {
-        if path.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    wait_for_daemon(&path);
     let (_, end, _) = ask(&path, "hi", true).await;
     assert_eq!(end.kind, EndKind::Said);
     allowed.store(false, Ordering::SeqCst);
@@ -903,12 +898,7 @@ async fn revoking_sharing_stops_a_silent_session_without_waiting_for_the_provide
         async move { Ok(session) }
     });
     std::thread::spawn(move || run_in(&root, worker).unwrap());
-    for _ in 0..200 {
-        if path.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    wait_for_daemon(&path);
     let asking = tokio::spawn(async move { ask_at(&path, "wait", |_| {}, |_| Some(false)).await });
     timeout(Duration::from_secs(2), started)
         .await
@@ -1300,12 +1290,7 @@ mod interrupted_text {
             .unwrap();
         });
         let path = dir.path().join("control.sock");
-        for _ in 0..200 {
-            if path.exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_for_daemon(&path);
         let mut bar = subscribe(&path).await;
         let end = timeout(
             Duration::from_secs(5),
@@ -1476,7 +1461,7 @@ async fn an_open_text_box_holds_actions_until_it_closes_or_stop() {
     }
 }
 
-/// Until the daemon listens: a socket shows as a file, a pipe only answers.
+/// Until the daemon answers: the socket's file is there a moment before it can be connected to.
 fn wait_for_daemon(path: &Path) {
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -1485,12 +1470,7 @@ fn wait_for_daemon(path: &Path) {
                 .build()
                 .unwrap();
             for _ in 0..200 {
-                let up = if cfg!(unix) {
-                    path.exists()
-                } else {
-                    runtime.block_on(highdive_core::connect(path)).is_ok()
-                };
-                if up {
+                if runtime.block_on(highdive_core::connect(path)).is_ok() {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(25));
