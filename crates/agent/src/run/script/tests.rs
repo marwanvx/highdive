@@ -113,6 +113,17 @@ fn every_function_on_new_files_runs_without_asking() {
 
 #[cfg(unix)]
 #[test]
+fn replace_and_trim_give_the_new_text_and_change_it_in_place() {
+    let mut b = bench(true);
+    b.put("a.txt", "  one two one\n");
+    b.ok(r#"write("$D/b.txt", read("$D/a.txt").replace("one", "1").replace('t', 'T').trim());"#);
+    assert_eq!(b.text("b.txt").unwrap(), "1 Two 1");
+    let said =
+        b.ok(r#"let s = " a-b "; s.replace("-", '+'); s.replace('a', "c"); s.trim(); print(s);"#);
+    assert_eq!(said, "c+b\n");
+}
+
+#[test]
 fn overwriting_keeps_permissions_and_copies_are_never_executable() {
     let mut b = bench(true);
     b.put("a", "old");
