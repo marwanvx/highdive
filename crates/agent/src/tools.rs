@@ -523,13 +523,13 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     });
     let group = spec(
         GROUP,
-        "Act on the desktop. The steps run in order and one new view comes back after the last, so put every step you are sure of into one call. A failed step ends the call. done is the summary that finishes the task if every step succeeds, so give it when their result is predictable: it saves the user a wait. \
+        "Act on the desktop. The steps run in order and one new view comes back after the last, so put every step you are sure of into one call. A failed step ends the call. done is the summary that ends the task if every step succeeds: give it when these steps finish the whole request and their result is predictable. \
 Aim with element (a control's name, also one that an earlier step will open) or at (a point). Ops: \
 click (button; keys to hold); type (text; at or element to focus first; replace: true swaps the whole content of that field, or of the focused one; enter: true presses Enter after; sensitive: true for private text); \
 key (keys such as [\"ctrl\",\"l\"]; times; ms to hold); scroll (direction; at or element; pages, 1 unless given: just under one view, so nothing is missed. More than 1 skips what lies between); drag (at, to; path for the points between, which draws any curve in one stroke); hover; set (element, and number or item); \
 open (target: app name, \"browser\", URL, or a path starting with / or ~); focus (an open window: app, title or handle; when none fits it lists them); wait (ms, only for visible loading); check (that the result is there: target, the path of a file or folder, or element); \
 copy (text to the clipboard; never secrets); paste_read (read the clipboard, only at the user's request); media (action); volume (action; level 0-100 for set); \
-show (draw on the screen when the user asks to highlight, circle, box or point out something: shape at an element, a point, or an area from corner at to corner to; or text as a label; seconds. It changes nothing in the app; select text only when asked to select it); note (keep a fact for later: name, value, source).",
+show (draw on the screen when the user asks to highlight, circle, box or point out something: shape at an element, a point, or an area from corner at to corner to; or text as a label; seconds. It changes nothing in the app; select text only when asked to select it); note (text: a fact to keep for later, with its source).",
         object(
             json!({"steps": {"type": "array", "minItems": 1, "maxItems": MAX_STEPS, "items": object(step, &["op"])}, "done": string()}),
             &["steps"],
@@ -601,7 +601,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "done",
-            "Finish with a concise summary, after looking at the result. Set success=true only when all requested outcomes are verified. For partial work set success=false, summarize what was achieved and give remaining work and its blocker in remaining. For failure omit remaining.",
+            "End the task with a concise summary. success=true: everything the user asked for is done, and you have seen or checked it. success=false: it cannot be finished. If part of it is done, summary says only what was done and remaining names the rest and what outside your control blocks it; work that nothing blocks is done first, not listed. Omit remaining when nothing was achieved.",
             object(
                 json!({"summary": string(), "success": {"type": "boolean"}, "remaining": string()}),
                 &["summary", "success"],

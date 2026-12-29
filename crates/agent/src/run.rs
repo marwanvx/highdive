@@ -54,9 +54,9 @@ mod script;
 mod set;
 
 const UNKNOWN_FOCUS: &str = if cfg!(windows) {
-    "focused window unknown or changed since the last screenshot: take a new screenshot before acting again"
+    "focused window unknown or changed since the last view: check the newest view before acting again"
 } else {
-    "focused window unknown or changed since the last screenshot: take a new screenshot before acting again (on GNOME Wayland, focus comes from the Highdive extension)"
+    "focused window unknown or changed since the last view: check the newest view before acting again (on GNOME Wayland, focus comes from the Highdive extension)"
 };
 
 /// How long a step waits for the control it names.
@@ -671,7 +671,12 @@ impl<D: Desktop> Tools<D> {
     /// Returns a note for the model when the previous request acted but never finished.
     pub(crate) fn begin_request(&mut self, limit: usize) -> Option<String> {
         let resume = (self.acted && !self.closed).then(|| {
-            "[Previous request ended before done. Its actions may have taken effect. Verify before repeating.]".to_owned()
+            let why = if self.stuck {
+                " because its last steps changed nothing on screen: try a different way"
+            } else {
+                ""
+            };
+            format!("[Previous request ended before done{why}. Its actions may have taken effect. Verify before repeating.]")
         });
         self.closed = false;
         self.window_handles.clear();
@@ -750,7 +755,7 @@ impl<D: Desktop> Tools<D> {
                 self.phase(Phase::ActionLimit);
                 return ToolResult::failed(
                     id,
-                    "The action limit was reached. Pause and summarize.".into(),
+                    "This request's action limit is reached: say what is done so far. A new request has a fresh limit.".into(),
                 );
             }
             self.remaining -= 1;
@@ -1302,7 +1307,7 @@ impl<D: Desktop> Tools<D> {
                     self.window_handles.remove(handle);
                 }
                 Err(
-                    "window focus timed out; refresh the inventory and verify the focused window"
+                    "window focus timed out: check the newest view, then use a focus step again"
                         .into(),
                 )
             }
@@ -1348,7 +1353,10 @@ impl<D: Desktop> Tools<D> {
             if let Some(handle) = handle {
                 self.window_handles.remove(handle);
             }
-            return Err("window changed since it was selected; refresh the inventory".into());
+            return Err(
+                "window changed since it was selected: use a focus step with the app's name again"
+                    .into(),
+            );
         }
         let from = self.focused_window_id().await?;
         self.activate_window(&expected, from).await?;
@@ -1360,7 +1368,7 @@ impl<D: Desktop> Tools<D> {
                     self.window_handles.remove(handle);
                 }
                 return Err(
-                    "window changed before focus could be confirmed; refresh the inventory".into(),
+                    "window changed before focus could be confirmed: use a focus step with the app's name again".into(),
                 );
             }
             let focused = self.focused_window_id().await?;
@@ -1528,7 +1536,7 @@ impl<D: Desktop> Tools<D> {
             .desktop
             .default_browser()
             .await
-            .ok_or("no default browser found; ask which browser to use")?;
+            .ok_or("no default browser is set: open one by its app name")?;
         let id = open::handler_id(&handler).ok_or("invalid default browser entry")?;
         let windows = tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows())
             .await
@@ -1543,7 +1551,9 @@ impl<D: Desktop> Tools<D> {
                     .into_iter()
                     .chain(matches)
                     .find(|w| Some(w.id) == focused)
-                    .ok_or("several default browser windows are open; clarify which to use")?
+                    .ok_or(
+                        "several browser windows are open: use a focus step with the browser's app name, which lists them",
+                    )?
             } else {
                 first
             };
@@ -1555,7 +1565,7 @@ impl<D: Desktop> Tools<D> {
             .await?
             .iter()
             .find(|e| open::handles(e, id))
-            .ok_or("default browser desktop entry unavailable; ask which browser to use")?;
+            .ok_or("the default browser cannot be started: open one by its app name")?;
         let target = Open::App {
             name: entry.name.clone(),
             entry: entry.path.to_string_lossy().into_owned(),

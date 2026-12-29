@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Highdive's instructions to the AI no longer contradict each other, such as finishing in few replies against finishing everything, and several error messages now say what to do next. After a pause because nothing changed, "continue" tells the AI to try a different way.
 - A live conversation that loses its connection comes back. It tries for longer, and if the old conversation cannot be joined again, it goes on in a new one that is told what was said before. Until then the bar says that it is connecting, and whether your internet is too slow.
 - The live model's words are now on the screen, and **Read replies aloud** also turns its voice off, so it can answer in text only.
 - A live model that sees the screen is told which apps are open behind the window in front, so it can switch to one instead of saying it is not there. Settings moves out of the way when such a talk starts.

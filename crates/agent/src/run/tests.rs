@@ -2546,7 +2546,7 @@ mod covered {
         let old_point = r#"{"at":{"x":100,"y":60}}"#;
         let click = run_on(&mut t, "click", old_point);
         assert!(
-            !click.ok && click.text.contains("take a new screenshot"),
+            !click.ok && click.text.contains("check the newest view"),
             "{}",
             click.text
         );

@@ -298,6 +298,8 @@ async fn a_task_that_changes_nothing_pauses_and_continue_resumes_it() {
         agent.run("continue").await.unwrap(),
         Outcome::Done { .. }
     ));
+    // The model is told what the user was told, or it would repeat the dead end.
+    assert!(seen.lock().unwrap()[4].contains("try a different way"));
     // Looking again while something loads is not repeating an action.
     let (tools, _) = setup().await;
     let mut script = vec![vec![call(0, "screenshot", "{}")]; 6];
