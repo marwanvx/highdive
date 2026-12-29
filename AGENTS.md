@@ -51,7 +51,7 @@ cargo test --locked
 ## Compatibility
 
 - **Any supported machine.** Detect capabilities at run time and keep a fallback. Do not tune for one computer, require AVX2 or build releases with `target-cpu=native`: older x86-64 machines must run Highdive.
-- Linux and Windows get equal attention: build and improve each feature on both, and say what could not be run. Windows has had little use on real PCs, so call it a preview. [COMPATIBILITY.md](docs/COMPATIBILITY.md) states what is supported.
+- Linux and Windows get equal attention: build and improve each feature on both, and say what could not be run. [COMPATIBILITY.md](docs/COMPATIBILITY.md) states what is supported.
 - The interface is English. User text, names and paths are any Unicode: never translate, restrict or ASCII-fold them.
 - One unknown key makes the whole config file invalid, so do not remove or rename a setting without keeping old files working.
 

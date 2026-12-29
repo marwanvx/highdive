@@ -41,8 +41,7 @@ You can correct it while it works: "no, the other one".
 | Ubuntu 24.04 or later | the one that ends in `amd64.deb` |
 | Ubuntu on an ARM computer | the one that ends in `arm64.deb` |
 
-**On Windows:** open the file and follow the steps. Windows warns you first: [here is why](#windows-warns-me-is-that-normal). The Windows version is a preview, so expect more problems than on Ubuntu.
-
+**On Windows:** open the file and follow the steps. Windows warns you first: [here is why](#windows-warns-me-is-that-normal).
 **On Ubuntu:** double-click the file and press **Install**. If that does not work, open Terminal in your downloads folder and run:
 
 ```sh

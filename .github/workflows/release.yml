@@ -58,7 +58,7 @@ jobs:
           |---|---|
           | **Ubuntu 24.04 or later** | [highdive_${version}_amd64.deb](https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/highdive_${version}_amd64.deb) |
           | Ubuntu 24.04 or later on an ARM processor | [highdive_${version}_arm64.deb](https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/highdive_${version}_arm64.deb) |
-          | Windows 10 and 11 (preview) | [Highdive-${version}-windows-x64-setup.exe](https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/Highdive-${version}-windows-x64-setup.exe) |
+          | Windows 10 and 11 | [Highdive-${version}-windows-x64-setup.exe](https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/Highdive-${version}-windows-x64-setup.exe) |
 
           [How to install](https://github.com/$GITHUB_REPOSITORY#install)
 
