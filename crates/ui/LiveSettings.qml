@@ -15,11 +15,13 @@ Column {
     property string picked: ""
     readonly property var choice: models.find(m => m.id === picked)
     readonly property bool again: picked !== "" && picked === (checking !== "" ? previous : cfg.live_model)
-    // What the screen switch of the pick shows. Saved only once the check passes.
+    // What the screen switch of the pick shows. For a model not on yet, "on" is saved once the check passes.
     property bool screenWanted: false
-    // On: the user sees the switch before anything is sent. Only a change from one model that can see to
-    // another keeps what is in use.
-    readonly property bool screenDefault: !(current && current.screen) || cfg.live_screen
+    // The user switched it off. Kept while this window lives, also through "Off".
+    property bool screenRefused: false
+    // On: the user sees the switch before anything is sent. A change from a model that can see to another
+    // keeps what is in use.
+    readonly property bool screenDefault: current && current.screen ? cfg.live_screen : !screenRefused
     // The key pasted here is being saved, and the model is turned on when it is.
     property bool savingFirst: false
     readonly property string does: !current ? qsTr("Talk and be answered aloud, with your screen in view if you like.")
@@ -85,6 +87,12 @@ Column {
         picked = id === cfg.live_model ? "" : id
         screenWanted = screenDefault
         if (id === "" && cfg.live_model !== "") controller.apply({ live_model: "" })
+    }
+    // Off counts at once: the user may leave before any check. On does too for a model that is on.
+    function setScreen(on, inUse) {
+        if ((!on || inUse) && !controller.apply({ live_screen: on ? "true" : "false" })) return
+        screenWanted = on
+        screenRefused = !on
     }
     function turnOn() {
         problem = ""
@@ -209,7 +217,7 @@ Column {
             hint: qsTr("A picture of the window in front, about once a second, while Live is on.")
                 + (root.choice ? root.codec(root.choice) : "")
             checked: root.screenWanted
-            onToggled: root.screenWanted = !root.screenWanted
+            onToggled: root.setScreen(!root.screenWanted, root.again)
         }
         KeyRow {
             id: keyRow
@@ -240,7 +248,7 @@ Column {
                     ? qsTr("While Live is on, %1").arg(root.unseen(root.choice))
                     : qsTr("While Live is on, your voice goes to %1.").arg(root.choice.maker))
                 + " " + qsTr("Longer work goes to your AI model, with pictures of the window.")
-                + (root.choice.provider === "gemini" ? " " + qsTr("On its free plan, Google may use what you send to improve its products.") : "")
+                + (root.choice.provider === "gemini" ? " " + qsTr("On its free plan, Google allows only a few talks a day and may use what you send to improve its products.") : "")
                 + " " + qsTr("It costs money for every minute, and counts toward your daily spending limit.")
 
             SettingsButton {
@@ -278,7 +286,7 @@ Column {
                     ? qsTr("While you talk, a picture of the window in front is sent to %1 about once a second.").arg(root.current.maker)
                     : qsTr("Off: %1").arg(root.unseen(root.current))) + root.codec(root.current)
             checked: root.cfg.live_screen
-            onToggled: root.controller.apply({ live_screen: root.cfg.live_screen ? "false" : "true" })
+            onToggled: root.setScreen(!root.cfg.live_screen, true)
         }
         SettingRow {
             visible: !!root.current && !root.current.screen

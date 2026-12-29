@@ -317,13 +317,15 @@ test("a key pasted for a live model is saved first and then turns it on, only if
     }
 })
 
-test("the screen switch starts on, unless a model that can see is on without it", () => {
+test("the screen switch starts on, unless the user switched it off or a model that can see is on without it", () => {
     const expression = source("LiveSettings").match(/property bool screenDefault: ([\s\S]*?)\n    \/\/ /)[1]
-    const shown = (live_screen, current) => Function("cfg", "current", "return " + expression)({ live_screen }, current)
+    const shown = (live_screen, current, screenRefused = false) =>
+        Function("cfg", "current", "screenRefused", "return " + expression)({ live_screen }, current, screenRefused)
     assert.equal(shown(false, undefined), true)
     assert.equal(shown(false, { screen: false }), true)
     assert.equal(shown(false, { screen: true }), false)
     assert.equal(shown(true, { screen: true }), true)
+    assert.equal(shown(false, undefined, true), false)
 })
 
 test("the home page says what Highdive does with sound", () => {

@@ -3679,6 +3679,69 @@ fn settings_say_which_ai_is_used_when_and_that_live_is_running() {
     assert_eq!(lines(&c, root, page, arrows(&c, root, page)[0].1), 1);
 }
 
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn switching_the_screen_off_counts_at_once_and_is_kept() {
+    let (_dir, mut ui) = bar_with_stub(
+        "voice_language = \"en\"\nlive_model = \"gemini-live-1\"\nlive_screen = true\n",
+        &live_stub(),
+    );
+    let fail = ui._runtime.path().join("fail");
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    let shot = |name: &str| shoot_page(&c, root, page, &format!("screen-switch-{name}"));
+    let keys = |keys: &[u32]| {
+        type_keys(&c, keys);
+        pause(600);
+    };
+    let space = || keys(&text_keys(" "));
+    // The home page's row of live conversation, then Gemini 4 Live, which is not on.
+    keys(&[TAB, TAB, TAB, TAB, RETURN]);
+    keys(&[TAB, TAB, TAB]);
+    space();
+    // Its screen switch, below the list.
+    keys(&[TAB, TAB, TAB]);
+    shot("1-before");
+    space();
+    saved(&ui, "live_screen = false");
+    shot("2-off");
+    assert!(ui.config_text().contains(r#"live_model = "gemini-live-1""#));
+    // Leaving the page and coming back, then "Off" and a model again: it does not come back on.
+    keys(&[ESCAPE]);
+    keys(&[RETURN]);
+    keys(&[TAB]);
+    space();
+    saved(&ui, r#"live_model = """#);
+    keys(&[TAB, TAB]);
+    space();
+    shot("3-picked-again");
+    // Its last button, "Turn on".
+    for _ in 0..4 {
+        shift_tab(&c);
+    }
+    space();
+    saved(&ui, r#"live_model = "gemini-4-live""#);
+    pause(900);
+    assert!(ui.config_text().contains("live_screen = false"));
+    // For the model that is on, a check that fails leaves the switch, which counts at once.
+    std::fs::write(&fail, "").unwrap();
+    keys(&[ESCAPE]);
+    keys(&[RETURN]);
+    keys(&[TAB, TAB, TAB, TAB, TAB, TAB]);
+    space();
+    pause(900);
+    shot("4-check-failed");
+    // Back over "Try again", the key's field and its help to the switch.
+    for _ in 0..4 {
+        shift_tab(&c);
+    }
+    space();
+    saved(&ui, "live_screen = true");
+    space();
+    saved(&ui, "live_screen = false");
+    shot("5-on-and-off");
+}
+
 /// Every state of a live conversation, as the bar draws it.
 fn show_live_states(ui: &mut Ui, prefix: &str) {
     let (c, root, _, _) = connect();
