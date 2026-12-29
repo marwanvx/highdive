@@ -1,35 +1,62 @@
 <div align="center">
 
-<img src="packaging/icons/highdive.svg" width="128" alt="">
+<img src="packaging/icons/highdive.svg" width="112" alt="">
 
 # Highdive
 
-**Tell your computer what to do. Highdive does it for you.**
+### Tell your computer what to do. Watch it get done.
+
+**The free, open-source Skydive alternative for Windows and Linux.**<br>
+Type or say a job. Highdive sees your screen, clicks, types and moves between your apps until it is finished.<br>
+You choose the AI.
 
 [![Release](https://img.shields.io/github/v/release/marwanvx/highdive)](https://github.com/marwanvx/highdive/releases/latest)
 [![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Download](#download) · [Start](#start-in-3-steps) · [Choose an AI](#which-ai-should-i-choose) · [Is it safe?](#is-it-safe) · [Questions](#questions) · [Support](#support)
+**[Download](#download)** · [What it can do](#give-it-the-whole-job) · [Compare with Skydive](#highdive-and-skydive) · [Choose an AI](#choose-your-ai) · [Safety](#you-stay-in-control) · [Questions](#questions)
 
-<img src="docs/screenshots/demo.gif" width="800" alt="You ask Highdive to tell Maya you are running late. It opens her chat, writes the message, asks you before it sends it, and says it is done.">
+<img src="docs/screenshots/demo.gif" width="860" alt="You type: Compare these laptops and make a table. Highdive opens three laptop pages, reads them, fills in a table, marks the best one and says why.">
 
-<sub>An animation made with Highdive's real bar. The chat app is only an example.</sub>
+<sub>An animation made with Highdive's real bar. The shop and the table are only examples.</sub>
 
 </div>
 
-Highdive is a small bar at the top of your screen. You type or say what you want. It looks at the window you are using, then clicks and types for you, in almost any app.
+## Give it the whole job
 
-It is free and open source, and it works with the AI you choose. It is an alternative to Skydive for Linux and Windows.
+You don't guide it click by click. Say what you want at the end, and it works through the steps.
 
-## What you can ask
+| | Say something like |
+|---|---|
+| **Research** | "Find next year's bank holidays on gov.uk and save them in a file, one per line." |
+| **Compare** | "Open these three laptops, make a table with price, memory and battery, and tell me which one to buy." |
+| **Collect data** | "Search this site for Boston, put the last five seasons in a spreadsheet and add up the wins." |
+| **Clean up** | "Rename every photo in this folder by date." |
+| **Paperwork** | "Add up all the invoices in this folder and write the total in my report." |
+| **Create** | "Open Paint and draw a cat on the moon." |
+| **Understand** | "What does this error mean, and where do I fix it?" |
 
-- "Reply to Maya that I'm running late."
-- "Rename these photos by date."
-- "Turn on dark mode."
-- "Add up the totals in these invoices."
-- "What does this error message mean?"
+Change your mind while it works: "no, the other one", or "also add the weight". It hears you and carries on.
 
-You can correct it while it works: "no, the other one".
+## Why Highdive
+
+- **Works in the apps you already have.** Browser, files, documents, settings: it uses the screen, mouse and keyboard as you do, so an app needs no plugin.
+- **Your choice of AI.** Your ChatGPT plan, OpenAI, Claude, Gemini, DeepSeek, OpenRouter and more, or a model on your own computer.
+- **Type, talk, or have a conversation.** Speech can be turned into text on your own computer. With **Live conversation**, a Gemini or OpenAI model listens, answers and sees your screen while you talk.
+- **It shows you, too.** It can point and draw on your screen to explain where something is.
+- **Small and native.** Written in Rust and Qt, with no browser inside. The Windows installer is about 22 MB, and Highdive is made to run on older 64-bit computers too.
+- **Private by design.** No Highdive account and no tracking. Your keys stay in your system's own key store.
+
+## Highdive and Skydive
+
+| | Highdive | OpenAI Skydive |
+|---|---|---|
+| **Price** | Free. You pay only for the AI you choose, or nothing with your own model | Part of ChatGPT Pro and Business Premium |
+| **Computers** | Windows 10 and 11, Ubuntu 24.04 or later | Windows, and Mac with macOS 26 or later |
+| **AI** | The one you choose, also on your own computer | OpenAI's |
+| **Region** | No limit of its own; your AI company may have one | Pro plans: not in the EEA, the UK or Switzerland |
+| **Source code** | Open, Apache-2.0 | Closed |
+
+<sub>Skydive's side is from [OpenAI's help page](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows) on 29 December 2026, and leaves out its short holiday trial.</sub>
 
 ## Download
 
@@ -37,9 +64,9 @@ You can correct it while it works: "no, the other one".
 
 | Your computer | File |
 |---|---|
-| Windows 10 or 11 | the one that ends in `setup.exe` |
-| Ubuntu 24.04 or later | the one that ends in `amd64.deb` |
-| Ubuntu on an ARM computer | the one that ends in `arm64.deb` |
+| **Windows 10 or 11** | the one that ends in `setup.exe` |
+| **Ubuntu 24.04 or later** | the one that ends in `amd64.deb` |
+| **Ubuntu on an ARM computer** | the one that ends in `arm64.deb` |
 
 **On Windows:** open the file and follow the steps. Windows warns you first: [here is why](#windows-warns-me-is-that-normal).
 
@@ -55,13 +82,13 @@ Not available yet: Mac, and Linux with KDE. [See all supported systems](docs/COM
 
 1. **Open Highdive** from your apps. A short guide opens. On Ubuntu it may ask you to log out and back in once, and then to allow Highdive to see and control the screen.
 2. **Choose your AI** in the guide. The next part helps you decide.
-3. **Ask for something small.** Open any window, click the keyboard button on the bar, type "What is on my screen?" and press Enter. Then try a real task.
+3. **Give it a job.** Click the keyboard button on the bar, type what you want and press Enter.
 
-To talk instead of typing, turn on voice in the guide or in Settings. The microphone stays off until you turn it on.
+To talk instead, turn on voice in the guide or in Settings. The microphone stays off until you turn it on.
 
-## Which AI should I choose?
+## Choose your AI
 
-Highdive is the hands. The AI is the brain, and it comes from a company you choose. Highdive itself costs nothing.
+Highdive is the hands. The AI is the brain. A stronger model finishes harder jobs.
 
 | You have | Choose | What you pay |
 |---|---|---|
@@ -73,14 +100,14 @@ An **API key** is a long code that lets Highdive use your account with that comp
 
 There is no spending limit at first. If you use an API key, set a daily limit in **Settings → Safety**. [It does not cover every company](docs/CONFIGURATION.md#provider-and-spending).
 
-## Is it safe?
+## You stay in control
 
-- **It asks first.** Before risky steps, such as sending, deleting or buying, it shows what it is about to do and waits for your **Allow**. It cannot recognize every risky step, so [some can be missed](docs/SAFETY.md#known-gaps).
-- **You can always stop it.** Press **Escape twice**, or click the Stop button beside the bar. Stop cannot undo what is already done.
+- **It asks before risky steps.** Before it sends, deletes or buys, it shows what it is about to do and waits for your **Allow**. It cannot recognize every risky step, so [some can be missed](docs/SAFETY.md#known-gaps).
+- **Stop it at any moment.** Press **Escape twice**, or click the Stop button beside the bar. Stop cannot undo what is already done.
 - **You choose who sees your screen.** Until you choose an AI, no request or picture of your screen leaves your computer. After that, the company you chose gets your requests, pictures of the window you are using (or of the whole screen, when no app is in front) and what the task needs, such as text it reads there. [See exactly what is sent](docs/PRIVACY.md).
-- **We get nothing.** There is no Highdive account, and we do not track you.
+- **We get nothing.** Highdive does not send us your requests, your screen or your usage.
 
-AI makes mistakes and this is an early version. Watch it work, and try it first on things that do not matter.
+AI makes mistakes, so check work that matters.
 
 ## Questions
 
@@ -106,23 +133,14 @@ Look at [common problems](docs/USING.md#troubleshooting). If that does not help,
 
 ## Learn more
 
-- [How to use Highdive](docs/USING.md)
-- [All settings](docs/CONFIGURATION.md)
-- [What is new](CHANGELOG.md)
+[How to use Highdive](docs/USING.md) · [All settings](docs/CONFIGURATION.md) · [Supported systems](docs/COMPATIBILITY.md) · [What is new](CHANGELOG.md)
+
+**For developers:** [build it from source](docs/DEVELOPMENT.md#build-from-source) · [how it works](docs/ARCHITECTURE.md) · [how to help](CONTRIBUTING.md), also without code · [report a security problem](SECURITY.md) privately
 
 ## Support
 
-If Highdive helps you, give it a star so others can find it, or buy me a coffee:
+If Highdive helps you, **give it a star** so others can find it, or buy me a coffee:
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/W4Y52BT776)
 
-## For developers
-
-Highdive is written in Rust and Qt.
-
-- [Build it from source](docs/DEVELOPMENT.md#build-from-source)
-- [How it works](docs/ARCHITECTURE.md)
-- [How to help](CONTRIBUTING.md), also without code
-- [Report a security problem](SECURITY.md) privately
-
-Highdive is an independent project and is not affiliated with Skydive. License: [Apache-2.0](LICENSE). Copyright 2026 Highdive contributors.
+Highdive is an independent project and is not affiliated with OpenAI or Skydive. License: [Apache-2.0](LICENSE). Copyright 2026 Highdive contributors.
