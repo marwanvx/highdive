@@ -5,6 +5,7 @@ use super::value::{TEXT, text_property};
 use super::*;
 use crate::elements::Operability;
 use highdive_core::action::{Button, InputEvent};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use tokio::time::timeout;
 
 const ACTION: &str = "org.a11y.atspi.Action";
@@ -37,6 +38,27 @@ const CLICK_LIKE: [&str; 11] = [
 /// A lookup or action must not hold the task: the same budget as a text read.
 const ACT_BUDGET: Duration = Duration::from_millis(500);
 
+fn click_like(name: &str) -> bool {
+    CLICK_LIKE.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// The index of the action that a click would run, by each action's own name: in the list, some
+/// toolkits translate the names or leave them empty.
+async fn named_click(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+    count: usize,
+) -> zbus::Result<Option<i32>> {
+    for index in 0..count.min(16) as i32 {
+        let name: String = call!(bus, app, path, "Action", "GetName", &(index,));
+        if click_like(&name) {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
 struct Exposed {
     states: u32,
     read_only: bool,
@@ -58,10 +80,11 @@ async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Expose
     let click = if has(ACTION) {
         let actions: Vec<(String, String, String)> =
             call!(bus, app, path, "Action", "GetActions", &());
-        actions.iter().position(|(name, ..)| {
-            let name = name.to_ascii_lowercase();
-            CLICK_LIKE.contains(&name.as_str())
-        })
+        let listed = actions.iter().position(|(name, ..)| click_like(name));
+        match listed.and_then(|i| i32::try_from(i).ok()) {
+            None => named_click(bus, app, path, actions.len()).await?,
+            listed => listed,
+        }
     } else {
         None
     };
@@ -71,7 +94,7 @@ async fn exposed(bus: &Connection, app: &str, path: &str) -> zbus::Result<Expose
         text: has(TEXT),
         value: has(VALUE),
         selection: has(SELECTION),
-        click: click.and_then(|i| i32::try_from(i).ok()),
+        click,
         editable_text: has(EDITABLE_TEXT) && has(TEXT) && has(COMPONENT),
         reachable: false,
         web: false,
@@ -171,6 +194,7 @@ impl Values {
             .handle
             .as_ref()
             .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+        let sent = AtomicBool::new(false);
         let done = timeout(ACT_BUDGET, async {
             let bus = self.bus().await?;
             let exposed = check(&bus, handle, element).await?;
@@ -183,6 +207,7 @@ impl Values {
                     let index = exposed
                         .clickable()
                         .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+                    sent.store(true, Relaxed);
                     let done: bool = async {
                         zbus::Result::Ok(call!(bus, app, path, "Action", "DoAction", &(index,)))
                     }
@@ -192,13 +217,19 @@ impl Values {
                         .ok_or_else(|| io::ErrorKind::Unsupported.into())
                 }
                 InputEvent::Text(text) if exposed.editable() => {
-                    insert(&bus, app, path, &text.text).await
+                    insert(&bus, app, path, &text.text, &sent).await
                 }
                 _ => Err(io::Error::from(io::ErrorKind::Unsupported)),
             }
         })
         .await;
-        self.settle(done.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into())))
+        let late = done.is_err();
+        match self.settle(done.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))) {
+            // It may have landed (a button that opens a dialog answers when that closes): an error
+            // would have it done a second time.
+            Err(_) if late && sent.load(Relaxed) => Ok(()),
+            done => done,
+        }
     }
 }
 
@@ -241,7 +272,13 @@ async fn is_qt(bus: &Connection, app: &str) -> bool {
     name.await.is_ok_and(|name| name == "Qt")
 }
 
-async fn insert(bus: &Connection, app: &str, path: &str, text: &str) -> io::Result<()> {
+async fn insert(
+    bus: &Connection,
+    app: &str,
+    path: &str,
+    text: &str,
+    sent: &AtomicBool,
+) -> io::Result<()> {
     let at = async {
         let selections: i32 = call!(bus, app, path, "Text", "GetNSelections", &());
         let mut at = text_property(bus, app, path, "CaretOffset").await?;
@@ -270,6 +307,7 @@ async fn insert(bus: &Connection, app: &str, path: &str, text: &str) -> io::Resu
         text.len()
     };
     let length = i32::try_from(units).map_err(io::Error::other)?;
+    sent.store(true, Relaxed);
     let done: bool = async {
         zbus::Result::Ok(call!(
             bus,
@@ -309,6 +347,7 @@ mod tests {
         caret: i32,
         selection: Option<(i32, i32)>,
         accepts: bool,
+        slow: bool,
         log: Vec<String>,
     }
 
@@ -351,10 +390,22 @@ mod tests {
                 .map(|a| ((*a).to_owned(), String::new(), String::new()))
                 .collect()
         }
-        fn do_action(&self, index: i32) -> bool {
-            let mut o = self.0.lock().unwrap();
-            o.log.push(format!("do_action {index}"));
-            o.accepts
+        fn get_name(&self, index: i32) -> String {
+            let o = self.0.lock().unwrap();
+            let name = o.actions[index as usize];
+            // As GTK 3 does in Portuguese: only the list is translated.
+            if name == "Clicar" { "click" } else { name }.to_owned()
+        }
+        async fn do_action(&self, index: i32) -> bool {
+            let (accepts, slow) = {
+                let mut o = self.0.lock().unwrap();
+                o.log.push(format!("do_action {index}"));
+                (o.accepts, o.slow)
+            };
+            if slow {
+                tokio::time::sleep(ACT_BUDGET * 2).await;
+            }
+            accepts
         }
     }
 
@@ -436,6 +487,7 @@ mod tests {
             caret: 0,
             selection: None,
             accepts: true,
+            slow: false,
             log: vec![],
         }))
     }
@@ -490,6 +542,7 @@ mod tests {
                 vec!["SetFocus", "Press"],
                 (true, false),
             ),
+            (SHOWN | ENABLED, BUTTON, vec!["Clicar"], (true, false)),
             (
                 SHOWN | ENABLED,
                 BUTTON,
@@ -549,6 +602,12 @@ mod tests {
             ["do_action 1"],
             "the click-like action, not the first one"
         );
+        // The app answers only when the dialog it opened closes: pressed once, and no error.
+        o.lock().unwrap().slow = true;
+        v.operate(&element("button", "Save"), &click).await.unwrap();
+        assert_eq!(log(&o), ["do_action 1"]);
+        o.lock().unwrap().slow = false;
+        let mut v = values(&o).await;
         // A button that refuses, a stale element and a click that is not a plain left click.
         o.lock().unwrap().accepts = false;
         assert!(v.operate(&element("button", "Save"), &click).await.is_err());

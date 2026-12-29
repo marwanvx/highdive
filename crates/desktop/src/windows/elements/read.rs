@@ -2,7 +2,7 @@
 use super::{act::lineage, map::*, *};
 use crate::{
     control_types::{self as kind, ASKS_FOR_INPUT, selection},
-    elements::{FieldTarget, NOT_RECEIVED, SELECTED_CHARS},
+    elements::{FieldTarget, NOT_RECEIVED, SELECTED_CHARS, XTERM},
 };
 use ::windows::{
     Win32::{
@@ -19,9 +19,6 @@ const WHOLE: usize = 16384;
 const CUT: usize = 40;
 /// Selected ranges that are read; only an editor with several carets has more than one.
 const RANGES: i32 = 8;
-/// The class of the hidden field xterm.js takes its keys through: the terminal of VS Code and other editors,
-/// which UI Automation otherwise reports as any text field.
-const XTERM: &str = "xterm-helper-textarea";
 
 /// The language tag of a locale the element reports, else the user's own, which Windows does not put in the
 /// environment the policy reads it from.

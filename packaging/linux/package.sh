@@ -90,7 +90,7 @@ Version: $version
 Architecture: $arch
 Maintainer: Highdive contributors <marwanvx@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: $libraries, xkb-data, xclip, wl-clipboard, pkexec
+Depends: $libraries, ca-certificates, xkb-data, xclip, wl-clipboard, pkexec
 Section: utils
 Priority: optional
 Homepage: https://github.com/marwanvx/highdive

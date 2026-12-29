@@ -143,6 +143,9 @@ pub fn url(url: &str) -> Result<Open, String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
         && !rest.is_empty()
+        // "localhost:3000/docs" is a server, not a link of the type "localhost".
+        && !((scheme == "localhost" || scheme.contains('.'))
+            && rest.starts_with(|c: char| c.is_ascii_digit()))
         && (!web
             || rest
                 .strip_prefix("//")

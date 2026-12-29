@@ -78,7 +78,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | Cisco's own OpenH264 build, downloaded when first needed, through `openh264` | Cisco's H.264 patent licence covers only the binary Cisco publishes, downloaded by the user | OpenH264 built from source (not covered); system codecs (not everywhere, and new packages for the `.deb`) |
 | `bzip2`, its pure-Rust backend | Cisco publishes the library as `.bz2` | Shelling out |
 | `ureq` for downloads and model streams | One HTTP stack. No gzip, so Range resume offsets stay byte-exact | `reqwest`, `curl` |
-| `rustls` with `ring` | No C++ or cmake build | `aws-lc-rs`, `native-tls` |
+| `rustls` with `ring`, trusting what the system trusts (`rustls-platform-verifier`, `rustls-native-certs`) | No C++ or cmake build. A company network or antivirus program that opens HTTPS adds its own certificate to the system | Mozilla's list built in (fails there); `aws-lc-rs`, `native-tls` |
 | `libc` | `localtime_r` for the date sent with a request, and the screen buffers' `mmap` | `chrono` or `time`, a crate for one call |
 | `xkbcommon-dl` | Loads libxkbcommon at run time, so builds need no headers | `xkbcommon` |
 | `reis` | Pure-Rust EIS input sender | libei through FFI |

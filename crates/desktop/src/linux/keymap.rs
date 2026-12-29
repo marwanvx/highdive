@@ -442,14 +442,21 @@ impl Keymap {
     }
 
     /// Evdev codes for a shortcut by the character on its key, so Ctrl+Z is whichever key types z.
-    /// A character only on another layout group (a non-Latin layout active, Ctrl+C) uses that group's key.
-    pub fn shortcut(&self, mods: &[Modifier], key: char, active: Active) -> io::Result<Vec<u32>> {
+    /// A character only on another layout group (a non-Latin layout active, Ctrl+C) uses that group's key,
+    /// unless it is `alone`: without a modifier that key types the active layout's character.
+    pub fn shortcut(
+        &self,
+        mods: &[Modifier],
+        key: char,
+        active: Active,
+        alone: bool,
+    ) -> io::Result<Vec<u32>> {
         let ix = self.index(active.locked);
         let key = key.to_lowercase().next().unwrap_or(key);
         let target = ix
             .strokes
             .iter()
-            .filter(|s| s.ch == Some(key) && s.mods == 0)
+            .filter(|s| s.ch == Some(key) && s.mods == 0 && !(alone && s.group != active.group))
             .min_by_key(|s| s.rank(active))
             .ok_or_else(|| unsupported("shortcut key is not on the keymap"))?;
         let mut codes = Vec::new();
@@ -600,9 +607,12 @@ mod tests {
         let k = map("fr", "");
         // 'a' and 'q' swap places, digits need Shift.
         assert_eq!(down(&k.plan("a1", A).unwrap()), [16, 42, 2]);
-        assert_eq!(k.shortcut(&[Modifier::Ctrl], 'a', A).unwrap(), [29, 16]);
         assert_eq!(
-            k.shortcut(&[Modifier::Ctrl, Modifier::Shift], 'Z', A)
+            k.shortcut(&[Modifier::Ctrl], 'a', A, false).unwrap(),
+            [29, 16]
+        );
+        assert_eq!(
+            k.shortcut(&[Modifier::Ctrl, Modifier::Shift], 'Z', A, false)
                 .unwrap(),
             [29, 42, 17]
         );
@@ -612,7 +622,9 @@ mod tests {
     fn qwertz_swaps_y_and_z_and_has_altgr() {
         types("de", "", "Zürich ß @ € Öl yz {} \\ ~ |");
         assert_eq!(
-            map("de", "").shortcut(&[Modifier::Ctrl], 'z', A).unwrap(),
+            map("de", "")
+                .shortcut(&[Modifier::Ctrl], 'z', A, false)
+                .unwrap(),
             [29, 21]
         );
     }
@@ -644,9 +656,13 @@ mod tests {
         assert_eq!(steps.last(), Some(&Step::Group(1)));
         // Ctrl+C with the other group active presses the Latin layout's C key.
         assert_eq!(
-            k.shortcut(&[Modifier::Ctrl], 'c', on_second_group).unwrap(),
+            k.shortcut(&[Modifier::Ctrl], 'c', on_second_group, false)
+                .unwrap(),
             [29, 46]
         );
+        // Alone, that key would type ψ: there is no key for c, and it is typed as text.
+        assert!(k.shortcut(&[], 'c', on_second_group, true).is_err());
+        assert_eq!(k.shortcut(&[], 'c', A, true).unwrap(), [46]);
         // A backend that cannot switch groups refuses instead of typing the wrong layout.
         let fixed = Active {
             switch_group: false,
@@ -678,6 +694,6 @@ mod tests {
             io::ErrorKind::Unsupported
         );
         assert!(k.plan(&"a".repeat(MAX_CHARS + 1), A).is_err());
-        assert!(k.shortcut(&[Modifier::Ctrl], 'é', A).is_err());
+        assert!(k.shortcut(&[Modifier::Ctrl], 'é', A, false).is_err());
     }
 }

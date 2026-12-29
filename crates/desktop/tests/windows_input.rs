@@ -723,7 +723,7 @@ async fn shortcuts_follow_the_layout_of_the_target_window() {
             switch_layout(window.id(), klid);
             let mut codes = Vec::new();
             for c in ['a', 'c', 'v', 'x', 'z', 'r', '1'] {
-                let code = desktop.key_code(c, window.id()).unwrap();
+                let code = desktop.key_code(c, window.id(), false).unwrap();
                 codes.push(code);
                 let since = window.mark();
                 act(&mut injector, chord(&[29, code])).await.unwrap();
@@ -732,7 +732,7 @@ async fn shortcuts_follow_the_layout_of_the_target_window() {
             }
             println!("{name} (locks {locks}): codes for a c v x z r 1 = {codes:?}");
             let identity = desktop.identity(window.id()).unwrap();
-            let code = |c| desktop.key_code(c, window.id()).unwrap();
+            let code = |c| desktop.key_code(c, window.id(), false).unwrap();
             assert_eq!(identity.run_keys, [code('r'), code('x')], "{name}");
             clear(edit);
             act(&mut injector, text(mixed)).await.unwrap();
@@ -741,9 +741,13 @@ async fn shortcuts_follow_the_layout_of_the_target_window() {
         // Characters that need AltGr or a dead key have no shortcut key: they are typed as text.
         switch_layout(window.id(), "00000407");
         for c in ['@', '€', '{', '^', '´'] {
-            let code = desktop.key_code(c, window.id());
+            let code = desktop.key_code(c, window.id(), false);
             assert!(code.is_err(), "German {c:?} gave {code:?}");
         }
+        // Pressed alone, a digit that needs Shift is typed as text too.
+        switch_layout(window.id(), "0000040c");
+        assert!(desktop.key_code('3', window.id(), true).is_err());
+        assert!(desktop.key_code('a', window.id(), true).is_ok());
         switch_layout(window.id(), "00000409");
         // Arrows, right Ctrl and the keypad Enter are the extended keys, not the keypad's.
         for (code, vk) in [

@@ -28,7 +28,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
 tokio = "1.54.2"
-ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# The computer's own certificates and, on Windows, its proxy: company networks need both.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier", "win-system-proxy"] }
 windows = "0.62.2"
 x11rb = "0.14.0"
 zbus = { version = "6.9.0", default-features = false, features = ["tokio"] }

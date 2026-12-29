@@ -235,7 +235,7 @@ impl Win32 {
             title: top.title,
             run_keys: ['r', 'x']
                 .into_iter()
-                .filter_map(|c| self.key_code(c, id).ok())
+                .filter_map(|c| self.key_code(c, id, false).ok())
                 .collect(),
             ..Default::default()
         })

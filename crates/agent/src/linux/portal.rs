@@ -813,8 +813,8 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         ctx
     }
 
-    fn key_code(&mut self, c: char) -> io::Result<u32> {
-        self.input.key_code(c)
+    fn key_code(&mut self, c: char, alone: bool) -> io::Result<u32> {
+        self.input.key_code(c, alone)
     }
 
     async fn windows(&mut self) -> io::Result<Vec<Window>> {

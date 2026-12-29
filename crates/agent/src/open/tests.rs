@@ -10,7 +10,12 @@ fn addresses_need_a_scheme_and_no_spaces_or_options() {
         url("https://example.com/a?b=c").unwrap(),
         Open::Url("https://example.com/a?b=c".into())
     );
-    for ok in ["mailto:a@example.com", "steam://run/440", "apt:vim"] {
+    for ok in [
+        "mailto:a@example.com",
+        "steam://run/440",
+        "apt:vim",
+        "tel:911",
+    ] {
         assert!(url(ok).is_ok(), "{ok}");
     }
     // Local files resolve through the same checks as `open_file`.
@@ -26,6 +31,8 @@ fn addresses_need_a_scheme_and_no_spaces_or_options() {
         "1x://a.b",
         "x y:z",
         "apt:",
+        "localhost:3000/docs",
+        "example.com:8080",
         "javascript:alert(1)",
         "JavaScript:alert(1)",
         "data:text/html,<script>x</script>",

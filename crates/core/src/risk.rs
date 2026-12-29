@@ -160,6 +160,9 @@ const TERMINALS: &[&str] = &[
     "rxvt",
     "urxvt",
     "rio",
+    "warp",
+    "tabby",
+    "hyper",
 ];
 const DISCARD: &[&str] = &[
     "discard",

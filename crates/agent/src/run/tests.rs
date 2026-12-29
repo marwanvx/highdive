@@ -2451,7 +2451,7 @@ mod covered {
             }
             Context::focused(self.focused)
         }
-        fn key_code(&mut self, c: char) -> io::Result<u32> {
+        fn key_code(&mut self, c: char, _alone: bool) -> io::Result<u32> {
             match c {
                 'l' => Ok(38),
                 'a' => Ok(30),

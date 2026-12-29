@@ -101,6 +101,9 @@ pub const CONTENT: [&str; 3] = ["link", "listitem", "treeitem"];
 /// Longest element name shown to the model, and the length of one named with a view.
 pub const MAX_NAME: usize = 80;
 pub const TOLD_NAME: usize = 40;
+/// The class of the hidden field xterm.js takes its keys through: the terminal of VS Code and other
+/// editors, which accessibility otherwise reports as any text field.
+pub(crate) const XTERM: &str = "xterm-helper-textarea";
 /// How many characters of the user's selection go with a request.
 pub const SELECTED_CHARS: usize = 1000;
 

@@ -366,8 +366,8 @@ impl Desktop for X11Desktop {
         ctx
     }
 
-    fn key_code(&mut self, c: char) -> io::Result<u32> {
-        self.x11.key_code(c)
+    fn key_code(&mut self, c: char, alone: bool) -> io::Result<u32> {
+        self.x11.key_code(c, alone)
     }
 
     async fn windows(&mut self) -> io::Result<Vec<Window>> {
@@ -424,6 +424,13 @@ impl Desktop for X11Desktop {
 
     async fn annotate(&mut self, authorized: Authorized) -> io::Result<()> {
         let (mut shapes, seconds) = drawing(authorized)?;
+        // The drawing's window would be a black box over what it points at.
+        if !self.x11.composited() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "drawing needs a compositor, and this desktop runs without one: say it in words",
+            ));
+        }
         // The union of the monitors is the screen the overlay window may cover.
         let layout = self.x11.layout()?;
         let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);

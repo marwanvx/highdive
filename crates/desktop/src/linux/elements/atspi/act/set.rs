@@ -238,29 +238,12 @@ async fn select_text(at: &At<'_>, progress: &mut Progress) -> io::Result<bool> {
     Ok(shown)
 }
 
-/// The index of the action that a click would run, by each action's own name (some toolkits leave
-/// the list's localized names empty).
 async fn named_action(at: &At<'_>) -> io::Result<Option<i32>> {
     let value = property(at, at.path, ACTION, "NActions").await?;
     let count = i32::try_from(value).map_err(io::Error::other)?;
-    for index in 0..count.min(16) {
-        let action: String = async {
-            zbus::Result::Ok(call!(
-                at.bus,
-                at.app,
-                at.path,
-                "Action",
-                "GetName",
-                &(index,)
-            ))
-        }
+    named_click(at.bus, at.app, at.path, count.max(0) as usize)
         .await
-        .map_err(io::Error::other)?;
-        if CLICK_LIKE.contains(&action.to_ascii_lowercase().as_str()) {
-            return Ok(Some(index));
-        }
-    }
-    Ok(None)
+        .map_err(io::Error::other)
 }
 
 async fn selecting_parent(at: &At<'_>) -> io::Result<Option<String>> {

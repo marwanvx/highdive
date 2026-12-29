@@ -204,7 +204,10 @@ async fn list_mcp(codex: &Path) -> Result<String, EngineError> {
         .map_err(|_| launch("codex mcp list timed out"))?
         .map_err(launch)?;
     if !out.status.success() {
-        return Err(launch("codex mcp list failed"));
+        return Err(launch(format!(
+            "{} does not work (codex mcp list failed): reinstall Codex, or set codex_path in the config",
+            codex.display()
+        )));
     }
     String::from_utf8(out.stdout).map_err(launch)
 }

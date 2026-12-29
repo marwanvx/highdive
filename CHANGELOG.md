@@ -11,6 +11,15 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - **Permissions** says for each part whether it is allowed.
 - Deepgram has a **Get a key** button too. New accounts start with $200 of free credit.
 - On Linux, Highdive finds the window of a Markdown, CSV or source code file it has opened. It waited 10 seconds and told the AI that nothing had appeared, which could end the task.
+- Highdive works on company networks and beside antivirus programs that check encrypted traffic: it trusts the certificates your computer trusts. On Windows it also uses the proxy from Windows Settings, except for voice.
+- A model on your own computer gets ten times longer to answer and is never asked through a proxy. A slow computer was cut off after 90 seconds.
+- Pressing a single key gives the right character on every keyboard layout. With a Russian layout, "y" typed "н"; with a French one on Windows, "3" typed a quotation mark.
+- On Linux, a button that answers late, for example because it opened a dialog, is no longer pressed a second time.
+- On Linux desktops without a compositor, a drawing no longer puts a black box over what it points at.
+- When Codex is broken, the message says which copy.
+- Before a command is typed into a terminal, the question shows the command instead of its length.
+- On Linux, the terminals of VS Code and other editors built on xterm.js, Warp, Tabby and Hyper are known as terminals, so typing there asks first.
+- A key saved in Settings is used for live conversation before one from the environment, as it already was for typed tasks.
 
 ## [0.2.6] - 2026-12-29
 

@@ -461,6 +461,9 @@ fn every_common_terminal_is_shell_access() {
         "rxvt",
         "URxvt",
         "rio",
+        "dev.warp.Warp",
+        "tabby",
+        "Hyper",
     ] {
         let ctx = in_window(Context::default(), app, "", "");
         assert_eq!(input_risk(&text("ls"), &ctx), Irreversible, "{app}");

@@ -2508,7 +2508,7 @@ impl<D: Desktop> Tools<D> {
         Ok(())
     }
 
-    fn chord(&mut self, keys: &[String]) -> Result<Vec<u32>, String> {
+    fn chord(&mut self, keys: &[String], alone: bool) -> Result<Vec<u32>, String> {
         let mut codes: Vec<u32> = vec![];
         for key in keys {
             let name = key.to_lowercase();
@@ -2521,7 +2521,7 @@ impl<D: Desktop> Tools<D> {
                         .or_else(|| highdive_desktop::keys::key_char(&name))
                         .ok_or_else(|| format!("unknown key {key:?}"))?;
                     self.desktop
-                        .key_code(c)
+                        .key_code(c, alone)
                         .map_err(|e| format!("key {key:?}: {e}"))?
                 }
             };

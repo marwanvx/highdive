@@ -21,28 +21,27 @@ const START: Duration = Duration::from_secs(45);
 const TOO_LONG: &str =
     "The live conversation did not start in time. Press the microphone to try again.";
 
-/// The key for this model, from the environment or the keyring; asks to unlock it, as this is
-/// something the user just started.
+/// The key for this model, saved in Settings or else from the environment, as for typed tasks. Asks to
+/// unlock the keyring, as this is something the user just started.
 fn key(model: &Model) -> Result<String> {
-    if let Ok(key) = std::env::var(model.env_key)
-        && !key.trim().is_empty()
-    {
+    let stored = highdive_core::secret::unlock(model.provider)
+        .and_then(|_| highdive_core::secret::find(model.provider));
+    let saved = stored
+        .as_ref()
+        .ok()
+        .and_then(|s| s.as_deref())
+        .and_then(|s| highdive_core::providers::key_for(s, None).0)
+        .map(str::to_owned);
+    let set = || std::env::var(model.env_key).ok();
+    if let Some(key) = saved.or_else(set).filter(|key| !key.trim().is_empty()) {
         return Ok(key.trim().into());
     }
-    let unreadable = |_| "The keyring could not be read.";
-    highdive_core::secret::unlock(model.provider).map_err(unreadable)?;
-    let stored = highdive_core::secret::find(model.provider).map_err(unreadable)?;
-    stored
-        .as_deref()
-        .and_then(|s| highdive_core::providers::key_for(s, None).0)
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            format!(
-                "No {} key is saved. Paste it in Settings, under Live conversation.",
-                model.maker
-            )
-            .into()
-        })
+    stored.map_err(|_| "The keyring could not be read.")?;
+    Err(format!(
+        "No {} key is saved. Paste it in Settings, under Live conversation.",
+        model.maker
+    )
+    .into())
 }
 
 /// Adds what was spent and says whether more may be.

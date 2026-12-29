@@ -1500,6 +1500,25 @@ fn on(name: &str) -> Context {
 }
 
 #[test]
+fn a_command_is_shown_before_it_runs_and_a_secret_never() {
+    let mut shell = on("Shell");
+    shell.element.as_mut().unwrap().role = "terminal".into();
+    let typed = |text: &str, sensitive| {
+        let text = Text {
+            text: text.into(),
+            sensitive,
+        };
+        asks(Effect::Input(InputEvent::Text(text)), &shell)
+    };
+    let command = typed("rm -rf ~/old\n", false);
+    assert!(
+        command.starts_with("type “rm -rf ~/old”, including Enter, into “Shell”"),
+        "{command}"
+    );
+    assert!(!typed("hunter2\n", true).contains("hunter2"));
+}
+
+#[test]
 fn every_kind_of_effect_is_asked_in_plain_words() {
     let text = |t: &str| Text {
         text: t.into(),

@@ -20,6 +20,7 @@ struct Node {
     locale: &'static str,
     default: bool,
     destructive: bool,
+    xterm: bool,
 }
 
 fn node(role: u32, name: &'static str, extents: Extents) -> Node {
@@ -35,6 +36,7 @@ fn node(role: u32, name: &'static str, extents: Extents) -> Node {
         locale: "",
         default: false,
         destructive: false,
+        xterm: false,
     }
 }
 
@@ -68,11 +70,14 @@ impl Accessible {
         }
     }
     fn get_attributes(&self) -> HashMap<String, String> {
-        self.0
-            .destructive
-            .then(|| ("class".to_owned(), "destructive-action".to_owned()))
-            .into_iter()
-            .collect()
+        [
+            (self.0.destructive, "destructive-action"),
+            (self.0.xterm, "xterm-helper-textarea"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, class)| ("class".to_owned(), class.to_owned()))
+        .collect()
     }
     fn get_children(&self) -> Objects {
         self.0
@@ -207,6 +212,7 @@ fn window(children: &'static [&'static str]) -> (&'static str, Node) {
             locale: "",
             default: false,
             destructive: false,
+            xterm: false,
         },
     )
 }
@@ -603,6 +609,16 @@ async fn a_control_reports_its_language_and_its_dangers_without_its_label() {
     assert_eq!(hit.locale, "");
     let s = hit.structure;
     assert!(s.alert && !s.destructive);
+
+    // The terminal of VS Code is a text field to accessibility: only its class tells.
+    let mut shell = field("", (10, 10, 60, 20), value::EDITABLE | value::FOCUSED);
+    shell.xterm = true;
+    let bus = self::bus(&[window(&["/sh"]), ("/sh", shell)], None).await;
+    let hit = value::target_in(&bus, APP, "/win", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(hit.role, "terminal");
 }
 
 #[tokio::test]
