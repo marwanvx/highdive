@@ -4,6 +4,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-29
+
+- The bar can be dragged again in the Linux package. Dragging it did nothing.
 - While Highdive works and has no step to show, the bar says something playful that changes now and then, such as "Diving in…", instead of only its light.
 - A message sent while a task runs is confirmed with "Got it", with room for it. Your words were drawn over the bar's buttons.
 - Live conversation with the screen shared now works on a slow upload line: your voice goes first, and the pictures adapt.
@@ -16,6 +19,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Switching off "Let it see your screen" now takes effect at once, and choosing another Live model no longer turns it back on.
 - In Settings, a row's value now lines up with its arrow.
 - A long task pauses after 1000 steps instead of 200. Every key press is a step, so a game or a long form reached 200 quickly.
+- Long sessions cost less: when the conversation has grown long, a new task keeps only the one before it, and Codex shortens its own sooner.
+- Highdive waits 60 seconds instead of 30 before it asks a silent Codex again, so a long answer is no longer thrown away.
+- On Windows, the text box tries again for the keyboard when Windows does not give it at once.
 - The note about a new conversation now says that the task began one. It read as if the conversation had just been lost.
 
 ## [0.2.4] - 2026-12-28
@@ -144,7 +150,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/marwanvx/highdive/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/marwanvx/highdive/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/marwanvx/highdive/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/marwanvx/highdive/compare/v0.2.1...v0.2.2
