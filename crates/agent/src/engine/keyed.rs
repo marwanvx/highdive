@@ -366,6 +366,13 @@ fn picture_limit(provider: &Provider, model: &str) -> Option<Limit> {
     }
 }
 
+/// Gemini is trained on positions from 0 to 1000 (its image and computer use guides). Asked for pixels,
+/// 3.5 Flash-Lite still gave those: 0 of 8 buttons hit, and 8 of 8 read this way (2026-12-29). The
+/// gateways put the maker before the model's name.
+fn on_grid(model: &str) -> bool {
+    (model.rsplit('/').next()).is_some_and(|name| name.starts_with("gemini-"))
+}
+
 /// A tool result as the conversation keeps it: the frame already a data URL, once.
 pub(crate) struct Res {
     pub id: String,
@@ -897,6 +904,8 @@ pub struct Keyed {
     /// The largest picture this model sees, for the desktop to fit its captures to.
     #[cfg_attr(windows, allow(dead_code))] // For the Windows desktop adapter.
     pub(crate) limit: Option<Limit>,
+    /// This model gives positions as 0 to 1000 across the picture, whatever it is asked for.
+    pub(crate) grid: bool,
 }
 
 impl Keyed {
@@ -941,6 +950,9 @@ impl Keyed {
         if key.is_none() && !provider.custom() {
             return Err(invalid(format!("no API key for {}", provider.id)));
         }
+        let grid = on_grid(&model);
+        let on_grid = instructions.replace(crate::host::IN_PIXELS, crate::host::ON_GRID);
+        let instructions = if grid { &on_grid } else { instructions };
         let base = address(provider, consent);
         let (protocol, held, named) = (provider.protocol, key.clone(), model.clone());
         let wire: Box<dyn Wire> = match (provider.protocol, key) {
@@ -961,6 +973,7 @@ impl Keyed {
         };
         Ok(Self {
             limit: picture_limit(provider, &model),
+            grid,
             // Nothing is billed by a server on this computer, so the cap does not apply.
             billing: if provider.custom() && highdive_core::is_loopback(base) {
                 Billing::Plan

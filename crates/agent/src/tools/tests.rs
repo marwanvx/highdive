@@ -340,3 +340,34 @@ fn unfinished_work_is_incompatible_with_success() {
         assert!(parse("done", args).is_err());
     }
 }
+
+#[test]
+fn every_position_of_a_call_is_taken_from_the_grid() {
+    for (name, given, pixels) in [
+        (
+            "drag",
+            r#"{"from":{"x":0,"y":100},"to":{"x":500,"y":1000},"path":[{"x":250,"y":200}]}"#,
+            r#"{"from":{"x":0,"y":80},"to":{"x":800,"y":799},"path":[{"x":400,"y":160}]}"#,
+        ),
+        (
+            "scroll",
+            r#"{"direction":"down","at":{"x":500,"y":500}}"#,
+            r#"{"direction":"down","at":{"x":800,"y":400}}"#,
+        ),
+        (
+            "annotate",
+            r#"{"shape":"circle","at":{"x":100,"y":100},"to":{"x":200,"y":200}}"#,
+            r#"{"shape":"circle","at":{"x":160,"y":80},"to":{"x":320,"y":160}}"#,
+        ),
+        (
+            "read_text",
+            r#"{"region":{"x":100,"y":100,"w":50,"h":50}}"#,
+            r#"{"region":{"x":160,"y":80,"w":80,"h":40}}"#,
+        ),
+        ("click", r#"{"element":"7"}"#, r#"{"element":"7"}"#),
+    ] {
+        let mut call = parse(name, given).unwrap();
+        call.ungrid(Some((1600, 800))).unwrap();
+        assert_eq!(call, parse(name, pixels).unwrap(), "{name}");
+    }
+}

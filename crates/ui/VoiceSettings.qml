@@ -301,6 +301,8 @@ Column {
     readonly property string speaker: languageInfo.speaker_missing || ""
     readonly property bool voiceless: !!languageRow && !languageRow.voice.installed
     readonly property bool canSpeak: !voiceless && speaker === ""
+    // A live model brings its own voice.
+    readonly property bool talks: canSpeak || cfg.live_model !== ""
     readonly property string speakingNeeds: {
         if (Qt.platform.os === "windows")
             return voiceless ? qsTr("Windows has no %1 voice yet.").arg(languageRow.name) : ""
@@ -488,16 +490,16 @@ Column {
         SwitchRow {
             visible: !fetchVoice.visible
             title: qsTr("Read replies aloud")
-            hint: root.speakingNeeds !== "" ? root.speakingNeeds : qsTr("They are on the screen either way.")
-            enabled: root.canSpeak
-            checked: root.cfg.spoken_replies && root.canSpeak
+            hint: !root.talks && root.speakingNeeds !== "" ? root.speakingNeeds : qsTr("They are on the screen either way.")
+            enabled: root.talks
+            checked: root.cfg.spoken_replies && root.talks
             onToggled: root.controller.apply({ spoken_replies: root.cfg.spoken_replies ? "false" : "true" })
         }
 
         // Only the voice is missing: fetching it is how they are turned on.
         DownloadRow {
             id: fetchVoice
-            visible: root.voiceless && root.speakingNeeds === ""
+            visible: !root.talks && root.speakingNeeds === ""
             name: qsTr("Read replies aloud")
             why: qsTr("Needs a voice")
             bytes: root.languageRow ? root.languageRow.voice.bytes : 0

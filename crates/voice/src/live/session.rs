@@ -54,14 +54,21 @@ const RETRIES: u8 = 2;
 const AGAIN: &str =
     "Your answer to what I just said got lost and nothing was done. Do what I asked.";
 const REPLY_MOST: usize = 2000;
+/// How much of the talk a new session is told.
+const TALK: usize = 3000;
 const TICK: Duration = Duration::from_millis(50);
 /// On a slow line a video frame is made smaller, down to this longer side. A picture the model is
 /// to read keeps the second, and gets several frames' room.
 const VIDEO_SIDE: u32 = 640;
 const SHARP_SIDE: u32 = 1366;
 const SHARP_LEAST: usize = 200_000;
-/// Nothing but zeros this long (6 s at 16 kHz) is a muted or dead microphone, not a quiet room.
-const MUTE: usize = 96_000;
+/// Nothing but zeros from the start this long (15 s at 16 kHz) is a muted or dead microphone. Some
+/// give zeros in a quiet room too, so one that was heard once is never called silent.
+const MUTE: usize = 240_000;
+/// The model's words are shown as they come, this often at most.
+const SHOWN: Duration = Duration::from_millis(250);
+/// Words after a longer pause than this are a new reply.
+const PAUSE: Duration = Duration::from_millis(1500);
 const NO_SOUND: &str = "Your microphone gives no sound. Check that it is not muted.";
 
 /// Where the model's voice goes.
@@ -117,12 +124,14 @@ pub struct Session {
     /// Echo-free 16 kHz audio. Closing it ends the session; an error is the sentence to end with.
     pub mic: mpsc::Receiver<Result<Vec<f32>, String>>,
     pub speaker: Box<dyn Speaker>,
+    /// Play the model's voice. Its words are shown either way.
+    pub aloud: bool,
     /// How loud the microphone is, 0 to 100, some fifteen times a second.
     pub level: Box<dyn FnMut(u8) + Send>,
     /// Adds spending in nano-USD; an error is why no more may be spent.
     pub charge: Box<dyn FnMut(u64) -> Result<(), String> + Send>,
     /// A state name, what to tell the user (why it ended, or why it cannot see) and whether the
-    /// model sees the screen.
+    /// model sees the screen. The state "said" is not one: its text is what the model said.
     pub status: Status,
     pub phrases: Phrases,
 }
@@ -135,9 +144,12 @@ enum Note {
     /// The run, whether it succeeded, what it said and how to put that.
     Done(u64, bool, String, &'static str),
     /// A picture with its number, what it was asked for and which request it was.
-    Picture(Option<(u64, Vec<u8>)>, Want, u64),
+    Picture(Option<Seen>, Want, u64),
     Stops(Option<u64>),
 }
+
+/// A picture's number, its JPEG and the open apps.
+type Seen = (u64, Vec<u8>, String);
 
 enum Want {
     /// The next video frame.
@@ -178,6 +190,17 @@ struct State {
     screen: bool,
     /// Said with the next state.
     note: String,
+    /// The model's words of this reply, when the last came, and when they were last shown, if all
+    /// were not.
+    said: String,
+    replied: Instant,
+    unshown: Option<Instant>,
+    /// The connection being made is to a new session.
+    anew: bool,
+    /// The end of the talk so far, for that, and whether the user spoke last. In memory only.
+    talk: String,
+    heard: bool,
+    aloud: bool,
     speaker: Box<dyn Speaker>,
     notes: mpsc::UnboundedSender<Note>,
     jobs: JoinSet<()>,
@@ -189,7 +212,8 @@ struct State {
     gate: Gate,
     meter: Meter,
     level: Box<dyn FnMut(u8) + Send>,
-    /// Frames since the last level, samples of zero in a row, and whether that was said.
+    /// Frames since the last level, samples of zero from the start, and whether that was said or
+    /// a sound was heard.
     unsent: u8,
     zeros: usize,
     told_mute: bool,
@@ -270,6 +294,13 @@ impl Session {
             daemon: self.daemon,
             screen,
             note: String::new(),
+            said: String::new(),
+            replied: now,
+            unshown: None,
+            anew: false,
+            talk: String::new(),
+            heard: false,
+            aloud: self.aloud,
             speaker: self.speaker,
             notes,
             jobs: JoinSet::new(),
@@ -403,6 +434,10 @@ impl State {
         } else {
             "listening"
         };
+        if self.unshown.is_some_and(|at| at.elapsed() >= SHOWN) {
+            self.unshown = None;
+            status("said", &clip(self.said.trim()), self.screen);
+        }
         if state != self.said_state {
             self.said_state = state;
             let note = std::mem::take(&mut self.note);
@@ -415,7 +450,8 @@ impl State {
     fn microphone(&mut self, audio: &[f32]) {
         for &sample in audio {
             let heard = (sample.clamp(-1., 1.) * 32767.) as i16;
-            self.zeros = if heard == 0 { self.zeros + 1 } else { 0 };
+            self.zeros += 1;
+            self.told_mute |= heard != 0;
             self.chunk.push(heard);
             if self.chunk.len() == CHUNK {
                 // Full only when the line is stuck, and old sound is worth nothing.
@@ -506,6 +542,9 @@ impl State {
             Event::Ready => {
                 record("ready");
                 self.ready = true;
+                if std::mem::take(&mut self.anew) {
+                    self.note = "Connected again. Say the last thing once more.".into();
+                }
                 self.active = Instant::now();
             }
             Event::Audio(pcm) => {
@@ -528,12 +567,13 @@ impl State {
                 }
                 self.stale = None;
                 // Queued, endless silence would be "speaking" for ever.
-                if self.hushed <= second {
+                if self.aloud && self.hushed <= second {
                     self.speaker.play(&pcm, self.link.output_rate);
                 }
             }
             // The maker's own word that the old reply is over: what follows is new.
             Event::Interrupted => {
+                self.said.clear();
                 self.cut();
                 self.stale = None;
             }
@@ -541,6 +581,9 @@ impl State {
                 self.active = Instant::now();
                 self.utterance.push_str(&words);
                 self.asked.push_str(&words);
+                self.remember(true, &words);
+                self.said.clear();
+                self.unshown = None;
                 // Said over a run, "stop" must not wait for the model.
                 if !self.runs.is_empty() && phrases.reflex(&self.utterance).is_some() {
                     self.utterance.clear();
@@ -548,9 +591,16 @@ impl State {
                     self.stop();
                 }
             }
-            Event::Said(_) => {
+            Event::Said(words) => {
                 self.active = Instant::now();
                 self.utterance.clear();
+                self.remember(false, &words);
+                if self.replied.elapsed() >= PAUSE && !self.speaker.playing() {
+                    self.said.clear();
+                }
+                self.said.push_str(&words);
+                self.replied = self.active;
+                self.unshown.get_or_insert(self.active);
             }
             Event::Call(call) => self.call(call),
             Event::Delegated(id) => {
@@ -560,6 +610,47 @@ impl State {
             Event::Cost(_) => {}
             Event::Lost => self.again(),
             Event::Blind(why) => self.blind(why),
+            Event::Away(why) => {
+                if self.ready {
+                    self.note = match why {
+                        Failure::Slow => {
+                            "Your internet is too slow for this right now. Connecting again…".into()
+                        }
+                        // Also when the maker asks for a new connection, which is no trouble.
+                        Failure::Closed => String::new(),
+                        _ => "The connection was lost. Connecting again…".into(),
+                    };
+                }
+                self.ready = false;
+            }
+            // It knows none of the calls that still run: how they end is news to it.
+            Event::Anew => {
+                self.anew = true;
+                self.dropped = self.pictures;
+                for run in &mut self.runs {
+                    run.asker = Asker::News(None);
+                }
+                if !self.talk.is_empty() {
+                    let talk = self.talk.trim();
+                    let text = format!(
+                        "The connection was lost. The talk before that, to know and not to answer:\n{talk}"
+                    );
+                    self.show(None, 0, text, true);
+                }
+            }
+        }
+    }
+
+    fn remember(&mut self, user: bool, words: &str) {
+        if self.talk.is_empty() || self.heard != user {
+            self.heard = user;
+            self.talk
+                .push_str(if user { "\nUser: " } else { "\nYou: " });
+        }
+        self.talk.push_str(words);
+        let extra = self.talk.chars().count().saturating_sub(TALK);
+        if let Some((cut, _)) = self.talk.char_indices().nth(extra) {
+            self.talk.drain(..cut);
         }
     }
 
@@ -798,7 +889,8 @@ impl State {
         }
     }
 
-    fn pictured(&mut self, picture: Option<(u64, Vec<u8>)>, want: Want, ticket: u64) {
+    fn pictured(&mut self, picture: Option<Seen>, want: Want, ticket: u64) {
+        let apps = (picture.as_ref()).map_or_else(String::new, |(.., apps)| apps.clone());
         let early = !self.link.stills && self.sent.is_some_and(|at| at.elapsed() < FRAME);
         match want {
             Want::Video => {
@@ -812,7 +904,12 @@ impl State {
                     return self.answer(call, false, NO_PICTURE);
                 }
                 self.reply(call, true, "The picture of the screen follows.", true);
-                self.show(picture, ticket, "This is the screen now.".into(), false);
+                self.show(
+                    picture,
+                    ticket,
+                    format!("This is the screen now.{apps}"),
+                    false,
+                );
             }
             Want::Look(call) if early => {
                 let text = "You have a picture of the screen from less than a second ago.";
@@ -820,15 +917,16 @@ impl State {
             }
             Want::Look(call) => {
                 if self.video(picture, ticket) {
-                    self.answer(call, true, "The current picture of the screen was sent.");
+                    let text = format!("The current picture of the screen was sent.{apps}");
+                    self.answer(call, true, &text);
                 } else {
                     self.answer(call, false, NO_PICTURE);
                 }
             }
-            Want::Again => self.show(picture, ticket, AGAIN.into(), false),
+            Want::Again => self.show(picture, ticket, format!("{AGAIN}{apps}"), false),
             Want::Silent => {
                 if picture.is_some() {
-                    self.show(picture, ticket, String::new(), true);
+                    self.show(picture, ticket, apps.trim().into(), true);
                 }
             }
             Want::After { report, ok } => {
@@ -842,14 +940,14 @@ impl State {
                     }
                     (_, false) => "The screen now, after that step failed.",
                 };
-                self.show(picture, ticket, format!("{report}{words}"), false);
+                self.show(picture, ticket, format!("{report}{words}{apps}"), false);
             }
         }
     }
 
     /// One frame of video.
-    fn video(&mut self, picture: Option<(u64, Vec<u8>)>, ticket: u64) -> bool {
-        let Some((number, jpeg)) = picture else {
+    fn video(&mut self, picture: Option<Seen>, ticket: u64) -> bool {
+        let Some((number, jpeg, _)) = picture else {
             return false;
         };
         let sent = self.link.commands.send(Command::Picture(jpeg)).is_ok();
@@ -864,8 +962,8 @@ impl State {
     }
 
     /// A full picture as a message of its own.
-    fn show(&mut self, picture: Option<(u64, Vec<u8>)>, ticket: u64, text: String, silent: bool) {
-        let jpeg = picture.map(|(number, jpeg)| {
+    fn show(&mut self, picture: Option<Seen>, ticket: u64, text: String, silent: bool) {
+        let jpeg = picture.map(|(number, jpeg, _)| {
             self.gave(number);
             self.seen_since(ticket);
             jpeg
@@ -931,13 +1029,14 @@ impl State {
                 _ => ((room * 3).max(SHARP_LEAST), SHARP_SIDE),
             };
             if room > 0
-                && let Some((number, jpeg)) = picture.take_if(|(_, jpeg)| jpeg.len() > most)
+                && let Some((number, jpeg, apps)) =
+                    picture.take_if(|(_, jpeg, _)| jpeg.len() > most)
             {
                 // Not on the thread that carries the voice.
                 let smaller = tokio::task::spawn_blocking(move || {
                     highdive_desktop::capture::fit_jpeg(&jpeg, most, side).unwrap_or(jpeg)
                 });
-                picture = smaller.await.ok().map(|jpeg| (number, jpeg));
+                picture = smaller.await.ok().map(|jpeg| (number, jpeg, apps));
             }
             let _ = notes.send(Note::Picture(picture, want, ticket));
         });
@@ -990,7 +1089,7 @@ impl State {
             self.looked = Some(now);
             self.picture(Want::Video, Duration::ZERO);
         }
-        if self.spoke.is_some_and(|at| now - at >= UNANSWERED) {
+        if self.ready && self.spoke.is_some_and(|at| now - at >= UNANSWERED) {
             record("unanswered");
             return Some(Failure::Silent.sentence(self.link.maker));
         }

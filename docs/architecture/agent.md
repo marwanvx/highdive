@@ -46,7 +46,7 @@ A call fails when its input was not sent or was refused (policy, approval, Stop,
 
 A batch that sent input, opened something or took a screenshot ends with a fresh view; reading elements or text and styling subtitles do not. Keyed engines keep only the newest picture, until a newer one arrives, and shorten older results, which is why the `note` step exists.
 
-A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Points, regions and element numbers all refer to the sent picture, while `zoom` reads the full capture.
+A view larger than the chosen model sees is shrunk before it is sent, because the provider would shrink it and the model would answer in the smaller picture's pixels. The limits are Anthropic's and older OpenAI models' documented ones (`picture_limit` in [keyed.rs](../../crates/agent/src/engine/keyed.rs)); Gemini, compatible endpoints, Codex and unlisted models get the window's own size. Gemini counts positions from 0 to 1000 across the picture, and its smaller models do so even when asked for pixels, so every Gemini model is told to and `run` turns them into pixels. Points, regions and element numbers all refer to the sent picture, while `zoom` reads the full capture.
 
 ### Which window gets the input
 

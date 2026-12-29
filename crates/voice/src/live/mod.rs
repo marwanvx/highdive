@@ -77,6 +77,10 @@ pub enum Event {
     Lost,
     /// The screen cannot be shown to it after all, and why; the talk goes on with sound.
     Blind(String),
+    /// The connection went, and it is being made again; [`Event::Ready`] follows.
+    Away(Failure),
+    /// The next [`Event::Ready`] is of a new session, which knows nothing of the talk so far.
+    Anew,
 }
 
 /// One frame from the server, decoded.
@@ -100,6 +104,8 @@ pub enum Failure {
     Limit,
     Busy,
     Network,
+    /// The line took nothing for too long.
+    Slow,
     Silent,
     Closed,
     /// The server did not take a message of ours.
@@ -127,6 +133,9 @@ impl Failure {
             Self::Limit => format!("{maker}'s usage limit is reached. Try again later."),
             Self::Busy => format!("{maker} is not available right now. Try again."),
             Self::Network => format!("No connection to {maker}. Check your network."),
+            Self::Slow => {
+                "Your internet connection is too slow for a live conversation right now.".into()
+            }
             Self::Silent => format!("{maker} stopped answering."),
             Self::Closed => format!("{maker} ended the session."),
             Self::Rejected => {
@@ -153,6 +162,7 @@ impl Failure {
             Self::Limit => "limit",
             Self::Busy => "busy",
             Self::Network => "network",
+            Self::Slow => "slow",
             Self::Silent => "silent",
             Self::Closed => "closed",
             Self::Rejected => "rejected",
@@ -344,6 +354,11 @@ pub trait Protocol: Send {
     fn closing(&mut self) -> Vec<String>;
     /// Prepare to connect again after a lost connection; false when the maker allows none.
     fn resume(&mut self) -> bool;
+    /// Forget the session, so that the next connection begins a new one; false when it is ending or
+    /// `resume` does that already.
+    fn restart(&mut self) -> bool {
+        false
+    }
 }
 
 pub(crate) fn base64(bytes: &[u8]) -> String {

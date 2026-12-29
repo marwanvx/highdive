@@ -390,7 +390,7 @@ async fn handle(
             }
             Ok(Request::View { fresh }) => {
                 let picture = events.view(&jobs, fresh).await;
-                door::write_picture(&mut writer, picture).await?;
+                door::write_picture(&mut writer, picture, events.supervisor.apps()).await?;
                 continue;
             }
             Ok(Request::Composing { open }) => {
@@ -639,7 +639,7 @@ pub enum VoiceEvent {
         page: Page,
     },
     /// Live conversation: `state` is connecting, listening, speaking, working, waiting or ended;
-    /// `text` says why it ended, and `screen` whether the model sees the screen.
+    /// `text` says why it ended. With `said`, which is no state, it is the model's words. And `screen` whether the model sees the screen.
     Live {
         state: String,
         text: String,

@@ -4,6 +4,14 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- A live conversation that loses its connection comes back. It tries for longer, and if the old conversation cannot be joined again, it goes on in a new one that is told what was said before. Until then the bar says that it is connecting, and whether your internet is too slow.
+- The live model's words are now on the screen, and **Read replies aloud** also turns its voice off, so it can answer in text only.
+- A live model that sees the screen is told which apps are open behind the window in front, so it can switch to one instead of saying it is not there. Settings moves out of the way when such a talk starts.
+- The bar no longer says that the microphone gives no sound when it has already heard you.
+- Gemini models click where they mean to. Gemini 3.5 Flash-Lite missed whenever it aimed at a place on the picture instead of a control's name.
+- On Windows, the bar comes back by itself when Windows leaves it under other windows, and the text box has a second way to get the keyboard. Both are untested on a real PC.
+- Security: `zbus` is updated, because another program on the same Linux computer could cut Highdive off from the desktop (RUSTSEC-2026-0724).
+
 ## [0.2.5] - 2026-12-29
 
 - The bar can be dragged again in the Linux package. Dragging it did nothing.

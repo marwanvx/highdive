@@ -181,7 +181,13 @@ impl Protocol for GeminiBidi {
             } => json!({"realtimeInput": {
                 "video": {"mimeType": "image/jpeg", "data": base64(jpeg)},
             }}),
-            Command::Show { silent: true, .. } => return Vec::new(),
+            // Not a finished turn, so it is known and not answered.
+            Command::Show {
+                text, silent: true, ..
+            } => json!({"clientContent": {
+                "turns": [{"role": "user", "parts": [{"text": text}]}],
+                "turnComplete": false,
+            }}),
             Command::Show { jpeg, text, .. } => self.turn(jpeg.as_deref(), text),
             Command::Result {
                 call,
@@ -264,5 +270,12 @@ impl Protocol for GeminiBidi {
 
     fn resume(&mut self) -> bool {
         !self.closing && self.handle.is_some()
+    }
+
+    fn restart(&mut self) -> bool {
+        self.handle = None;
+        self.cancelled.clear();
+        (self.due, self.gave, self.cut) = (false, false, false);
+        !self.closing
     }
 }

@@ -3942,7 +3942,7 @@ fn settings_say_which_ai_is_used_when_and_that_live_is_running() {
             .collect::<Vec<_>>()
     };
     let idle = header();
-    live(&mut ui, "listening", "", true);
+    live(&mut ui, "listening", "", false);
     assert!(header() != idle, "a talk runs and Settings does not say so");
     shoot_page(&c, root, page, "live-running");
     live(&mut ui, "ended", "", false);
@@ -3950,6 +3950,28 @@ fn settings_say_which_ai_is_used_when_and_that_live_is_running() {
         header() == idle,
         "the talk ended and Settings still says so"
     );
+    // One that sees the screen is not to see Settings. There is no window manager, so this looks
+    // for the request to one.
+    let root_events = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+    c.change_window_attributes(root, &root_events)
+        .unwrap()
+        .check()
+        .unwrap();
+    live(&mut ui, "connecting", "", true);
+    until("Settings to be minimized", || {
+        while let Some(event) = c.poll_for_event().unwrap() {
+            if let x11rb::protocol::Event::ClientMessage(m) = event
+                && m.window == page
+                && m.data.as_data32()[0] == 3
+            {
+                return Some(());
+            }
+        }
+        None
+    });
+    live(&mut ui, "ended", "", false);
+    let none = ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT);
+    c.change_window_attributes(root, &none).unwrap();
     // With Live off, neither is said: the model does everything.
     ui.set_config("voice_language = \"en\"\n");
     ui.send(&VoiceEvent::Open {
@@ -4042,6 +4064,12 @@ fn show_live_states(ui: &mut Ui, prefix: &str) {
     }
     live(ui, "listening", "", true);
     shot("sees-screen");
+    // The model's words, while the state stays.
+    live(ui, "said", "Discord is open.", true);
+    until("the words", || window(&c, root, "Highdive reply"));
+    live(ui, "said", "Discord is open. What shall I write?", true);
+    assert!(stop_shown(&c, bar));
+    shot("said");
     live(
         ui,
         "speaking",

@@ -151,7 +151,8 @@ impl<D: Desktop> Tools<D> {
     /// that neither is taken for the other. `seen`: a picture of the window goes with the request.
     pub(crate) async fn add_context(&mut self, request: &mut String, seen: bool, now: SystemTime) {
         request.push_str("\n\n[Added by Highdive, not the user's words]");
-        self.name_apps(request).await;
+        let apps = self.open_apps().await;
+        request.push_str(&apps);
         if seen {
             let mut controls = String::new();
             self.name_controls(&mut controls);
@@ -166,9 +167,9 @@ impl<D: Desktop> Tools<D> {
 
     /// What is open behind the window in the picture, so that it is switched to and not opened
     /// again. Names of apps only: a title may be private.
-    async fn name_apps(&mut self, request: &mut String) {
+    async fn open_apps(&mut self) -> String {
         let Ok(Ok(windows)) = timeout(budget::scaled(READ), self.current_windows()).await else {
-            return;
+            return String::new();
         };
         let mut apps: Vec<String> = vec![];
         for app in windows
@@ -180,9 +181,16 @@ impl<D: Desktop> Tools<D> {
                 apps.push(app);
             }
         }
-        if !apps.is_empty() {
-            request.push_str(&format!("\nOpen apps: {}.", apps.join(", ")));
+        if apps.is_empty() {
+            return String::new();
         }
+        format!("\nOpen apps: {}.", apps.join(", "))
+    }
+
+    /// For a live model's pictures.
+    pub(crate) async fn name_apps(&mut self) {
+        let apps = self.open_apps().await;
+        self.supervisor.name_apps(apps);
     }
 
     fn add_facts(&mut self, request: &mut String, now: SystemTime) {

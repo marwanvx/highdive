@@ -54,6 +54,8 @@ pub fn open(
         events,
         line: Default::default(),
         last: "",
+        joined: false,
+        early: Vec::new(),
     };
     Link {
         // Its video goes as it is encoded, over UDP: nothing queues behind it.

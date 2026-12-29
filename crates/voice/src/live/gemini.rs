@@ -46,8 +46,9 @@ pub struct Gemini {
     interaction: String,
     /// The transcripts that are the user's.
     users: Vec<String>,
-    /// Token cost so far: the largest usage report.
+    /// Cost so far: the largest usage report, on top of what sessions before this one came to.
     spent: u64,
+    before: u64,
     closing: bool,
 }
 
@@ -61,6 +62,7 @@ impl Gemini {
             interaction: String::new(),
             users: Vec::new(),
             spent: 0,
+            before: 0,
             closing: false,
         }
     }
@@ -72,29 +74,29 @@ impl Gemini {
     /// Both report totals for the session so far: Duplex seconds and tokens, Live 1 tokens.
     fn cost(&mut self, usage: &Value) -> Option<u64> {
         let n = |key: &str| usage[key].as_f64().unwrap_or(0.) as u64;
-        if self.duplex() {
+        let total = if self.duplex() {
             // Nano-USD: $0.09 and $0.105 a minute, $1.50 and $7.50 a million tokens.
-            let cost = n("total_audio_seconds") * 1_500_000
+            n("total_audio_seconds") * 1_500_000
                 + n("total_audio_video_seconds") * 1_750_000
                 + n("total_input_tokens") * 1_500
-                + (n("total_output_tokens") + n("total_thought_tokens")) * 7_500;
-            return (cost > 0).then_some(cost);
-        }
-        let total = token_cost(
-            (&usage["input_tokens_by_modality"], n("total_input_tokens")),
-            (
-                &usage["output_tokens_by_modality"],
-                n("total_output_tokens"),
-            ),
-            n("total_thought_tokens"),
-            "tokens",
-        );
+                + (n("total_output_tokens") + n("total_thought_tokens")) * 7_500
+        } else {
+            token_cost(
+                (&usage["input_tokens_by_modality"], n("total_input_tokens")),
+                (
+                    &usage["output_tokens_by_modality"],
+                    n("total_output_tokens"),
+                ),
+                n("total_thought_tokens"),
+                "tokens",
+            )
+        };
         if total == 0 {
             return None;
         }
         // Adding reports up would count the first request once more with every one that follows.
         // It stays across a reconnect, which is to the same session.
-        self.spent = self.spent.max(total);
+        self.spent = self.spent.max(self.before + total);
         Some(self.spent)
     }
 
@@ -293,5 +295,12 @@ impl Protocol for Gemini {
     /// The same interaction is attached again.
     fn resume(&mut self) -> bool {
         !self.closing && !self.interaction.is_empty()
+    }
+
+    fn restart(&mut self) -> bool {
+        self.interaction.clear();
+        self.users.clear();
+        self.before = self.spent;
+        !self.closing
     }
 }

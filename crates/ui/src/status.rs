@@ -66,6 +66,11 @@ mod ffi {
         #[cxx_name = "titleBar"]
         fn title_bar(self: &Status, scale: f64) -> i32;
 
+        /// Windows: a window of ours that fell under an ordinary one comes back on top.
+        #[qinvokable]
+        #[cxx_name = "keepOnTop"]
+        fn keep_on_top(self: &Status);
+
         /// Windows: the text box with this title takes the keyboard.
         #[qinvokable]
         #[cxx_name = "takeKeyboard"]
@@ -346,6 +351,11 @@ impl ffi::Status {
         return crate::windows::title_bar(scale);
         #[cfg(not(windows))]
         0
+    }
+
+    fn keep_on_top(&self) {
+        #[cfg(windows)]
+        crate::windows::keep_on_top();
     }
 
     #[cfg_attr(not(windows), allow(unused_variables))]

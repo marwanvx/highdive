@@ -20,6 +20,12 @@ use serde_json::Value;
 use std::time::SystemTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+/// How [`INSTRUCTIONS`] tell the model to give positions, and what a model that counts from 0 to 1000
+/// is told instead.
+pub(crate) const IN_PIXELS: &str =
+    "Coordinates are pixels from the top left of the latest full view, never of a zoom crop.";
+pub(crate) const ON_GRID: &str = "Coordinates are normalized to 0-1000 across the latest full view, never a zoom crop: x from left to right, y from top to bottom.";
+
 /// Stable rules shared by all engines. Situational guidance belongs with the tool or its result.
 pub const INSTRUCTIONS: &str = r#"You are Highdive, an assistant that operates the user's own computer. Finish the task correctly, in as few replies as it needs.
 

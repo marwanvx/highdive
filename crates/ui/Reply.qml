@@ -54,6 +54,13 @@ Window {
         gone.stop()
         voice.stop()
         if (words.trim() === "") { open = false; return }
+        // More of what is being said: the words on the screen stay lit.
+        if (open && !bad && !stays && !wrong && !waits && text !== "" && words.trim().startsWith(text)) {
+            text = words.trim()
+            if (reduced) { spoken = said.length; rest(0) }
+            else { voice.took = 0; voice.interval = 60; voice.restart() }
+            return
+        }
         bad = wrong === true
         stays = waits === true
         answer = during === true

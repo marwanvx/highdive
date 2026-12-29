@@ -72,7 +72,7 @@ What a daily limit covers:
 | `gguf_model` | `""` | Absolute path of the `.gguf` speech model that `voice_model = "gguf"` runs. |
 | `voice_activation` | `"hands-free"` | No effect. `hands-free` or `push-to-talk` are accepted so that older files load. |
 | `talk_hotkey` | `"Super+Alt+Space"` | Hold to talk; always available beside the microphone button. |
-| `spoken_replies` | `true` | Speak replies when a voice is installed. |
+| `spoken_replies` | `true` | Speak replies when a voice is installed. In a live conversation: play the model's voice, which needs no installed one. |
 
 Live conversation:
 

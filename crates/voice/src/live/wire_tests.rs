@@ -387,6 +387,7 @@ async fn latency_of_our_part_of_each_way() {
         daemon: path,
         mic: heard,
         speaker: Box::new(speaker.clone()),
+        aloud: true,
         level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),
@@ -580,7 +581,7 @@ async fn gemini_live_from_start_to_close() {
     // Each new connection says Ready again; the last usage counts come after.
     loop {
         match event(&mut link).await {
-            Event::Ready => {}
+            Event::Ready | Event::Away(_) => {}
             Event::Cost(cost) => break assert!(cost > 0),
             other => panic!("{other:?}"),
         }
@@ -606,6 +607,76 @@ fn gemini_live_usage_is_counted_once_also_across_a_reconnect() {
     assert!(live.resume() || live.create().is_some());
     assert_eq!(cost(&mut live, 250), 750_000);
     assert_eq!(cost(&mut live, 400), 1_200_000);
+    // A new one counts from zero, on top of that.
+    assert!(live.restart());
+    assert_eq!(cost(&mut live, 100), 1_500_000);
+}
+
+/// After a loss Google goes on counting the old connection for a moment and refuses the new one.
+#[tokio::test]
+async fn a_refused_way_back_is_tried_again_and_then_a_new_conversation_begins() {
+    let refusal = fixture!("gemini/server-error-invalid-argument.json");
+    let (mut server, mut link) = gemini("gemini-live-1").await;
+    server.say.send(Say::Drop).unwrap();
+    assert!(matches!(server.next().await, Saw::Gone));
+    assert!(matches!(event(&mut link).await, Event::Away(_)));
+    // Said while there is no connection.
+    let news = Command::News {
+        text: "Finished".into(),
+        speak: true,
+        delegation: None,
+    };
+    link.commands.send(news).unwrap();
+    let step = Command::Show {
+        jpeg: None,
+        text: "The screen after that step.".into(),
+        silent: false,
+    };
+    link.commands.send(step).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(server.next().await, Saw::Socket { .. }));
+        assert_eq!(server.message().await["id"], "int_test");
+        server.say(refusal);
+        assert!(matches!(server.next().await, Saw::Gone));
+        assert!(matches!(event(&mut link).await, Event::Away(_)));
+    }
+    // Refused twice: a new one, which is created first and is told what waited.
+    assert_eq!(event(&mut link).await, Event::Anew);
+    assert!(matches!(server.next().await, Saw::Post { .. }));
+    assert!(matches!(server.next().await, Saw::Socket { .. }));
+    server.message().await;
+    server.say(fixture!("gemini/server-connected.json"));
+    assert_eq!(event(&mut link).await, Event::Ready);
+    assert!(server.message().await.to_string().contains("Finished"));
+}
+
+/// The same on Gemini 4 Live, which closes instead. One more try is enough.
+#[tokio::test]
+async fn gemini_4_live_comes_back_after_already_connected() {
+    let mut server = Server::start(None).await;
+    let mut link = open(model("gemini-4-live", &server.base));
+    server.next().await;
+    server.message().await;
+    server.say(fixture!("gemini-bidi/server-setup-complete.json"));
+    server.say(fixture!("gemini-bidi/server-resumption.json"));
+    assert_eq!(event(&mut link).await, Event::Ready);
+    sleep(Duration::from_millis(100)).await;
+    server.say.send(Say::Drop).unwrap();
+    assert!(matches!(server.next().await, Saw::Gone));
+    for refused in [true, false] {
+        assert!(matches!(server.next().await, Saw::Socket { .. }));
+        let setup = server.message().await;
+        assert_eq!(setup["setup"]["sessionResumption"]["handle"], "handle_1");
+        assert!(matches!(event(&mut link).await, Event::Away(_)));
+        if refused {
+            let why = "already connected to an existing client";
+            server.say.send(Say::Close(1008, why)).unwrap();
+            assert!(matches!(server.next().await, Saw::Gone));
+        } else {
+            server.say(fixture!("gemini-bidi/server-setup-complete.json"));
+        }
+    }
+    assert_eq!(event(&mut link).await, Event::Ready);
 }
 
 /// The Live API's own socket, from the documents' examples.
@@ -774,6 +845,7 @@ async fn gemini_4_live_from_start_to_close() {
     let setup = server.message().await;
     assert_eq!(setup["setup"]["sessionResumption"]["handle"], "handle_1");
     server.say(fixture!("gemini-bidi/server-setup-complete.json"));
+    assert_eq!(event(&mut link).await, Event::Away(Failure::Closed));
     assert_eq!(event(&mut link).await, Event::Ready);
 
     // Ending is closing: nothing is waited for.
@@ -1215,6 +1287,7 @@ async fn on_a_slow_line_the_voice_still_arrives_in_time_while_the_screen_is_shar
         daemon,
         mic: heard,
         speaker: Box::new(Fake::default()),
+        aloud: true,
         level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),

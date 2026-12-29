@@ -24,6 +24,7 @@ use ::windows::{
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW, HWINEVENTHOOK, SetWinEventHook},
             HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput},
             WindowsAndMessaging::*,
         },
     },
@@ -384,6 +385,46 @@ pub fn settle(title: &str, x: i32, y: i32, width: i32, height: i32) {
     }
 }
 
+/// Puts our windows back on top. Windows can leave one under ordinary windows although it still
+/// calls it topmost, and then never brings it back.
+pub fn keep_on_top() {
+    unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
+        // SAFETY: `list` is the vector below, borrowed for the length of the enumeration.
+        let list = unsafe { &mut *(list.0 as *mut Vec<HWND>) };
+        list.push(window);
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only uses the vector during this call.
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut all as isize)) };
+    let mut ordinary = false;
+    // From the top down.
+    all.retain(|&window| {
+        // SAFETY: plain window calls; they fail on a window that has closed.
+        let (visible, style) = unsafe {
+            (
+                IsWindowVisible(window).as_bool(),
+                GetWindowLongPtrW(window, GWL_EXSTYLE) as u32,
+            )
+        };
+        let topmost = style & WS_EX_TOPMOST.0 != 0;
+        ordinary |= visible && !topmost;
+        ordinary && visible && topmost && ours(window)
+    });
+    let fallen = all;
+    // The lowest first, so they keep their order.
+    for window in fallen.into_iter().rev() {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        // SAFETY: our window; nothing but its place in the order changes.
+        let raised = unsafe { SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+        eprintln!(
+            "highdive-ui: '{}' lay under another window; back on top: {}",
+            title(window),
+            raised.is_ok()
+        );
+    }
+}
+
 /// Puts the keyboard in our window with this title, also when the request came from a shortcut another
 /// process heard: Windows then lets us only while we share the input of the window in front.
 pub fn take_keyboard(title: &str) {
@@ -402,7 +443,17 @@ pub fn take_keyboard(title: &str) {
         }
         let (other, me) = (GetWindowThreadProcessId(front, None), GetCurrentThreadId());
         let attached = other != 0 && other != me && AttachThreadInput(me, other, true).as_bool();
-        let taken = SetForegroundWindow(window).as_bool();
+        let mut taken = SetForegroundWindow(window).as_bool();
+        if !taken {
+            // Windows also lets the process that sent the last input: an empty one is enough
+            // (PowerToys Run does the same).
+            let nothing = INPUT {
+                r#type: INPUT_MOUSE,
+                ..Default::default()
+            };
+            SendInput(&[nothing], size_of::<INPUT>() as i32);
+            taken = SetForegroundWindow(window).as_bool();
+        }
         if attached {
             let _ = AttachThreadInput(me, other, false);
         }
