@@ -1,4 +1,4 @@
-//! Starting through gio, gtk-launch and xdg-open, and asking xdg-mime which app handles what. There
+//! Starting through gio, gtk-launch and xdg-open, and asking gio which app handles what. There
 //! is no shell: each launch is a fixed program with the resolved target as its single argument.
 pub use crate::open::entries::scan;
 use crate::open::{Entry, entries::parse};
@@ -160,9 +160,10 @@ pub async fn launch(authorized: Authorized) -> io::Result<()> {
     }
 }
 
-async fn query(kind: &str, value: &str) -> Option<String> {
-    let output = Command::new("xdg-mime")
-        .args(["query", kind, value])
+async fn ask(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program)
+        .args(args)
+        .env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output()
@@ -172,10 +173,21 @@ async fn query(kind: &str, value: &str) -> Option<String> {
     (output.status.success() && !text.is_empty()).then_some(text)
 }
 
+/// Not from xdg-mime, which knows no app for a kind that only inherits one, as Markdown does from plain text.
+async fn default_app(mime: &str) -> Option<String> {
+    default_in(&ask("gio", &["mime", mime]).await?)
+}
+
+/// The first line of `gio mime` names the default; the lines after it are other apps that could.
+fn default_in(text: &str) -> Option<String> {
+    let (_, app) = text.lines().next()?.rsplit_once(": ")?;
+    app.ends_with(".desktop").then(|| app.to_owned())
+}
+
 pub(crate) async fn default_browser() -> Option<String> {
     timeout(
         Duration::from_millis(500),
-        query("default", "x-scheme-handler/https"),
+        default_app("x-scheme-handler/https"),
     )
     .await
     .ok()
@@ -183,20 +195,35 @@ pub(crate) async fn default_browser() -> Option<String> {
 }
 
 pub(crate) async fn handler(target: &Open) -> Option<String> {
-    // Two shell scripts; a cold run on a slow machine passes half a second.
+    // One is a shell script; a cold run on a slow machine passes half a second.
     timeout(Duration::from_millis(1500), async {
         let mime = match target {
             Open::Url(url) => format!(
                 "x-scheme-handler/{}",
                 url.split_once(':')?.0.to_ascii_lowercase()
             ),
-            Open::File(path) => query("filetype", path).await?,
+            Open::File(path) => ask("xdg-mime", &["query", "filetype", path]).await?,
             Open::Folder(_) => "inode/directory".into(),
             _ => return None,
         };
-        query("default", &mime).await
+        default_app(&mime).await
     })
     .await
     .ok()
     .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gio_names_the_default_app_and_not_another_that_could() {
+        let text = "Default application for “text/markdown”: org.gnome.TextEditor.desktop\nRegistered applications:\n\tvim.desktop";
+        assert_eq!(
+            default_in(text).as_deref(),
+            Some("org.gnome.TextEditor.desktop")
+        );
+        assert_eq!(default_in("No default applications for “text/x”"), None);
+    }
 }

@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- On Linux, Highdive finds the window of a Markdown, CSV or source code file it has opened. It waited 10 seconds and told the AI that nothing had appeared, which could end the task.
+
 ## [0.2.6] - 2026-12-29
 
 - Highdive's instructions to the AI no longer contradict each other, such as finishing in few replies against finishing everything, and several error messages now say what to do next. After a pause because nothing changed, "continue" tells the AI to try a different way.
