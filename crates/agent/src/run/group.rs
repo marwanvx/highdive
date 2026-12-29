@@ -118,10 +118,14 @@ impl<D: Desktop> Tools<D> {
         id: &str,
         steps: &[serde_json::Map<String, serde_json::Value>],
     ) -> ToolResult {
-        let expanded: Vec<_> = match steps.iter().map(step).collect() {
+        let expanded: Vec<(&str, Vec<_>)> = match steps.iter().map(step).collect() {
             Ok(steps) => steps,
             Err(reject) => return ToolResult::failed(id, reject.to_string()),
         };
+        // More steps than one call may run without a look: the rest waits for the next one.
+        let within = (expanded.iter().take(crate::tools::MAX_STEPS))
+            .map(|(_, calls)| calls.len())
+            .sum::<usize>();
         let steps: Vec<(String, Call)> = expanded
             .into_iter()
             .enumerate()
@@ -168,7 +172,7 @@ impl<D: Desktop> Tools<D> {
                 });
                 break;
             }
-            let last = n == total;
+            let last = n == within;
             let handoff = call.policy() == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
             self.quiet = !last;
@@ -206,6 +210,12 @@ impl<D: Desktop> Tools<D> {
             }
         }
         let ran = lines.len();
+        if stopped.is_none() && within < total {
+            stopped = Some(format!(
+                "One call runs {} steps. Look at the result, then go on.",
+                crate::tools::MAX_STEPS
+            ));
+        }
         let ok = stopped.is_none();
         let mut text = format!("Ran {ran} of {total} actions. {}", lines.join("; "));
         if !text.ends_with(['.', '!', '?', '\n']) {

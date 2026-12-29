@@ -7,6 +7,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [0.2.5] - 2026-12-29
 
 - The bar can be dragged again in the Linux package. Dragging it did nothing.
+- A drawing or another long run of steps is no longer refused as a whole for having more than 20: Highdive does the first 20, shows the model the result and lets it go on.
 - Highdive's scripts can change text in a file and save it in one go. That failed every time, and some long tasks were given up because of it.
 - While Highdive works and has no step to show, the bar says something playful that changes now and then, such as "Diving in…", instead of only its light.
 - A message sent while a task runs is confirmed with "Got it", with room for it. Your words were drawn over the bar's buttons.
