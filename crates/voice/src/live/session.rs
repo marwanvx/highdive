@@ -1,7 +1,7 @@
 //! One conversation: the microphone goes out as it comes, the model's voice comes back, and its
 //! tool calls go to the daemon's door. The loop never waits for any of them.
 use super::{Call, Command, Event, Failure};
-use crate::{FRAME_SIZE, Gate};
+use crate::{FRAME_SIZE, Gate, mic::Meter};
 use highdive_core::{
     commands::Phrases,
     debuglog::{self, Entry},
@@ -61,6 +61,9 @@ const TICK: Duration = Duration::from_millis(50);
 const VIDEO_SIDE: u32 = 640;
 const SHARP_SIDE: u32 = 1366;
 const SHARP_LEAST: usize = 200_000;
+/// Nothing but zeros this long (6 s at 16 kHz) is a muted or dead microphone, not a quiet room.
+const MUTE: usize = 96_000;
+const NO_SOUND: &str = "Your microphone gives no sound. Check that it is not muted.";
 
 /// Where the model's voice goes.
 pub trait Speaker: Send {
@@ -115,6 +118,8 @@ pub struct Session {
     /// Echo-free 16 kHz audio. Closing it ends the session; an error is the sentence to end with.
     pub mic: mpsc::Receiver<Result<Vec<f32>, String>>,
     pub speaker: Box<dyn Speaker>,
+    /// How loud the microphone is, 0 to 100, some fifteen times a second.
+    pub level: Box<dyn FnMut(u8) + Send>,
     /// Adds spending in nano-USD; an error is why no more may be spent.
     pub charge: Box<dyn FnMut(u64) -> Result<(), String> + Send>,
     /// A state name, what to tell the user (why it ended, or why it cannot see) and whether the
@@ -183,6 +188,12 @@ struct State {
     waiting: bool,
     said_state: &'static str,
     gate: Gate,
+    meter: Meter,
+    level: Box<dyn FnMut(u8) + Send>,
+    /// Frames since the last level, samples of zero in a row, and whether that was said.
+    unsent: u8,
+    zeros: usize,
+    told_mute: bool,
     frame: Vec<f32>,
     chunk: Vec<i16>,
     held: Option<Held>,
@@ -269,6 +280,11 @@ impl Session {
             waiting: false,
             said_state: "",
             gate: Gate::default(),
+            meter: Meter::default(),
+            level: self.level,
+            unsent: 0,
+            zeros: 0,
+            told_mute: false,
             frame: Vec::new(),
             chunk: Vec::new(),
             held: None,
@@ -399,7 +415,9 @@ impl State {
     /// for the user speaking over the model.
     fn microphone(&mut self, audio: &[f32]) {
         for &sample in audio {
-            self.chunk.push((sample.clamp(-1., 1.) * 32767.) as i16);
+            let heard = (sample.clamp(-1., 1.) * 32767.) as i16;
+            self.zeros = if heard == 0 { self.zeros + 1 } else { 0 };
+            self.chunk.push(heard);
             if self.chunk.len() == CHUNK {
                 // Full only when the line is stuck, and old sound is worth nothing.
                 let _ = self.link.audio.try_send(std::mem::replace(
@@ -412,8 +430,19 @@ impl State {
                 let mut frame = [0.; FRAME_SIZE];
                 frame.copy_from_slice(&self.frame);
                 self.frame.clear();
+                let percent = self.meter.update(&frame);
+                self.unsent += 1;
+                if self.unsent == 4 {
+                    self.unsent = 0;
+                    (self.level)(percent);
+                }
                 self.voice(frame);
             }
+        }
+        if self.zeros >= MUTE && !self.told_mute {
+            self.told_mute = true;
+            self.note = NO_SOUND.into();
+            self.said_state = "";
         }
     }
 

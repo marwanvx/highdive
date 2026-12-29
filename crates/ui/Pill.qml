@@ -63,6 +63,8 @@ Item {
     // "Held": the task goes on, but only once the user has done something.
     readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held", "Live"].includes(phase)
     readonly property bool voiced: phase === "Listening" || phase === "Speaking"
+    // The ball follows the microphone: while a request is taken, and all through a live conversation.
+    readonly property bool hearing: voiced || phase === "Live" && live !== "connecting" && live !== "waiting"
     // The one button that stands in the body beside the state: carry on, or restart.
     readonly property bool offered: phase === "Paused" || restartable && phase !== "Waiting"
     readonly property bool working: phase === "Thinking" || phase === "Acting"
@@ -233,7 +235,7 @@ Item {
         pill.rest = pill.lively ? 0 : pill.rest + dt
         if (pill.reduced) {
             pill.w = pill.wantW; pill.h = pill.wantH; pill.d = pill.busy ? 1 : 0
-            pill.lift = pill.voiced ? 1 : 0; pill.beam = 0; pill.flash = 0
+            pill.lift = pill.hearing ? 1 : 0; pill.beam = 0; pill.flash = 0
             pill.loud = Qt.vector3d(pill.level, pill.level * 0.6, 0)
             return
         }
@@ -246,12 +248,12 @@ Item {
         pill.h = spring(pill.h, pill.wantH, "h", 230, 23)
         pill.d = spring(pill.d, pill.busy ? 1 : 0, "d", 150, 17)
         const ease = (now, to, rate) => now + (to - now) * (1 - Math.exp(-rate * dt))
-        pill.lift = ease(pill.lift, pill.voiced ? 1 : 0, 7)
+        pill.lift = ease(pill.lift, pill.hearing ? 1 : 0, 7)
         pill.beam = ease(pill.beam, pill.phase === "Waiting" ? 0.75 : 0, 6)
         pill.flash = ease(pill.flash, 0, 2.4)
         // The spoken voice has no known level here, so it moves gently while it speaks.
         const t = pill.clock, to = pill.phase === "Speaking"
-            ? 0.3 + 0.5 * Math.abs(Math.sin(t * 6)) * (0.65 + 0.35 * Math.sin(t * 2.6)) : pill.voiced ? pill.level : 0
+            ? 0.3 + 0.5 * Math.abs(Math.sin(t * 6)) * (0.65 + 0.35 * Math.sin(t * 2.6)) : pill.hearing ? pill.level : 0
         // Sounds hit at once and fall away slower, the high ones quickest.
         const hear = (now, to, fall) => ease(now, to, to > now ? 38 : fall)
         pill.loud = Qt.vector3d(hear(pill.loud.x, to, 6), hear(pill.loud.y, to * 0.7, 9), hear(pill.loud.z, to * to * 0.8, 15))

@@ -299,7 +299,7 @@ Window {
         voiceFailed: bar.voiceFailed
         live: bar.live
         liveScreen: bar.liveScreen
-        level: bar.phase === "Listening" ? bar.peak / 100 : 0
+        level: bar.phase === "Listening" || bar.live !== "" ? bar.peak / 100 : 0
         maxWidth: bar.work.width - 32
         onMicrophone: {
             const start = !bar.voice

@@ -82,6 +82,7 @@ The model Highdive suggests is Parakeet TDT 0.6B v3 by NVIDIA, [CC BY 4.0](https
 
 - `gemini.rs` (Gemini Live and Duplex, Google's Live Interactions API), `bidi.rs` (Gemini 4 Live, `BidiGenerateContent`) and `openai.rs` are the wire formats and do no I/O. `socket.rs` carries them (time limits, three reconnects in a row, closing), `rtc.rs` carries GPT-Live while it sees the screen, and `session.rs` acts on what either says. `devices.rs` is the microphone, speaker and jitter buffer.
 - Echo removal (`echo.rs`) takes what is played out of what is heard, so a model does not answer itself.
+- The bar gets the loudness of what is left, as in a voice turn. Six seconds of nothing but zeros from the device (`devices.rs` keeps them zero through echo removal) is said on the bar, once: the microphone is muted or dead.
 - Audio leaves in 20 ms chunks with no speech gate, and waits (up to 10 s) while the session connects, so first words are kept.
 - When the user starts speaking over the model, playback is held at once, resumed after a short sound and discarded after 0.6 s of speech. More than a second of silence from the model is not queued, as some never stop sending.
 - The models get four tools: `act` (`do` steps), `task` (hand work to the chosen AI), `stop` and `look`. GPT-Live takes no tools: it delegates, and the request is the transcript of what the user said. Duplex gets one step per `act`, the others five.

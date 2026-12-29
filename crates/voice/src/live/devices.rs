@@ -74,7 +74,7 @@ fn listen(
                 for block in played.try_iter() {
                     echo.played(&block);
                 }
-                Ok(echo.heard(&frame))
+                Ok(clean(&mut echo, &frame))
             }
             Ok(Input::Open(false)) => return,
             Ok(_) => continue,
@@ -90,6 +90,16 @@ fn listen(
             return;
         }
     }
+}
+
+/// The microphone's frame without the echo. A device that gives only zeros stays at zero: the
+/// canceller would add a faint noise of its own, and a muted microphone would look alive.
+fn clean(echo: &mut echo::Echo, frame: &[f32]) -> Vec<f32> {
+    let mut clean = echo.heard(frame);
+    if frame.iter().all(|sample| sample.abs() * 32767. < 1.) {
+        clean.fill(0.);
+    }
+    clean
 }
 
 /// What waits for the speaker, at the device's rate.
@@ -297,6 +307,32 @@ mod tests {
     /// Samples pulled until the first one that is heard.
     fn silent(jitter: &mut Jitter) -> usize {
         (0..100_000).position(|_| jitter.pull() != 0.).unwrap()
+    }
+
+    #[test]
+    fn a_dead_microphone_stays_at_zero_under_the_speaker() {
+        let mut echo = echo::Echo::default();
+        let wav = include_bytes!("../../tests/fixtures/en0.wav");
+        let played: Vec<f32> = (wav[44..].as_chunks::<2>().0.iter())
+            .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.)
+            .cycle()
+            .take(16000 * 8)
+            .collect();
+        let mut late = 0f32;
+        for (n, block) in played.chunks(256).enumerate() {
+            echo.played(block);
+            // Its own echo for four seconds, then muted.
+            let mic: Vec<f32> = if n < 250 {
+                block.iter().map(|s| s * 0.5).collect()
+            } else {
+                vec![0.; block.len()]
+            };
+            let out = clean(&mut echo, &mic);
+            if n > 300 {
+                late = out.iter().fold(late, |a, s| a.max(s.abs()));
+            }
+        }
+        assert_eq!(late, 0.);
     }
 
     #[test]

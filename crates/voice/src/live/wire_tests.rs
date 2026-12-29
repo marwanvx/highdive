@@ -378,6 +378,7 @@ async fn latency_of_our_part_of_each_way() {
         daemon: path,
         mic: heard,
         speaker: Box::new(speaker.clone()),
+        level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),
         phrases: highdive_core::commands::Phrases::english(),

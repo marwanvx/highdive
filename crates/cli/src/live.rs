@@ -149,12 +149,17 @@ fn start(bus: &Bus) -> Result<Talking> {
             Err(e) => return fail(e.to_string()),
         };
         runtime.block_on(async {
+            let level = {
+                let bus = bus.clone();
+                move |percent| bus.lock().unwrap().send(VoiceEvent::Level { percent })
+            };
             let session = Session {
                 model,
                 screen,
                 daemon,
                 mic: heard,
                 speaker,
+                level: Box::new(level),
                 charge: Box::new(charge(spend, model)),
                 status: Box::new(say),
                 phrases: highdive_core::phrases(),
