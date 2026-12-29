@@ -74,6 +74,7 @@ struct Opts {
     screen: bool,
     model: &'static str,
     budget: u64,
+    aloud: bool,
 }
 
 impl Default for Opts {
@@ -86,6 +87,7 @@ impl Default for Opts {
             screen: false,
             model: "gemini-live-1",
             budget: u64::MAX,
+            aloud: true,
         }
     }
 }
@@ -109,6 +111,7 @@ fn start(opts: Opts) -> Rig {
         daemon: opts.daemon,
         mic: heard,
         speaker: Box::new(speaker.clone()),
+        aloud: opts.aloud,
         level: Box::new(move |percent| levels.lock().unwrap().push(percent)),
         charge: Box::new(move |nano| {
             let mut total = total.lock().unwrap();
@@ -223,6 +226,7 @@ pub(super) fn daemon_showing(
         runtime.block_on(async move {
             while let Some(mut job) = jobs.next().await {
                 if job.kind == JobKind::View {
+                    supervisor.name_apps("\nOpen apps: Discord.".into());
                     supervisor.viewed(screen.clone());
                     let _ = job.events.send(TaskEvent::End(Ended {
                         kind: EndKind::Done,
@@ -437,22 +441,91 @@ async fn the_bar_is_told_how_loud_the_microphone_is_and_when_it_gives_nothing() 
         let status = rig.status.lock().unwrap();
         status.iter().filter(|s| s.1.contains("no sound")).count()
     };
-    // A quiet room is not a dead microphone.
-    for _ in 0..80 {
-        rig.mic.send(Ok(vec![0.001; 1600])).await.unwrap();
+    async fn zeros(rig: &Rig, tenths: usize) {
+        for _ in 0..tenths {
+            rig.mic.send(Ok(vec![0.; 1600])).await.unwrap();
+        }
+        sleep(Duration::from_millis(100)).await;
     }
-    sleep(Duration::from_millis(100)).await;
+    // Some microphones give nothing in a quiet room: this one was heard.
+    zeros(&rig, 300).await;
     assert_eq!(notes(&rig), 0);
-    for _ in 0..59 {
-        rig.mic.send(Ok(vec![0.; 1600])).await.unwrap();
-    }
-    sleep(Duration::from_millis(100)).await;
-    assert_eq!(notes(&rig), 0, "not before six seconds");
-    for _ in 0..30 {
-        rig.mic.send(Ok(vec![0.; 1600])).await.unwrap();
-    }
-    sleep(Duration::from_millis(100)).await;
+    rig.end().await;
+
+    let rig = start(Opts::default());
+    rig.send(Event::Ready).await;
+    zeros(&rig, 140).await;
+    assert_eq!(notes(&rig), 0, "not before 15 seconds");
+    zeros(&rig, 100).await;
     assert_eq!(notes(&rig), 1, "said once");
+    rig.end().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_model_says_is_on_the_screen_and_played_only_if_wanted() {
+    for aloud in [true, false] {
+        let rig = start(Opts {
+            aloud,
+            ..Opts::default()
+        });
+        rig.send(Event::Ready).await;
+        rig.send(Event::Audio(vec![9000; 24_000])).await;
+        rig.send(Event::Said("It is ".into())).await;
+        sleep(Duration::from_millis(800)).await;
+        rig.send(Event::Said("done.".into())).await;
+        sleep(Duration::from_millis(800)).await;
+        assert_eq!(rig.speaker.0.lock().unwrap().queued > 0, aloud);
+        rig.send(Event::Heard("And now?".into())).await;
+        rig.send(Event::Said("Now this.".into())).await;
+        sleep(Duration::from_millis(800)).await;
+        rig.send(Event::Interrupted).await;
+        rig.send(Event::Said("Another.".into())).await;
+        sleep(Duration::from_millis(800)).await;
+        let said: Vec<String> = (rig.status.lock().unwrap().iter())
+            .filter(|s| s.0 == "said")
+            .map(|s| s.1.clone())
+            .collect();
+        assert_eq!(said, ["It is", "It is done.", "Now this.", "Another."]);
+        rig.end().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_connection_is_told_and_is_not_an_unanswered_question() {
+    let mut rig = start(Opts::default());
+    let last = |rig: &Rig| rig.status.lock().unwrap().last().unwrap().clone();
+    rig.send(Event::Ready).await;
+    rig.send(Event::Away(Failure::Slow)).await;
+    sleep(Duration::from_millis(100)).await;
+    let (state, text, _) = last(&rig);
+    assert_eq!(state, "connecting");
+    assert!(text.contains("too slow"), "{text}");
+    // Words said now reach nobody, so nobody left them unanswered.
+    for chunk in speech().chunks(1600).take(20) {
+        rig.mic.send(Ok(chunk.to_vec())).await.unwrap();
+    }
+    sleep(Duration::from_secs(40)).await;
+    assert!(!rig.session.is_finished());
+    rig.send(Event::Heard("Open ".into())).await;
+    rig.send(Event::Heard("Discord.".into())).await;
+    rig.send(Event::Said("It is open.".into())).await;
+    rig.send(Event::Anew).await;
+    match rig.told().await {
+        Command::Show {
+            jpeg: None,
+            text,
+            silent: true,
+        } => assert!(
+            text.ends_with("User: Open Discord.\nYou: It is open."),
+            "{text}"
+        ),
+        other => panic!("the talk so far: {other:?}"),
+    }
+    rig.send(Event::Ready).await;
+    sleep(Duration::from_millis(100)).await;
+    let (state, text, _) = last(&rig);
+    assert_eq!(state, "listening");
+    assert!(text.contains("Connected again"), "{text}");
     rig.end().await;
 }
 
@@ -637,7 +710,7 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
     rig.mic.send(Ok(speech())).await.unwrap();
     let silent = Command::Show {
         jpeg: Some(b"jpeg".to_vec()),
-        text: String::new(),
+        text: "Open apps: Discord.".into(),
         silent: true,
     };
     assert_eq!(rig.past_video().await, silent);
@@ -664,7 +737,10 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
             jpeg: Some(_),
             text,
             silent: false,
-        } => assert!(text.starts_with("The screen after that step."), "{text}"),
+        } => {
+            assert!(text.starts_with("The screen after that step."), "{text}");
+            assert!(text.ends_with("Open apps: Discord."), "{text}");
+        }
         other => panic!("then the screen: {other:?}"),
     }
     let steps = seen.lock().unwrap().last().unwrap().clone();

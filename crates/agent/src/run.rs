@@ -392,6 +392,8 @@ pub struct Tools<D> {
     /// A live model's `act` is answered as soon as its last input is sent: nothing here depends
     /// on what that paints, and the next view shows it.
     pub(crate) unwaited: bool,
+    /// The chosen model gives positions as 0 to 1000 across the picture (`Keyed::grid`).
+    pub(crate) grid: bool,
     /// The next step is another key press, so nothing waits for this one's animation to end.
     typing_on: bool,
     asked: bool,
@@ -491,6 +493,7 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             quiet: false,
             unwaited: false,
+            grid: false,
             typing_on: false,
             asked: false,
             chord_keys: String::new(),
@@ -755,6 +758,13 @@ impl<D: Desktop> Tools<D> {
         self.acted |= call.policy().effect() || call.policy() == Policy::Move;
         self.launch_unfocused = false;
         let mut call = call;
+        // A live model's positions are pixels already (`place`).
+        if self.grid && !self.unwaited {
+            let size = (self.last.as_ref()).map(|view| (view.image.width, view.image.height));
+            if let Err(why) = call.ungrid(size) {
+                return ToolResult::failed(id, why);
+            }
+        }
         // Typing into a hidden field is private even when the model did not say so, and the line
         // about it is written here, before anything looks at where it lands.
         if self.observer.is_some()

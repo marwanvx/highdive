@@ -29,6 +29,19 @@ const PING: Duration = Duration::from_secs(5);
 const DEAF: Duration = Duration::from_secs(20);
 pub(super) const CLOSE: Duration = Duration::from_secs(3);
 pub(super) const RECONNECTS: u32 = 3;
+/// Before each new try over this socket. A session takes one connection, and Google goes on counting a
+/// lost one for a second or more.
+const WAITS: [Duration; 5] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(4),
+];
+/// A session that was refused this often is given up for a new one, which is told of the talk: where
+/// the line took the old connection's end away too, Google still refused after ten seconds.
+const REFUSALS: u32 = 2;
+const AT_ONCE: Duration = Duration::from_millis(100);
 /// A connection that lasted this long was not failing: makers end them on a schedule.
 pub(super) const LASTED: Duration = Duration::from_secs(60);
 /// A line slower than this cannot carry a talk; a message gets this long for each of its bytes, and
@@ -94,6 +107,10 @@ pub struct Wire {
     pub line: Arc<Line>,
     /// The kind of message that went last.
     pub last: &'static str,
+    /// The server accepted the last connection.
+    pub joined: bool,
+    /// Told while there was no connection: it goes once the server is ready.
+    pub early: Vec<Command>,
 }
 
 /// Connect in the background. Audio sent before the model is ready waits, ten seconds at most,
@@ -124,6 +141,8 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
                 events,
                 line,
                 last: "",
+                joined: false,
+                early: Vec::new(),
             },
         )),
     }
@@ -163,34 +182,74 @@ pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), 
     // ring, as for downloads: no C++ build. An Err means a provider is already installed.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let mut reconnects = 0;
     let mut started = false;
+    let (mut tries, mut refusals) = (0, 0);
     loop {
         let began = Instant::now();
-        match connection(&mut *protocol, &mut wire, &mut started).await {
+        let (mut why, failed) = match connection(&mut *protocol, &mut wire, &mut started).await {
             Left::Done => return Ok(()),
-            Left::Failed(mut why) => {
-                why.last = Some(wire.last).filter(|last| !last.is_empty());
-                record("failed", Some(why));
+            Left::Failed(why) => (why, true),
+            Left::Lost(why) => (why, false),
+        };
+        why.last = Some(wire.last).filter(|last| !last.is_empty());
+        if wire.joined && began.elapsed() >= LASTED {
+            (tries, refusals) = (0, 0);
+        }
+        // Turned away on the way back to a session: the server may still count the lost connection,
+        // or no longer know the session, which it calls "not found".
+        let gone = why.why == Failure::Model;
+        let refused = tries > 0
+            && !wire.joined
+            && (gone || !why.why.fatal())
+            && !matches!(why.why, Failure::Network | Failure::Slow | Failure::Busy);
+        record(
+            if failed && !refused { "failed" } else { "lost" },
+            Some(why),
+        );
+        // A first connection that never worked is not a lost one.
+        if failed && !refused || !started || tries == WAITS.len() {
+            return Err(why);
+        }
+        refusals += u32::from(refused);
+        let anew = gone || refusals >= REFUSALS || !protocol.resume();
+        if anew {
+            // What it would not take from us it would refuse again.
+            let ours = why.why == Failure::Rejected && !refused;
+            if ours || !protocol.restart() {
                 return Err(why);
             }
-            Left::Lost(mut why) => {
-                why.last = Some(wire.last).filter(|last| !last.is_empty());
-                record("lost", Some(why));
-                if began.elapsed() >= LASTED {
-                    reconnects = 0;
-                }
-                // A first connection that never worked is not a lost one.
-                if !started || reconnects == RECONNECTS || !protocol.resume() {
-                    return Err(why);
-                }
-                reconnects += 1;
-                record("reconnect", None);
-                sleep(Duration::from_millis(300) * reconnects).await;
-                // What was said meanwhile is gone.
-                while wire.audio.try_recv().is_ok() {}
+            refusals = 0;
+            // Only news is for the new session. Answers to calls, pictures and what goes with them are
+            // about steps it never took: it would answer them over the user.
+            wire.early.retain(|c| matches!(c, Command::News { .. }));
+        }
+        let news = [Some(Event::Away(why.why)), anew.then_some(Event::Anew)];
+        for event in news.into_iter().flatten() {
+            if wire.events.send(event).await.is_err() {
+                return Ok(());
             }
         }
+        record(if anew { "restart" } else { "reconnect" }, None);
+        let wait = sleep(if anew && refused {
+            AT_ONCE
+        } else {
+            WAITS[tries]
+        });
+        tries += 1;
+        tokio::pin!(wait);
+        loop {
+            tokio::select! {
+                () = &mut wait => break,
+                command = wire.commands.recv() => match command {
+                    None | Some(Command::End) => return Ok(()),
+                    Some(command) if can_wait(&command) => {}
+                    Some(Command::Result { .. } | Command::Show { silent: false, .. }) if anew => {}
+                    Some(command) => wire.early.push(command),
+                },
+            }
+        }
+        // What was said meanwhile is gone.
+        while wire.audio.try_recv().is_ok() {}
     }
 }
 
@@ -270,6 +329,7 @@ fn closed_because(reason: &str) -> Option<(&'static str, Option<Failure>)> {
 
 async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut bool) -> Left {
     wire.last = "";
+    wire.joined = false;
     let (url, headers) = protocol.socket();
     if let Some((address, body)) = protocol.create() {
         let headers = headers.clone();
@@ -317,7 +377,8 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             let ahead = sending.as_ref().map_or(0, |s| s.bytes);
             match timeout(SEND + time_for(message.len() + ahead), socket.send(message)).await {
                 Ok(Ok(())) => {}
-                _ => return Left::Lost(Failure::Network.into()),
+                Ok(Err(_)) => return Left::Lost(Failure::Network.into()),
+                Err(_) => return Left::Lost(Failure::Slow.into()),
             }
         }};
     }
@@ -359,8 +420,6 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
     }
     record("setup_sent", None);
     let mut ready = false;
-    // What was told before the server said it started: it takes nothing until then.
-    let mut early = Vec::new();
     let mut trouble: Option<Failed> = None;
     let mut heard = Instant::now();
     let opened = Instant::now();
@@ -438,7 +497,7 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                                 if ready {
                                     tell!(picture);
                                 } else {
-                                    early.push(picture);
+                                    wire.early.push(picture);
                                 }
                             }
                         }
@@ -447,7 +506,7 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                     if ready {
                         tell!(command);
                     } else {
-                        early.push(command);
+                        wire.early.push(command);
                     }
                     continue;
                 }
@@ -507,9 +566,10 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             // Any sign of life from a server that accepted us is a start.
             if !ready {
                 ready = true;
+                wire.joined = true;
                 *started = true;
                 record("ready", None);
-                for command in early.drain(..) {
+                for command in std::mem::take(&mut wire.early) {
                     tell!(command);
                 }
                 if wire.events.send(Event::Ready).await.is_err() {

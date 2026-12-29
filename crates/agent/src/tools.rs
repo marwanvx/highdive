@@ -277,6 +277,49 @@ pub(crate) enum Policy {
 }
 
 impl Call {
+    /// Every position in it, as x and y or width and height.
+    fn positions(&mut self) -> Vec<(&mut f64, &mut f64)> {
+        use Call::*;
+        let (points, region) = match self {
+            Move { at, .. } | Click { at, .. } | Scroll { at, .. } => {
+                (at.iter_mut().collect(), None)
+            }
+            Annotate { at, to, .. } => (at.iter_mut().chain(to).collect(), None),
+            Drag { from, to, path, .. } => {
+                let path = path.iter_mut().flatten();
+                ([from, to].into_iter().chain(path).collect(), None)
+            }
+            Zoom { region } => (vec![], Some(region)),
+            ReadText { region, .. } => (vec![], region.as_mut()),
+            _ => (vec![], None),
+        };
+        let mut all: Vec<_> = points
+            .into_iter()
+            .map(|p: &mut Point| (&mut p.x, &mut p.y))
+            .collect();
+        if let Some(r) = region {
+            all.extend([(&mut r.x, &mut r.y), (&mut r.w, &mut r.h)]);
+        }
+        all
+    }
+
+    /// Turn positions given as 0 to 1000 across the last picture, of this size, into its pixels. One
+    /// above 1000 stays outside the picture, where the usual check refuses it.
+    pub(crate) fn ungrid(&mut self, size: Option<(u32, u32)>) -> Result<(), String> {
+        for (x, y) in self.positions() {
+            let (width, height) = size.ok_or("take a screenshot first")?;
+            for (at, length) in [(x, width), (y, height)] {
+                let pixel = *at / 1000. * f64::from(length);
+                *at = if *at <= 1000. {
+                    pixel.min(f64::from(length.saturating_sub(1)))
+                } else {
+                    pixel
+                };
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn policy(&self) -> Policy {
         use Call::*;
         match self {

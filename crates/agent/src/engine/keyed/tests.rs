@@ -489,6 +489,10 @@ async fn every_provider_is_told_the_users_own_words_as_part_of_its_instructions(
         stream(&mut engine, Input::Request("hello".into()))
             .await
             .unwrap();
+        let told = match p.engine {
+            "gemini" => told.replace(crate::host::IN_PIXELS, crate::host::ON_GRID),
+            _ => told.clone(),
+        };
         // Whole and in one place, which is the part each provider's cache starts from.
         assert!(holds(&http.bodies()[0], &told), "{}", p.engine);
     }
@@ -2303,6 +2307,30 @@ async fn opening_the_text_box_connects_without_a_key_or_content() {
     engine.sharing = Some(Arc::new(|| false));
     engine.warm();
     assert!(origins.recv_timeout(Duration::from_millis(100)).is_err());
+}
+
+#[test]
+fn only_gemini_is_told_to_give_positions_from_0_to_1000() {
+    use crate::host::{IN_PIXELS, INSTRUCTIONS, ON_GRID};
+    assert!(INSTRUCTIONS.contains(IN_PIXELS));
+    for (engine, model, grid) in [
+        ("gemini", "gemini-3.5-flash-lite", true),
+        ("openrouter", "google/gemini-helium", true),
+        ("openrouter", "openai/gpt-6.2-sol", false),
+        ("openai", "gpt-6.2-sol", false),
+    ] {
+        let consent = ProviderConsent {
+            model: Some(model.into()),
+            ..consent(engine)
+        };
+        let http = Arc::new(Ureq::new());
+        let engine = Keyed::with_transport(&consent, Key::new(SECRET), INSTRUCTIONS, http).unwrap();
+        assert_eq!(engine.grid, grid, "{model}");
+        let state = engine.state.lock().unwrap();
+        let body = (state.wire.request(&[], &[], Thinking::High).body).to_string();
+        assert_eq!(body.contains(ON_GRID), grid, "{model}");
+        assert_eq!(body.contains(IN_PIXELS), !grid, "{model}");
+    }
 }
 
 #[test]

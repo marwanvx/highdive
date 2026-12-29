@@ -99,7 +99,8 @@ pub fn check() -> Result<()> {
 type Bus = Arc<Mutex<highdive_core::Feedback>>;
 
 fn tell(bus: &Bus, state: &str, text: &str, screen: bool) {
-    if !text.is_empty() {
+    // What the model said stays out of the journal.
+    if !text.is_empty() && state != "said" {
         highdive_core::note!("live: {state}: {text}");
     }
     bus.lock().unwrap().send(VoiceEvent::Live {
@@ -223,6 +224,7 @@ fn talk(
     // The keyring may ask for a password, so this is not on the control thread.
     let key = key(model)?;
     record("key_read");
+    let aloud = highdive_core::voice_settings()?.spoken_replies;
     let runtime = runtime()?;
     if held.over() {
         return Ok(());
@@ -251,6 +253,7 @@ fn talk(
             daemon,
             mic: heard,
             speaker,
+            aloud,
             level: Box::new(level),
             charge: Box::new(charge(spend, model)),
             status: Box::new(status),

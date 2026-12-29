@@ -38,6 +38,7 @@ struct Look {
     picture: Option<(Instant, u64, Arc<Vec<u8>>)>,
     /// Pictures published so far; each one's number.
     count: u64,
+    apps: String,
 }
 
 /// How long after a request a view is still wanted, and how old a given one may be.
@@ -80,6 +81,15 @@ impl Supervisor {
         let count = look.count;
         look.picture = Some((Instant::now(), count, Arc::new(jpeg)));
         count
+    }
+
+    /// What is open behind that view, as a line for the model.
+    pub fn name_apps(&self, apps: String) {
+        self.look().apps = apps;
+    }
+
+    pub fn apps(&self) -> String {
+        self.look().apps.clone()
     }
 
     pub fn views(&self) -> u64 {

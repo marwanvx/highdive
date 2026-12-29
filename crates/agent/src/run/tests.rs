@@ -60,6 +60,33 @@ fn screenshot_and_zoom_show_pixels_without_input() {
 }
 
 #[test]
+fn positions_from_0_to_1000_land_on_the_same_spots_as_pixels() {
+    let (mut t, s) = tools(true);
+    t.grid = true;
+    let early = run(&mut t, "click", r#"{"at":{"x":500,"y":500}}"#);
+    assert!(!early.ok, "nothing was shown yet");
+    run(&mut t, "screenshot", "{}");
+    events(&s);
+    // The middle of 1280x720 is pixel (640, 360): logical (100 + 640 / 2, 50 + 360 / 2).
+    let (x, y) = (420., 230.);
+    assert!(run(&mut t, "move", r#"{"at":{"x":500,"y":500}}"#).ok);
+    assert_eq!(events(&s), [InputEvent::Move { x, y }]);
+    // The far corner is the last pixel, not one past it.
+    assert!(run(&mut t, "move", r#"{"at":{"x":1000,"y":1000}}"#).ok);
+    events(&s);
+    let zoom = run(
+        &mut t,
+        "zoom",
+        r#"{"region":{"x":500,"y":500,"w":250,"h":100}}"#,
+    );
+    let crop = zoom.image.unwrap();
+    assert_eq!((crop.width, crop.height), (320, 72));
+    let outside = run(&mut t, "move", r#"{"at":{"x":1100,"y":20}}"#);
+    assert!(!outside.ok, "past the grid is past the picture");
+    assert!(events(&s).is_empty());
+}
+
+#[test]
 fn pointer_tools_map_model_pixels_to_logical_points() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
@@ -637,7 +664,17 @@ async fn a_live_models_position_is_on_the_picture_it_got_and_passes_the_same_che
     let (mut t, s) = tools(false);
     let supervisor = t.supervisor();
     supervisor.want_view();
+    // Behind the window in the picture: by name only.
+    s.windows
+        .lock()
+        .unwrap()
+        .push(win(77, "discord", "Private talk"));
     crate::replay::view(&mut t).await.unwrap();
+    let apps = supervisor.apps();
+    assert!(
+        apps.contains("discord") && !apps.contains("Private"),
+        "{apps}"
+    );
     let (number, _) = supervisor.view().unwrap();
     let click =
         |view: u64| format!(r#"{{"steps":[{{"op":"click","x":500,"y":1000}}],"view":{view}}}"#);

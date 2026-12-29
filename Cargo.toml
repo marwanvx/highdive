@@ -31,7 +31,7 @@ tokio = "1.54.2"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 windows = "0.62.2"
 x11rb = "0.14.0"
-zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+zbus = { version = "6.9.0", default-features = false, features = ["tokio"] }
 
 [profile.release]
 lto = "thin"

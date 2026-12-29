@@ -112,6 +112,12 @@ Window {
         onRunningChanged: left = 5
         onTriggered: { bar.settle(); if (--left <= 0) stop() }
     }
+    Timer {
+        interval: 2000
+        repeat: true
+        running: bar.windows && bar.visible
+        onTriggered: daemon.keepOnTop()
+    }
     readonly property rect room: pill.room
     // Later, once: the room's width and height change one after the other.
     onRoomChanged: Qt.callLater(settle)
@@ -408,7 +414,7 @@ Window {
         under: Qt.point(bar.x + bar.width / 2,
                         bar.y + Math.round((pill.brim + pill.wantH) * bar.textScale) + (bar.typing && !box.above ? box.height + Math.round(18 * bar.textScale) : 0))
         over: bar.y + Math.round(pill.brim * bar.textScale) - (bar.typing && box.above ? box.height + Math.round(6 * bar.textScale) : 0)
-        talking: bar.phase === "Speaking"
+        talking: bar.phase === "Speaking" || bar.live === "speaking"
         // Saved in config.toml, so they are still there after a restart.
         onMoved: spot => bar.keep({ reply_place: spot })
         onResized: size => { bar.subtitleSize = size; keepSize.restart() }
@@ -451,6 +457,10 @@ Window {
             }
             // Words still on their way after the click that ended it.
             if (bar.liveDismissed) return
+            // The model's words, not a state.
+            if (state === "said") { said.say(text); return }
+            // It is shown the window in front, which is not to be Settings.
+            if (screen && !bar.liveScreen && preferencesWindow.visible) preferencesWindow.showMinimized()
             // Such as why it cannot see the screen after all; the talk goes on.
             if (text !== "") said.say(text)
             bar.live = state

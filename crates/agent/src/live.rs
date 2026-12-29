@@ -187,7 +187,9 @@ impl<D: Desktop> KeySession<D> {
         spend: Spend,
         about: About,
     ) -> Self {
+        let grid = engine.grid;
         let mut agent = Agent::new(engine, tools).with_spend(spend);
+        agent.tools.grid = grid;
         agent.tools.set_memory(about.memory);
         Self {
             agent,

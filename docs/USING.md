@@ -117,7 +117,7 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 
 ### Live conversation
 
-Talk and be answered aloud, and let a model that can see watch your screen while you talk. It is off until you turn it on. It is new and has only been tested against imitations of the services, so expect rough edges, and tell us what breaks.
+Talk and be answered aloud, and let a model that can see watch your screen while you talk. It is off until you turn it on. It is new, so expect rough edges, and tell us what breaks.
 
 1. In Settings, open **Live conversation** and pick a model. Each says whether it can see your screen, and its maker and price.
 2. It uses your Google Gemini or OpenAI key, the same one as under **AI provider and key**. If none is saved, paste it there.
@@ -126,7 +126,11 @@ Talk and be answered aloud, and let a model that can see watch your screen while
 
    GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) when you press **Turn on**, or else at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
 
-To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. The bar's light moves with your voice; if the microphone gives no sound at all, the bar says so. You can talk over the model. It does small things itself and hands longer work to your AI model. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. The bar's light moves with your voice; if the microphone gives no sound at all, the bar says so. You can talk over the model. Its words are on the screen too; to only read them, switch off **Read replies aloud** under Settings → Voice and microphone (from the next talk).
+
+It sees the window in front and knows the names of the other open apps, so you can ask for one of those. If Settings is open, it is minimized when a talk with the screen starts. If the connection is lost, the bar says so and Highdive connects again by itself; what you say meanwhile is not heard. A live conversation needs a steady upload of about 50 KB a second.
+
+ The model does small things itself and hands longer work to your AI model. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
 
 It can click by the name of a control, or at a place on the picture it sees. Gemini Live Duplex takes one step at a time.
 

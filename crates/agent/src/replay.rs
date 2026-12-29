@@ -64,5 +64,6 @@ fn aims(args: &serde_json::Value) -> bool {
 pub(crate) async fn view<D: Desktop>(tools: &mut Tools<D>) -> io::Result<()> {
     tools.begin_request(1);
     tools.desktop_ready().await?;
+    tools.name_apps().await;
     tools.frame().await.map(drop).map_err(io::Error::other)
 }
