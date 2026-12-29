@@ -19,7 +19,7 @@ fn every_row_is_usable_and_each_id_appears_once() {
             "{}",
             p.id
         );
-        assert_eq!(p.mark().is_some(), !p.icon.is_empty(), "{}", p.id);
+        assert_eq!(mark(p.icon).is_null(), p.icon.is_empty(), "{}", p.id);
         // Nothing but the one path the settings page draws.
         assert!(p.icon.matches('<').count() <= 3, "{}", p.id);
     }

@@ -195,6 +195,10 @@ fn launch() -> std::io::Result<()> {
     use highdive_core as core;
     use std::{io::ErrorKind, process::Command};
     #[cfg(target_os = "linux")]
+    if let Err(e) = highdive_desktop::doctor::opened() {
+        core::note!("highdive: it would open again at the next login: {e}");
+    }
+    #[cfg(target_os = "linux")]
     if env::var_os("DISPLAY").is_none() {
         return Err(std::io::Error::other(
             "Highdive needs an X11 or XWayland display. Use highdive daemon for background operation.",

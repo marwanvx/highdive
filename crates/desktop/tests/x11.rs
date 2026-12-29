@@ -246,7 +246,7 @@ async fn exact_text_and_shortcuts_per_layout() {
         setxkbmap(layout, "");
         let keymap = Keymap::from_names("evdev", "pc105", layout, "", "").unwrap();
         let chord = keymap
-            .shortcut(&[Modifier::Ctrl], ch, Active::default())
+            .shortcut(&[Modifier::Ctrl], ch, Active::default(), false)
             .unwrap();
         assert_eq!(chord, [29, evdev]);
         x.dispatch(authorize(Chord(chord))).await.unwrap();

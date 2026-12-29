@@ -468,9 +468,9 @@ impl Desktop for WindowsDesktop {
         ctx
     }
 
-    fn key_code(&mut self, c: char) -> io::Result<u32> {
+    fn key_code(&mut self, c: char, alone: bool) -> io::Result<u32> {
         let front = self.front()?;
-        self.win32.key_code(c, front)
+        self.win32.key_code(c, front, alone)
     }
 
     async fn windows(&mut self) -> io::Result<Vec<Window>> {

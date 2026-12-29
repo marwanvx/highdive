@@ -12,6 +12,9 @@ Column {
     visible: ["ai", "providers", "model"].includes(controller.view)
     spacing: 22
 
+    // The table starts with the four most people have; the others wait behind "More providers".
+    readonly property int common: 4
+    property bool allShown: false
     readonly property var cfg: controller.config
     readonly property var levels: controller.thinkingLevels
     readonly property bool usesKey: controller.usesKey
@@ -24,7 +27,7 @@ Column {
     readonly property bool keyWanted: usesKey && controller.keyStateKind !== "checking"
         && (!keySaved || controller.modelState === "error")
     readonly property bool connected: controller.chosen
-        && (!usesKey || keySaved || controller.environmentKeyInBar || (custom && cfg.base_url !== ""))
+        && (!usesKey || keySaved || controller.environmentKeyInBar || (!controller.needsKey && cfg.base_url !== ""))
     // Codex says it works only by listing its models, and takes no other.
     readonly property bool listShown: connected && (free || controller.modelState === "ready")
     readonly property bool codexMissing: (controller.modelsProblem || "").indexOf("codex not found") >= 0
@@ -110,6 +113,7 @@ Column {
         }
         function onVisibleChanged() {
             if (root.controller.visible) return
+            root.allShown = false
             keyRow.clear()
             modelList.clear()
         }
@@ -122,9 +126,12 @@ Column {
         width: parent.width
 
         Repeater {
+            id: companies
             model: root.controller.providers
             delegate: OptionRow {
                 required property var modelData
+                required property int index
+                visible: index < root.common || root.allShown || selected
                 title: modelData.name
                 subtitle: modelData.about
                 badged: true
@@ -136,6 +143,14 @@ Column {
                 }
             }
         }
+        NavRow {
+            visible: !root.allShown
+            title: qsTr("More providers")
+            onOpened: {
+                root.allShown = true
+                companies.itemAt(root.common).forceActiveFocus()
+            }
+        }
     }
 
     SettingsSection {
@@ -144,6 +159,7 @@ Column {
 
         NavRow {
             id: providerRow
+            mark: root.controller.provider.mark || null
             title: root.providerTitle
             hint: root.loading || root.controller.keyStateKind === "checking" ? qsTr("Connecting…")
                 : root.connected && root.controller.modelState === "ready" ? qsTr("Connected") : qsTr("Not connected")
@@ -154,13 +170,14 @@ Column {
         SettingRow {
             visible: root.custom
             stacked: true
-            title: qsTr("Server address")
+            title: root.controller.needsKey ? qsTr("Workspace address") : qsTr("Server address")
+            hint: root.controller.needsKey ? qsTr("Copy it from your browser while your workspace is open.") : ""
 
             Field {
                 id: baseField
                 width: parent.width
-                label: qsTr("Server address")
-                placeholder: root.cfg.engine === "compatible-anthropic" ? "https://api.example.com" : "http://localhost:11434/v1"
+                label: root.controller.needsKey ? qsTr("Workspace address") : qsTr("Server address")
+                placeholder: root.controller.needsKey ? "https://example.cloud.databricks.com" : root.cfg.engine === "compatible-anthropic" ? "https://api.example.com" : "http://localhost:11434/v1"
                 invalid: root.controller.problem !== "" && root.controller.problem.indexOf("address") >= 0
                 onAccepted: root.commitBaseUrl()
             }
@@ -173,7 +190,7 @@ Column {
             wanted: root.keyWanted
             busy: root.controller.keyBusy
             problem: root.controller.keyProblem
-            placeholder: root.custom ? qsTr("Only if the server needs one") : qsTr("Paste your key")
+            placeholder: !root.controller.needsKey ? qsTr("Only if the server needs one") : qsTr("Paste your key")
             helpPage: root.controller.provider.key_page || ""
             onSave: key => root.controller.saveKey(key)
             onRemove: root.controller.forgetKey()

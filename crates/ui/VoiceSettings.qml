@@ -421,12 +421,16 @@ Column {
         title: qsTr("You speak")
 
         OptionRow {
+            badged: true
+            glyph: "keyboard"
             title: qsTr("Off")
             subtitle: qsTr("You type. The microphone stays off.")
             selected: root.cfg.voice_model === ""
             onPicked: root.selectModel("")
         }
         OptionRow {
+            badged: true
+            glyph: "mic"
             title: qsTr("On this computer")
             subtitle: qsTr("Free. Your voice stays on this computer.")
             selected: root.local || root.retired
@@ -451,12 +455,16 @@ Column {
         }
         Fetch {}
         OptionRow {
+            badged: true
+            mark: root.controller.deepgramMark
             title: "Deepgram"
-            subtitle: qsTr("Needs your Deepgram key; your voice goes to Deepgram.")
+            subtitle: qsTr("Needs a Deepgram key; new accounts start with $200 free. Your voice goes to Deepgram.")
             selected: root.flux
             onPicked: root.selectModel("deepgram-flux")
         }
         OptionRow {
+            badged: true
+            mark: root.controller.markOf("openai")
             title: qsTr("GPT-6.3 Astra hears you directly")
             audio: true
             subtitle: root.aiHears ? qsTr("Your recording is the request: your AI model hears it, with no text step.")
@@ -472,6 +480,7 @@ Column {
             wanted: root.keyStateKind !== "checking" && !root.saved
             busy: root.activeKeyRequest !== ""
             problem: root.keyProblem
+            helpPage: "https://console.deepgram.com/signup"
             onSave: root.keyRequest("save")
             onRemove: root.keyRequest("remove")
         }

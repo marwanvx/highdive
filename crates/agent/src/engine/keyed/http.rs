@@ -146,34 +146,56 @@ const NO_START: Duration = Duration::from_secs(30);
 /// The request got no answer because the connection failed or the provider is briefly down.
 pub(super) const UNREACHABLE: io::ErrorKind = io::ErrorKind::NotConnected;
 
-pub struct Ureq(ureq::Agent);
+/// A model on this computer may read a long prompt on the processor alone, for many minutes. Stop does
+/// not wait for it.
+const LOCAL: u32 = 10;
+
+pub struct Ureq {
+    online: ureq::Agent,
+    /// For this computer: more patient, and never through a proxy.
+    local: ureq::Agent,
+}
 
 impl Ureq {
     pub fn new() -> Self {
         // ring avoids aws-lc's C++ build. An Err means a provider is already installed.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        Self(ureq::Agent::new_with_config(
+        let config = |patience: u32| {
             ureq::Agent::config_builder()
+                .tls_config(highdive_voice::models::trusted())
                 .timeout_connect(Some(Duration::from_secs(15)))
                 // A step can take longer than the default 15 s between two requests.
                 .max_idle_age(Duration::from_secs(90))
                 // Keepalives must not renew a stalled round indefinitely.
-                .timeout_global(Some(highdive_core::budget::scaled(NO_ANSWER * 2)))
-                .timeout_per_read(Some(highdive_core::budget::scaled(NO_ANSWER)))
+                .timeout_global(Some(
+                    highdive_core::budget::scaled(NO_ANSWER * 2) * patience,
+                ))
+                .timeout_per_read(Some(highdive_core::budget::scaled(NO_ANSWER) * patience))
                 .http_status_as_error(false)
                 // A redirect would carry the key and the screen to a server nobody chose.
                 .max_redirects(0)
                 // OpenCode asks clients to name themselves.
                 .user_agent(concat!("highdive/", env!("CARGO_PKG_VERSION")))
-                .build(),
-        ))
+        };
+        Self {
+            online: config(1).build().into(),
+            local: config(LOCAL).proxy(None).build().into(),
+        }
+    }
+
+    fn agent(&self, url: &str) -> &ureq::Agent {
+        if highdive_core::is_loopback(url) {
+            &self.local
+        } else {
+            &self.online
+        }
     }
 }
 
 impl Ureq {
     pub fn get_json(&self, url: &str, headers: &[(&'static str, String)]) -> io::Result<Value> {
-        let mut builder = self.0.get(url);
+        let mut builder = self.agent(url).get(url);
         for (name, value) in headers {
             builder = builder.header(*name, value.as_str());
         }
@@ -276,7 +298,7 @@ pub(super) fn redacted(error: io::Error, headers: &[(&'static str, String)]) -> 
 impl Post for Ureq {
     fn warm(&self, origin: &str) {
         // HEAD, so no page is sent back. What the provider answers does not matter.
-        let _ = self.0.head(origin).call();
+        let _ = self.agent(origin).head(origin).call();
     }
 
     fn post(
@@ -289,7 +311,7 @@ impl Post for Ureq {
             .starts_with("https://")
             .then(|| highdive_core::budget::scaled(NO_START));
         let mut builder = self
-            .0
+            .agent(&request.url)
             .post(&request.url)
             .config()
             .timeout_send_body(start)
@@ -399,11 +421,27 @@ mod tests {
             headers: vec![],
             body: serde_json::json!({}),
         };
-        let error = Ureq(ureq::Agent::new_with_config(config))
+        let agent = ureq::Agent::new_with_config(config);
+        let http = Ureq {
+            online: agent.clone(),
+            local: agent,
+        };
+        let error = http
             .post(&request, &mut |_| panic!("no events"))
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
         drop(server.join().unwrap());
+    }
+
+    #[test]
+    fn only_a_model_on_this_computer_gets_more_time_and_no_proxy() {
+        let http = Ureq::new();
+        let silence = |url| http.agent(url).config().timeouts().global.unwrap();
+        let online = silence("https://llm.example/v1");
+        assert_eq!(silence("http://localhost:11434/v1"), online * LOCAL);
+        assert_eq!(silence("https://localhost.example/v1"), online);
+        let local = http.agent("http://127.0.0.1:1234/v1");
+        assert!(local.config().proxy().is_none());
     }
 
     #[test]

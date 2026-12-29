@@ -125,7 +125,7 @@ A session (engine and desktop) is built on the first request and reused while en
 
 ### Key-based engines
 
-[One table](../../crates/core/src/providers.rs) says what each provider is: protocol, address, key variable, default model, prices and mark. The engine, config, CLI and settings page read it, so an ordinary OpenAI-compatible service is one more row (and a mark, where [its terms allow](../../crates/core/icons/NOTICE.md)).
+[One table](../../crates/core/src/providers.rs) says what each provider is: protocol, address, key variable, default model, prices and mark. The engine, config, CLI and settings page read it, so an ordinary OpenAI-compatible service is one more row (and a mark).
 
 [keyed.rs](../../crates/agent/src/engine/keyed.rs) speaks OpenAI Responses (`store: false`), Anthropic Messages, Gemini streaming and OpenAI-compatible chat completions. A listed provider's address comes from the table, never from config.toml; your own server needs a model id and an API root (HTTPS unless on this computer). The key never follows a redirect, a saved key of your own server is stored with its origin, and it is removed from error text.
 

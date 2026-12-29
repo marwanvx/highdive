@@ -86,7 +86,7 @@ Before a picture, Highdive looks for hidden fields to mask them, for at most hal
 - On Windows, a command typed into the Start menu, a search or an address bar runs without a question.
 - Some apps expose little or no structure: Chromium and Electron without accessibility, confined Flatpak or Snap apps, canvas-drawn interfaces, games. Then control labels cannot be checked and **a password field is not known as one**: typing there does not ask. The window title, dialog message and terminal app list still count.
 - A message box with no name, in a window whose title names no message or chat, is not recognised: **Enter there sends without a question.**
-- A terminal is recognised by its accessibility role, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised, and typing there does not ask.
+- On Linux a terminal is recognised by its accessibility role, by xterm.js inside another program such as VS Code when accessibility reports it, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised, and typing there does not ask.
 - On Windows a terminal is recognised by its window class or package, by a list of program names, and inside another program only when it is built on xterm.js, as VS Code's is. A terminal a program draws itself is not recognised. If accessibility reports no control, an xterm.js one is not recognised either.
 - On Windows, double Escape does nothing while an administrator window is in front, because Windows hides the keys from ordinary programs. Highdive sends no input there; the Stop button still works.
 - The Windows download is not signed: check its SHA-256 against the one published with it.

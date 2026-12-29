@@ -4,7 +4,7 @@
 
 Speech recognition with a model on this computer, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
 
-While **Settings → Voice and microphone** or the setup guide's voice step is open, Highdive looks for speech models that other apps already downloaded: in the model folders of Highdive, Handy, Buzz, Vibe, OpenWhispr, Whispering, Voxtype, Vocalinux, hyprwhspr, Speech Note and the Hugging Face cache, in your Downloads folder and, on Linux, in system whisper.cpp packages. It lists those folders one level deep and reads the header of model files. Nothing is copied, moved or sent.
+While **Settings → Voice and microphone** is open, Highdive looks for speech models that other apps already downloaded: in the model folders of Highdive, Handy, Buzz, Vibe, OpenWhispr, Whispering, Voxtype, Vocalinux, hyprwhspr, Speech Note and the Hugging Face cache, in your Downloads folder and, on Linux, in system whisper.cpp packages. It lists those folders one level deep and reads the header of model files. Nothing is copied, moved or sent.
 
 ## Your provider
 
@@ -75,6 +75,7 @@ Each service has its own terms. Check them for your account before sharing.
 | [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/capabilities/zdr) | The policy of the model's host. Zero data retention has [conditions](https://vercel.com/docs/ai-gateway/capabilities/zdr). |
 | [DeepSeek](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html) | Data is stored in China and may be used for training unless you opt out. |
 | [OpenCode Go and Zen](https://opencode.ai/docs/console/models/) | Retention and training differ by model, and some models train on what you send. |
+| [Databricks](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models) | Your company's agreement and workspace settings, and the policy of the model's host. |
 | OpenAI-compatible endpoint or Anthropic-compatible server of your own | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
 
 ## Debug log

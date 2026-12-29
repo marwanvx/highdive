@@ -345,8 +345,9 @@ pub trait Desktop: Send {
     fn input_context(&mut self, at: Option<(f64, f64)>) -> impl Future<Output = Context> + Send {
         self.context(at)
     }
-    /// The evdev key that types this character under the keymap in effect now.
-    fn key_code(&mut self, c: char) -> io::Result<u32>;
+    /// The evdev key for this character under the keymap in effect now. `alone`: only a key that types it
+    /// without a modifier, not one that merely stands for it in shortcuts.
+    fn key_code(&mut self, c: char, alone: bool) -> io::Result<u32>;
     /// Controls of the focused window in global logical coordinates, for element ids.
     fn elements(&mut self) -> impl Future<Output = io::Result<Vec<Element>>> + Send;
     /// How an element of the map can be operated without moving the pointer, read from what it

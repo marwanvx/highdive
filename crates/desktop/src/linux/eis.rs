@@ -191,7 +191,7 @@ impl EisInput {
         Err(io::Error::new(lacking.kind(), format!("{lacking}; {why}")))
     }
 
-    pub fn key_code(&self, c: char) -> io::Result<u32> {
+    pub fn key_code(&self, c: char, alone: bool) -> io::Result<u32> {
         let devices = self.devices.borrow();
         let d = devices
             .iter()
@@ -205,7 +205,7 @@ impl EisInput {
             ime: false,
             switch_group: false,
         };
-        let codes = keymap.shortcut(&[], c, active)?;
+        let codes = keymap.shortcut(&[], c, active, alone)?;
         codes
             .last()
             .copied()

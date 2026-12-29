@@ -22,8 +22,10 @@ pub struct Provider {
     pub name: &'static str,
     pub about: &'static str,
     pub protocol: Protocol,
-    /// The API root, the only place its key goes. Empty: the user's own server (`base_url`).
+    /// The API root, the only place its key goes. Empty: at an address of the user's own (`base_url`).
     pub address: &'static str,
+    /// What follows the host of the user's address, whatever else they pasted. Empty: the address is whole.
+    pub path: &'static str,
     pub env_key: &'static str,
     /// Empty: the user must pick a model.
     pub model: &'static str,
@@ -31,7 +33,7 @@ pub struct Provider {
     pub prices: &'static str,
     pub reports_cost: bool,
     pub key_page: &'static str,
-    /// The official mark as SVG, where its terms allow this use (see icons/NOTICE.md).
+    /// The official mark, if we show one: SVG, or a picture of the bar's.
     pub icon: &'static str,
 }
 
@@ -41,6 +43,7 @@ const NONE: Provider = Provider {
     about: "",
     protocol: Protocol::Chat,
     address: "",
+    path: "",
     env_key: "",
     model: "",
     prices: "",
@@ -57,6 +60,7 @@ pub const PROVIDERS: &[Provider] = &[
         about: "No API key. Uses the Codex you are signed in to.",
         protocol: Protocol::Codex,
         key_page: "https://developers.openai.com/codex/cli",
+        icon: include_str!("../icons/openai.svg"),
         ..NONE
     },
     Provider {
@@ -68,7 +72,8 @@ pub const PROVIDERS: &[Provider] = &[
         env_key: "OPENAI_API_KEY",
         model: "gpt-6.2-sol",
         prices: "openai",
-        key_page: "https://developers.openai.com/api/docs/quickstart",
+        key_page: "https://platform.openai.com/api-keys",
+        icon: include_str!("../icons/openai.svg"),
         ..NONE
     },
     Provider {
@@ -80,7 +85,7 @@ pub const PROVIDERS: &[Provider] = &[
         env_key: "ANTHROPIC_API_KEY",
         model: "claude-sonnet-5-6",
         prices: "anthropic",
-        key_page: "https://platform.claude.com/docs/en/manage-claude/api-keys",
+        key_page: "https://platform.claude.com/settings/keys",
         ..NONE
     },
     Provider {
@@ -92,7 +97,8 @@ pub const PROVIDERS: &[Provider] = &[
         env_key: "GEMINI_API_KEY",
         model: "gemini-helium",
         prices: "google",
-        key_page: "https://ai.google.dev/gemini-api/docs/api-key",
+        key_page: "https://aistudio.google.com/apikey",
+        icon: "gemini.png",
         ..NONE
     },
     Provider {
@@ -102,7 +108,7 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://openrouter.ai/api/v1",
         env_key: "OPENROUTER_API_KEY",
         reports_cost: true,
-        key_page: "https://openrouter.ai/docs/api_reference/authentication",
+        key_page: "https://openrouter.ai/settings/keys",
         icon: include_str!("../icons/openrouter.svg"),
         ..NONE
     },
@@ -113,7 +119,7 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://ai-gateway.vercel.sh/v1",
         env_key: "AI_GATEWAY_API_KEY",
         reports_cost: true,
-        key_page: "https://vercel.com/docs/ai-gateway/authentication-and-byok",
+        key_page: "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys",
         icon: include_str!("../icons/vercel.svg"),
         ..NONE
     },
@@ -125,7 +131,7 @@ pub const PROVIDERS: &[Provider] = &[
         env_key: "DEEPSEEK_API_KEY",
         model: "deepseek-flash",
         prices: "deepseek",
-        key_page: "https://api-docs.deepseek.com/",
+        key_page: "https://platform.deepseek.com/api_keys",
         icon: include_str!("../icons/deepseek.svg"),
         ..NONE
     },
@@ -135,7 +141,7 @@ pub const PROVIDERS: &[Provider] = &[
         about: "A subscription to open models, offered for coding agents.",
         address: "https://opencode.ai/inference/go/openai/v1",
         env_key: "OPENCODE_API_KEY",
-        key_page: "https://opencode.ai/docs/console/go/",
+        key_page: "https://opencode.ai/auth",
         ..NONE
     },
     Provider {
@@ -144,7 +150,18 @@ pub const PROVIDERS: &[Provider] = &[
         about: "OpenCode's pay-as-you-go models.",
         address: "https://opencode.ai/inference/openai/v1",
         env_key: "OPENCODE_API_KEY",
-        key_page: "https://opencode.ai/docs/console/models/",
+        key_page: "https://opencode.ai/auth",
+        ..NONE
+    },
+    Provider {
+        id: "databricks",
+        name: "Databricks",
+        about: "Models of many makers in your company's workspace.",
+        path: "/ai-gateway/mlflow/v1",
+        env_key: "DATABRICKS_TOKEN",
+        model: "system.ai.claude-sonnet-5-6",
+        key_page: "https://docs.databricks.com/aws/en/dev-tools/auth/pat",
+        icon: include_str!("../icons/databricks.svg"),
         ..NONE
     },
     Provider {
@@ -170,10 +187,22 @@ impl Provider {
         self.address.is_empty() && self.protocol != Protocol::Codex
     }
 
-    /// The view box, path and fill of the mark; every icon file is one path.
-    pub fn mark(&self) -> Option<[&'static str; 3]> {
-        let get = |name: &str| self.icon.split_once(name)?.1.split_once('"').map(|v| v.0);
-        Some([get(" viewBox=\"")?, get(" d=\"")?, get(" fill=\"")?])
+    /// Only a server of the user's own may do without a key.
+    pub fn needs_key(&self) -> bool {
+        !self.custom() || !self.path.is_empty()
+    }
+}
+
+/// Hears, but is no provider of tasks.
+pub const DEEPGRAM_ICON: &str = include_str!("../icons/deepgram.svg");
+
+/// The view box, path and fill of an SVG mark, each file being one path, or the name of a picture.
+pub fn mark(icon: &str) -> serde_json::Value {
+    let get = |name: &str| icon.split_once(name)?.1.split_once('"').map(|v| v.0);
+    match (get(" viewBox=\""), get(" d=\""), get(" fill=\"")) {
+        (Some(area), Some(path), Some(fill)) => serde_json::json!([area, path, fill]),
+        _ if icon.ends_with(".png") => icon.into(),
+        _ => serde_json::Value::Null,
     }
 }
 

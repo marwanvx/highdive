@@ -130,6 +130,9 @@ Column {
         desktopCheck.download("screen", JSON.stringify(["screen"]))
     }
     // The check ran and nothing in it failed.
+    // The report is about two things, and each row says its own.
+    readonly property string extensionReport: bridgeReport.replace(/^[A-Z]+ +.*creen and input access.*(\n +.*)*\n?/gm, "").trim()
+    readonly property bool screenAllowed: /^PASS +Screen and input access/m.test(bridgeReport)
     readonly property bool ready: bridgeReport !== "" && !/^(FAIL|Could not)/m.test(bridgeReport)
 
     readonly property bool gnomeWayland: desktopCheck.isGnomeWayland()
@@ -190,14 +193,14 @@ Column {
 
         SettingRow {
             visible: root.gnomeWayland
-            title: qsTr("GNOME Wayland setup")
+            title: qsTr("See your windows")
             hint: root.extensionProblem !== "" ? root.extensionProblem : root.bridgeChecking ? qsTr("Checking…") : root.bridgeReport === "" ? qsTr("Highdive needs its GNOME extension to see windows.")
-                : root.bridgeReport.replace(/\n +/g, " ")
+                : root.extensionReport.replace(/\n +/g, " ")
                     // The button is right here.
-                    .replace(/Press Log out under Permissions in Settings, or .*/g, qsTr("Log out and in once. Save your work first."))
+                    .replace(/Press Log out under Permissions in Settings, or .*/g, qsTr("Log out and in once. Save your work first. Highdive opens again by itself."))
                     .replace(/ Press (Turn on|Allow) under Permissions in Settings, or .*/g, "")
                    .replace(/^(PASS|INFO|SKIP) +/gm, "").replace(/^FAIL +/gm, qsTr("Not ready: "))
-            hintColor: root.bridgeChecking || root.bridgeReport === "" || root.ready ? "#8f96a4" : "#ffbe6b"
+            hintColor: root.bridgeChecking || root.bridgeReport === "" || !/^(FAIL|Could not)/m.test(root.extensionReport) ? "#8f96a4" : "#ffbe6b"
 
             SettingsButton {
                 label: root.extensionStep !== "" ? root.extensionStep : qsTr("Check")
@@ -215,11 +218,15 @@ Column {
         SettingRow {
             title: qsTr("Screen and input access")
             hint: root.allowing ? qsTr("Answer the dialog your desktop shows.") : root.allowProblem !== "" ? root.allowProblem
+                : root.screenAllowed ? qsTr("Allowed.")
+                : root.bridgeReport.includes("Cannot check the saved") ? qsTr("Could not check it. Press Check to try again.")
                 : qsTr("Your desktop asks you. Allow screen, pointer and keyboard, and let it be remembered.")
             hintColor: !root.allowing && root.allowProblem !== "" ? "#ff8f8a" : "#8f96a4"
 
             SettingsButton {
-                label: root.allowing ? qsTr("Cancel") : qsTr("Allow…")
+                label: root.allowing ? qsTr("Cancel") : root.screenAllowed ? qsTr("Allow again…") : qsTr("Allow…")
+                // The next thing to press, once the extension is on.
+                kind: !root.allowing && !root.screenAllowed && root.bridgeReport !== "" && root.extensionStep === "" ? "primary" : "secondary"
                 Accessible.name: root.allowing ? qsTr("Cancel screen access") : qsTr("Allow screen and input access")
                 onClicked: root.allowScreen()
             }

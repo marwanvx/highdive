@@ -18,7 +18,7 @@ impl<D: Desktop> Tools<D> {
             }
             let_go(held)?;
         } else {
-            let event = match (self.chord(&keys), keys.as_slice()) {
+            let event = match (self.chord(&keys, keys.len() == 1), keys.as_slice()) {
                 (Ok(codes), _) => InputEvent::Chord(codes),
                 // A character that needs Shift or another level, such as "^", is typed.
                 (Err(why), [key]) => {
@@ -50,7 +50,7 @@ impl<D: Desktop> Tools<D> {
         let Some(keys) = keys else {
             return Ok(None);
         };
-        let codes = self.chord(&keys)?;
+        let codes = self.chord(&keys, false)?;
         self.input_on(Target::Focused, InputEvent::Hold(codes), None, None)
             .await
     }

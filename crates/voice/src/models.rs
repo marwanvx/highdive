@@ -15,7 +15,8 @@ use std::{
     time::Duration,
 };
 
-const PIPER_BASE: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
+const PIPER_BASE: &str =
+    "https://huggingface.co/rhasspy/piper-voices/resolve/b35e8d70c72a6e090b48d2886a80bce91d8a9593";
 const PIPER: &str = include_str!("piper.sha256");
 const WHISPER: &str = include_str!("whisper.sha256");
 const WHISPER_BASE: &str =
@@ -330,6 +331,13 @@ pub(crate) fn verified(path: &Path, sha256: &str, size: u64) -> bool {
     len(path) == size && digest(path).is_ok_and(|d| d == sha256)
 }
 
+/// The certificates this computer trusts, with those a company or an antivirus program added.
+pub fn trusted() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build()
+}
+
 fn agent() -> ureq::Agent {
     // ring avoids aws-lc's C++ build. It lacks post-quantum key exchange, which public
     // model files do not need. An Err means a provider is already installed.
@@ -337,6 +345,7 @@ fn agent() -> ureq::Agent {
     let _ = rustls::crypto::ring::default_provider().install_default();
     ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .tls_config(trusted())
             .timeout_connect(Some(Duration::from_secs(15)))
             // A dead link must fail and resume, not hang. The body has no overall limit.
             .timeout_per_read(Some(Duration::from_secs(30)))

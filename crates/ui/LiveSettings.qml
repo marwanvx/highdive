@@ -182,6 +182,8 @@ Column {
         width: parent.width
 
         OptionRow {
+            badged: true
+            glyph: "close"
             title: qsTr("Off")
             subtitle: qsTr("The microphone button works as before.")
             selected: root.picked === "" && !root.current
@@ -191,6 +193,8 @@ Column {
             model: root.models
             delegate: OptionRow {
                 required property var modelData
+                badged: true
+                mark: root.controller.markOf(modelData.provider)
                 title: modelData.name
                 subtitle: modelData.maker + ". "
                     + (modelData.screen ? qsTr("Hears you and can see your screen.") : qsTr("Hears you. Cannot see your screen."))

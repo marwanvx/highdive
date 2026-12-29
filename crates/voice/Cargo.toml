@@ -23,7 +23,7 @@ futures-util = { workspace = true, features = ["sink"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros"] }
 base64 = "0.23"
-tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
 sonora = "0.3"
 # GPT-Live sees the screen only over WebRTC. Opus is libopus, built in; H.264 is Cisco's OpenH264, loaded at
 # run time. See docs/ARCHITECTURE.md.

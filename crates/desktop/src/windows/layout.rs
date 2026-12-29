@@ -21,8 +21,9 @@ fn of(window: u64) -> HKL {
 }
 
 /// The virtual key that a shortcut written with this character means: the key that types it unshifted, or for
-/// a letter or digit the key named after it, as applications take them in layouts of other scripts.
-fn virtual_key(c: char, layout: HKL) -> Option<u16> {
+/// a letter or digit the key named after it, as applications take them in layouts of other scripts. Not when
+/// it is `alone`: without a modifier that key types another character.
+fn virtual_key(c: char, layout: HKL, alone: bool) -> Option<u16> {
     let lower = c.to_lowercase().next().unwrap_or(c);
     if let Ok(unit) = u16::try_from(u32::from(lower)) {
         // SAFETY: takes no pointer.
@@ -38,23 +39,21 @@ fn virtual_key(c: char, layout: HKL) -> Option<u16> {
             }
         }
     }
-    lower
-        .is_ascii_alphanumeric()
-        .then(|| u16::from(lower.to_ascii_uppercase() as u8))
+    (!alone && lower.is_ascii_alphanumeric()).then(|| u16::from(lower.to_ascii_uppercase() as u8))
 }
 
 /// The virtual key of a character in the layout in use here, for global shortcuts.
 pub(super) fn own_virtual_key(c: char) -> Option<u16> {
     // SAFETY: takes no pointer.
-    virtual_key(c, unsafe { GetKeyboardLayout(0) })
+    virtual_key(c, unsafe { GetKeyboardLayout(0) }, false)
 }
 
 impl Win32 {
     /// The evdev code of the key that types `c` in the layout of `window`. An error for a character that
     /// needs Shift, AltGr or a dead key there: it is typed as text instead.
-    pub fn key_code(&self, c: char, window: u64) -> io::Result<u32> {
+    pub fn key_code(&self, c: char, window: u64, alone: bool) -> io::Result<u32> {
         let layout = of(window);
-        virtual_key(c, layout)
+        virtual_key(c, layout, alone)
             .and_then(|key| {
                 // SAFETY: takes no pointer.
                 let scan =

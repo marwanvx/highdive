@@ -255,6 +255,7 @@ pub async fn run(mut protocol: Box<dyn Protocol>, mut wire: Wire) -> Result<(), 
 
 pub(super) fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, Failed> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(crate::models::trusted())
         .timeout_global(Some(CONNECT))
         .http_status_as_error(false)
         .max_redirects(0)

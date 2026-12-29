@@ -2767,3 +2767,40 @@ fn a_model_that_cannot_work_is_named_as_such() {
     }
     assert!(!said(400, "bad request").contains("choose another model"));
 }
+
+/// People paste the address their browser shows. The key still goes only to that host.
+#[test]
+fn a_databricks_workspace_is_asked_at_its_gateway_whatever_was_pasted() {
+    for pasted in [
+        "https://dbc-1.cloud.databricks.com",
+        "https://dbc-1.cloud.databricks.com/?o=42#home",
+        "https://dbc-1.cloud.databricks.com/ai-gateway/mlflow/v1/",
+    ] {
+        let consent = ProviderConsent {
+            engine: "databricks".into(),
+            model: None,
+            base_url: Some(pasted.into()),
+        };
+        let models = super::models_with(
+            &consent,
+            || Ok(Some(consent.clone())),
+            |_, _| Key::new("fixture-secret"),
+            |url, _| {
+                assert_eq!(
+                    url,
+                    "https://dbc-1.cloud.databricks.com/ai-gateway/mlflow/v1/models"
+                );
+                Ok(serde_json::json!({"data":[{"id":"system.ai.claude-sonnet-5-6"}]}))
+            },
+        );
+        assert_eq!(models.unwrap().ids, ["system.ai.claude-sonnet-5-6"]);
+        let without_key = super::models_with(
+            &consent,
+            || Ok(Some(consent.clone())),
+            |_, _| None,
+            |_, _| panic!("asked without a key"),
+        );
+        assert!(without_key.is_err());
+        assert!(super::Keyed::new(&consent, Key::new("fixture-secret"), "").is_ok());
+    }
+}

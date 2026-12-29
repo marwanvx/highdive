@@ -11,8 +11,8 @@ use crate::{
 use highdive_core::recording::{IN_RECORDING, Recording};
 use highdive_core::{
     action::{
-        Button, Context, Control, Display, Effect, Element, ElementOp, InputEvent, MemoryChange,
-        Open, Preview, Text, Window,
+        Button, Context, Control, Display, Effect, ElementOp, InputEvent, MemoryChange, Open,
+        Preview, Text, Window,
     },
     engine::EngineError,
     task::{
@@ -412,8 +412,11 @@ async fn sharing_revoked(sharing: Option<Sharing>, checks: &Arc<Semaphore>) {
 /// Longest app, title, control or option name in a question, and longest path or address.
 const NAME: usize = 40;
 const PATH: usize = 80;
+/// Longest command in a question; of a longer one, the start and the end.
+const COMMAND: usize = 200;
 
-/// What is about to happen and what it lands on, in a sentence; typed text is never shown.
+/// What is about to happen and what it lands on, in a sentence. Typed text is shown only where it runs
+/// as a command, since the command is what is approved, and never a secret.
 pub(crate) fn prompt(preview: &Preview) -> String {
     question(&preview.action().effect, preview.context(), preview.keys())
 }
@@ -423,7 +426,7 @@ fn question(effect: &Effect, context: &Context, keys: &str) -> String {
         Effect::Observe => "look at the screen".into(),
         Effect::ClipboardRead => "read the clipboard".into(),
         Effect::ClipboardWrite(text) => format!("copy {} to the clipboard", amount(text)),
-        Effect::Input(event) => input(event, context.element.as_ref(), keys),
+        Effect::Input(event) => input(event, context, keys),
         Effect::Open(Open::App { name, .. }) => format!("open the app {}", name_of(name)),
         Effect::Open(Open::Url(url)) => format!("open the address {}", path_of(url)),
         Effect::Open(Open::Program(path)) => format!("open the program {}", path_of(path)),
@@ -491,7 +494,14 @@ fn question(effect: &Effect, context: &Context, keys: &str) -> String {
     format!("{what}{}", place(context.window.as_ref()))
 }
 
-fn input(event: &InputEvent, element: Option<&Element>, keys: &str) -> String {
+fn input(event: &InputEvent, context: &Context, keys: &str) -> String {
+    let element = context.element.as_ref();
+    let runs = highdive_core::risk::in_terminal(context)
+        || element.is_some_and(|e| e.structure.runs_typed);
+    let amount = |text: &Text| match quoted(&text.text, COMMAND) {
+        Some(command) if runs && !text.sensitive => command,
+        _ => amount(text),
+    };
     let name = element.and_then(|e| quoted(&e.name, NAME));
     let control = || name.clone().unwrap_or_else(|| "an unnamed control".into());
     let after = |word: &str| {

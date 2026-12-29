@@ -4,6 +4,8 @@ import QtQuick
 Item {
     id: row
     property string glyph
+    // The company's mark instead of the icon, where there is one.
+    property var mark
     property string title
     property string hint
     property string value
@@ -42,7 +44,7 @@ Item {
 
     Glyph {
         id: icon
-        visible: row.glyph !== ""
+        visible: row.glyph !== "" && !row.mark
         x: 16
         anchors.verticalCenter: parent.verticalCenter
         kind: row.glyph
@@ -50,10 +52,19 @@ Item {
         color: "#a9d2ff"
     }
 
+    Mark {
+        id: brand
+        visible: !!row.mark
+        x: 16
+        anchors.verticalCenter: parent.verticalCenter
+        mark: row.mark
+        size: 19
+    }
+
     // The name comes first; a value too long even for its own line is cut short.
     Column {
         id: words
-        x: icon.visible ? 49 : 16
+        x: icon.visible || brand.visible ? 49 : 16
         anchors.verticalCenter: parent.verticalCenter
         width: row.space
         spacing: 3

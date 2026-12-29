@@ -214,7 +214,11 @@ pub fn relaunch() -> std::io::Error {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    std::process::Command::new("/usr/bin/highdive").exec()
+    // The bar asks for this, and its own Qt settings must not reach the apps the new copy opens.
+    std::process::Command::new("/usr/bin/highdive")
+        .env_remove("QT_QPA_PLATFORM")
+        .env_remove("QML_DISABLE_DISK_CACHE")
+        .exec()
 }
 
 #[cfg(test)]

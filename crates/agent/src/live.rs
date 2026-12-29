@@ -617,7 +617,7 @@ fn keyed_setup(
     sharing: Sharing,
     instructions: &str,
 ) -> Result<(Keyed, KeyedIdentity), String> {
-    if key.is_none() && !provider.custom() {
+    if key.is_none() && provider.needs_key() {
         return Err(format!(
             "no API key for {}: save it in Settings (it goes to your system keyring), unlock the keyring, or set {}",
             provider.id, provider.env_key

@@ -29,6 +29,7 @@ function setup(engine, modelState, overrides = {}) {
         },
         usesKey,
         custom,
+        needsKey: usesKey && !custom,
         needsModel: usesKey && (custom || engine === "openrouter"),
         capped: usesKey,
         chosen: engine !== "",
@@ -60,6 +61,15 @@ test("Codex requires a successful nonempty model list before showing ready", () 
 test("failed optional discovery does not block a manually configured endpoint", () => {
     for (const modelState of ["loading", "error", "empty"])
         assert.equal(setup("compatible", modelState, { keyringKeySaved: false })[0], true)
+})
+
+test("a workspace of the user's own at a listed provider needs its address and then a key", () => {
+    const at = { custom: true, needsKey: true, needsModel: false, keyringKeySaved: false, keyStateKind: "missing" }
+    const config = { engine: "databricks", base_url: "", model: "", daily_spend_cap_cents: 100 }
+    assert.match(setup("databricks", "idle", { ...at, config })[1], /address of your workspace/i)
+    const [ready, next] = setup("databricks", "idle", { ...at, config: { ...config, base_url: "https://a.example" } })
+    assert.equal(ready, false)
+    assert.match(next, /paste your key/i)
 })
 
 test("a listed provider without a default model needs a key and then a model", () => {
@@ -145,7 +155,7 @@ test("the GNOME check is outside the X11 tab order and does not run there", () =
         root: { gnomeWayland: false, bridgeChecking: false, bridgeReport: "" },
         desktopCheck: { checkGnomeBridge() { assert.fail("not GNOME Wayland") } },
     }
-    assert.match(controls, /visible: root\.gnomeWayland\n\s*title: qsTr\("GNOME Wayland setup"\)/)
+    assert.match(controls, /visible: root\.gnomeWayland\n\s*title: qsTr\("See your windows"\)/)
     evaluate(controls, "function checkBridge()", context)
     assert.equal(context.root.bridgeChecking, false)
 })
@@ -278,7 +288,7 @@ const qs = text => Object.assign(new String(text), { arg: value => qs(String(tex
 test("the home page's Model row says what to do first, or what is set", () => {
     const text = over => String(evaluate(settings, "readonly property string modelText:", {
         chosen: true, setupComplete: true, config: { model: "", base_url: "" }, working: false, custom: false,
-        usesKey: true, keyringKeySaved: true, environmentKeyInBar: false, needsModel: false, capped: true, qsTr: qs, ...over,
+        usesKey: true, needsKey: true, keyringKeySaved: true, environmentKeyInBar: false, needsModel: false, capped: true, qsTr: qs, ...over,
     }))
     assert.equal(text({ chosen: false }), "Choose a provider first")
     assert.equal(text({}), "Recommended")

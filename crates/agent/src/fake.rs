@@ -352,7 +352,7 @@ impl Desktop for Fake {
         context
     }
 
-    fn key_code(&mut self, c: char) -> io::Result<u32> {
+    fn key_code(&mut self, c: char, _alone: bool) -> io::Result<u32> {
         // evdev codes.
         match c {
             'l' => Ok(38),

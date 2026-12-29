@@ -480,9 +480,9 @@ impl X11 {
         Ok((keymap, active))
     }
 
-    pub fn key_code(&self, c: char) -> io::Result<u32> {
+    pub fn key_code(&self, c: char, alone: bool) -> io::Result<u32> {
         let (keymap, active) = self.keyboard()?;
-        let codes = keymap.shortcut(&[], c, active)?;
+        let codes = keymap.shortcut(&[], c, active, alone)?;
         codes.last().copied().ok_or(ErrorKind::InvalidInput.into())
     }
 

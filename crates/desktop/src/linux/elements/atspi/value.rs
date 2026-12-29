@@ -583,7 +583,7 @@ pub(super) async fn target_in(
                 .await
                 .unwrap_or_default()
         };
-        let (locale, structure) = language_free(
+        let (locale, structure, xterm) = language_free(
             bus,
             app,
             path,
@@ -592,7 +592,12 @@ pub(super) async fn target_in(
         )
         .await;
         return Ok(Some(highdive_core::action::Element {
-            role: role.into(),
+            role: if xterm && role == "textbox" {
+                "terminal"
+            } else {
+                role
+            }
+            .into(),
             name,
             locale,
             structure,
@@ -603,14 +608,14 @@ pub(super) async fn target_in(
 
 /// What the policy can judge without knowing the label's language: the control's own locale, a
 /// destructive hint, and whether it sits in an alert (the window itself, or one under the point).
-/// Each probe is best effort: a toolkit that lacks one reads as unset.
+/// Each probe is best effort: a toolkit that lacks one reads as unset. And whether it is xterm.js.
 async fn language_free(
     bus: &Connection,
     app: &str,
     path: &str,
     window: &str,
     under: &[String],
-) -> (String, highdive_core::action::Structure) {
+) -> (String, highdive_core::action::Structure, bool) {
     let (locale, attributes) = tokio::join!(
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetLocale", &())) },
         async { zbus::Result::Ok(call!(bus, app, path, "Accessible", "GetAttributes", &())) },
@@ -644,7 +649,12 @@ async fn language_free(
         alert,
         ..Default::default()
     };
-    (locale, structure)
+    let xterm = attributes.get("class").is_some_and(|class| {
+        class
+            .split_whitespace()
+            .any(|c| c == crate::elements::XTERM)
+    });
+    (locale, structure, xterm)
 }
 
 #[cfg(test)]

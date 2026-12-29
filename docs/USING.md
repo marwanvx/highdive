@@ -4,7 +4,7 @@ This starts after [installation and the first task](../README.md). It is written
 
 ## First start
 
-A new install shows the Highdive logo for a moment, then opens a short setup guide in the Settings window: choose who answers, allow screen access (GNOME Wayland only), pick voice or typing, then try one task yourself. Each step can be skipped. **Skip setup** or **Finish** ends the guide; if you only close the window, it returns at the next start, for example after the log-out the GNOME extension needs. To see it again, use **Setup guide** at the bottom of Settings.
+A new install shows the Highdive logo for a moment, then opens a short setup guide in the Settings window: choose who answers and, on GNOME Wayland only, allow Highdive to see and control the screen. When all is in place, **Try it now** runs a first task that looks at your screen and changes nothing. **Skip setup** or **Finish** ends the guide; if you only close the window, it returns at the next start. After the log-out the GNOME extension needs, Highdive opens by itself, once, and the guide goes on. To see it again, use **Setup guide** at the bottom of Settings.
 
 ## The bar
 
@@ -89,7 +89,7 @@ Speech recognition is off on a new install, and the microphone is open only whil
 1. Pick how Highdive hears you, and download the model if asked:
    - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **Model**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
    - **On this computer**. If a speech model that another app downloaded is found, **Use it** takes that one; otherwise **Download** fetches one (Parakeet, or Whisper for languages it does not know) after showing its size. The choice is tried on a short bundled clip first, and nothing changes if it does not work. **Other models** (later **Speech model**) lists what was found, the Whisper sizes and your own `.bin` or `.gguf` file. Text appears after you stop speaking.
-   - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md) Highdive knows. It needs your Deepgram key, sends your speech to Deepgram, and Deepgram bills it separately from a daily limit.
+   - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md) Highdive knows. It needs your Deepgram key ([a new account](https://console.deepgram.com/signup) starts with $200 of [free credit](https://deepgram.com/pricing)), sends your speech to Deepgram, and Deepgram bills it separately from a daily limit.
 2. Leave **Spoken language** on Automatic (your system language), or change it.
 3. To change the talk key, click the shortcut beside **Hold to talk** and press the new keys. It is also under **Keyboard shortcuts**, with the key that opens the text box and **Stop with Escape**.
 

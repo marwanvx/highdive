@@ -294,6 +294,9 @@ pub(super) async fn turn_on() -> Result<&'static str, String> {
     if !matches!(now, Status::Unregistered | Status::Advertised(_)) {
         return Err(plain(&now));
     }
+    if let Err(e) = open_at_next_login(true) {
+        highdive_core::note!("highdive: it will not open by itself after the login: {e}");
+    }
     let asked = async {
         let bus = Connection::session().await?;
         // 0: GNOME asks the user first.
@@ -310,6 +313,30 @@ pub(super) async fn turn_on() -> Result<&'static str, String> {
         .await
         .map(|_| "The Highdive GNOME extension starts at your next login.")
         .map_err(|e| format!("Log out and in yourself to load the extension ({e})."))
+}
+
+/// The log-out ends Highdive in the middle of its setup, so the next login opens it, once: starting takes the entry
+/// away again.
+pub(super) fn open_at_next_login(on: bool) -> std::io::Result<()> {
+    set_autostart(
+        &highdive_core::folders::config_home()?.join("autostart"),
+        on,
+    )
+}
+
+fn set_autostart(dir: &std::path::Path, on: bool) -> std::io::Result<()> {
+    let entry = dir.join("io.github.marwanvx.highdive.desktop");
+    if on {
+        std::fs::create_dir_all(dir)?;
+        return std::fs::write(
+            entry,
+            "[Desktop Entry]\nType=Application\nName=Highdive\nExec=highdive\nIcon=io.github.marwanvx.highdive\n",
+        );
+    }
+    match std::fs::remove_file(entry) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn plain(status: &Status) -> String {
@@ -335,6 +362,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn it_opens_at_the_next_login_only_once() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("autostart");
+        set_autostart(&dir, false).unwrap();
+        set_autostart(&dir, true).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        set_autostart(&dir, false).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
 
     #[test]
     fn the_declared_range_is_the_one_the_extension_ships() {
