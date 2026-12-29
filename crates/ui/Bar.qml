@@ -166,7 +166,7 @@ Window {
         queued: qsTr("1 waiting"), send: qsTr("Send"),
         listening: qsTr("Listening"), thinking: qsTr("Thinking…"), paused: qsTr("Paused"),
         error: qsTr("That did not work"), done: qsTr("Done"), partialResult: qsTr("Partly done"),
-        held: qsTr("Waiting for you"),
+        held: qsTr("Waiting for you"), gotIt: qsTr("Got it"),
         // For the moments with no step to tell.
         musings: [qsTr("Diving in…"), qsTr("Boogieing…"), qsTr("Making waves…"), qsTr("Holding my breath…"),
             qsTr("Asking the fish…"), qsTr("Dodging sharks…"), qsTr("Doggy-paddling…"), qsTr("Cannonballing…"),
@@ -517,9 +517,9 @@ Window {
                 said.hush()
                 return
             }
-            // An accepted correction: the task goes on, so it only shows that it was heard.
+            // An accepted correction: the task goes on, and the user knows what they said.
             if (state === "steer") {
-                bar.tell(text)
+                bar.tell(bar.words.gotIt)
                 return
             }
             bar.restartable = state === "administrator"

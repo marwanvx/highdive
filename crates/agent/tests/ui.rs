@@ -2943,6 +2943,33 @@ fn playful_words_fill_the_wait_without_moving_the_bar() {
     assert!(reach(&c, bar) + 40 < words, "words of the last task stayed");
 }
 
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_message_during_a_task_is_confirmed_beside_the_buttons_not_under_them() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    status(&mut ui, "working", "click {}");
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(600);
+    enter(&c, root, bar);
+    let buttons = reach(&c, bar);
+    // Before the first playful words there is only the light and the buttons.
+    status(&mut ui, "steer", "continue");
+    pause(400);
+    let g = geometry(&c, bar);
+    shoot(
+        &c,
+        root,
+        (g.0 - 40, g.1 - 10, g.2 + 80, g.3 + 20),
+        "steer-with-buttons",
+    );
+    let told = reach(&c, bar);
+    assert!(
+        told > buttons + 60,
+        "no room for the words: {buttons} {told}"
+    );
+}
+
 const LONG: &str = "no, not that one: open the spreadsheet with last month's numbers, fix the total in the third column, then save it and send it to Sam";
 
 #[test]

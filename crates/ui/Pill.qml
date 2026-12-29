@@ -94,7 +94,7 @@ Item {
     function wide(tooled) {
         return Math.min(most, phase === "Waiting" ? 420
             : phase === "Speaking" ? tall
-            : label.own === "" ? tall + (mused ? musings.width + 24 : 0) + (tooled ? tools.length * 34 : 0)
+            : label.own === "" ? tall + (mused || label.noted ? musings.width + 24 : 0) + (tooled ? tools.length * 34 : 0)
             : Math.min(working ? 400 : most, unnoted.implicitWidth + tall + 24) + (offered ? carry.implicitWidth + 4 : 0)
                 + (tooled ? tools.length * 34 : 0))
     }
@@ -437,7 +437,7 @@ Item {
 
             Line {
                 id: label
-                // The words without a note, which never changes the bar's size.
+                // The words without a note, which changes the bar's size only where there are none.
                 readonly property string own: pill.phase === "Waiting" ? pill.labels.allowTitle
                     : pill.phase === "Live" ? [pill.labels.live, (pill.labels.liveStates ?? {})[pill.live]]
                         .join("  ·  ")

@@ -5,6 +5,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [Unreleased]
 
 - While Highdive works and has no step to show, the bar says something playful that changes now and then, such as "Diving in…", instead of only its light.
+- A message sent while a task runs is confirmed with "Got it", with room for it. Your words were drawn over the bar's buttons.
 - A long task pauses after 1000 steps instead of 200. Every key press is a step, so a game or a long form reached 200 quickly.
 - The note about a new conversation now says that the task began one. It read as if the conversation had just been lost.
 
