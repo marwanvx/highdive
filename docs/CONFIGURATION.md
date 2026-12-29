@@ -109,7 +109,7 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `doctor` | Read-only health check. Opens no permission dialog. |
 | `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
 | `setup codex` | Open Codex's own sign-in in the browser. |
-| `setup extension` | Turn on the GNOME extension. If GNOME loads it only at a login, its log out dialog opens. |
+| `setup extension` | Turn on the GNOME extension. If GNOME loads it only at a login, its log out dialog opens, and `~/.config/autostart/io.github.marwanvx.highdive.desktop` opens Highdive after that login; Highdive removes the file when it starts. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
 | `setup controls [on\|off]` | Turn the desktop's accessibility support on or off, so that apps list their buttons and share their text. Without a word: print which it is. |
 | `forget-keys` | Windows only: delete every saved key. The uninstaller uses it. |

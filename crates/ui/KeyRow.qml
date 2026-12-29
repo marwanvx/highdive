@@ -9,7 +9,7 @@ SettingRow {
     property bool busy: false
     property string problem
     property string placeholder: qsTr("Paste your key")
-    // Where the provider says how to get one.
+    // Where the user makes one.
     property string helpPage
     // False where another button on the page saves the key.
     property bool connects: true

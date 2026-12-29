@@ -116,6 +116,11 @@ pub async fn turn_on_extension() -> Result<&'static str, String> {
     gnome::turn_on().await
 }
 
+/// Highdive is open: the entry that opened it after the extension's log-out has done its work.
+pub fn opened() -> std::io::Result<()> {
+    gnome::open_at_next_login(false)
+}
+
 #[tokio::main(flavor = "current_thread")]
 pub async fn check() -> bool {
     let session = DesktopSession::current();

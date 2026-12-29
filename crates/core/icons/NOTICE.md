@@ -12,8 +12,3 @@ Each file is the official one, cut to its path; shape and color are unchanged.
 
 Vercel, the Vercel design and related marks are trademarks or registered trademarks of Vercel, Inc.
 or its affiliates in the US and other countries.
-
-Every other provider gets an initial instead, because its terms ask for permission first or do not
-clearly allow this: [Anthropic](https://assets.claude.com/f7874b435aabdaee5f836e888b4439b9b56a934b.pdf),
-[OpenAI and Codex](https://openai.com/brand/), [Google](https://about.google/brand-resource-center/guidance/),
-and [OpenCode](https://opencode.ai/brand), whose guidelines say not to put other words next to the logo.

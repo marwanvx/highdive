@@ -20,6 +20,7 @@ fn main() {
         "Mind.qml",
         "Welcome.qml",
         "OptionRow.qml",
+        "Mark.qml",
         "BarButton.qml",
         "BarInput.qml",
         "Overlay.qml",
@@ -59,6 +60,7 @@ fn main() {
         "shaders/welcome.frag.qsb",
         "tray.png",
         "wordmark.png",
+        "gemini.png",
     ])
     .qt_module("Quick")
     .files(["src/status.rs", "src/settings.rs"]);

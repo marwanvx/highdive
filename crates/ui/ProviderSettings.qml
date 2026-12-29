@@ -12,6 +12,9 @@ Column {
     visible: ["ai", "providers", "model"].includes(controller.view)
     spacing: 22
 
+    // The table starts with the four most people have; the others wait behind "More providers".
+    readonly property int common: 4
+    property bool allShown: false
     readonly property var cfg: controller.config
     readonly property var levels: controller.thinkingLevels
     readonly property bool usesKey: controller.usesKey
@@ -110,6 +113,7 @@ Column {
         }
         function onVisibleChanged() {
             if (root.controller.visible) return
+            root.allShown = false
             keyRow.clear()
             modelList.clear()
         }
@@ -122,9 +126,12 @@ Column {
         width: parent.width
 
         Repeater {
+            id: companies
             model: root.controller.providers
             delegate: OptionRow {
                 required property var modelData
+                required property int index
+                visible: index < root.common || root.allShown || selected
                 title: modelData.name
                 subtitle: modelData.about
                 badged: true
@@ -136,6 +143,14 @@ Column {
                 }
             }
         }
+        NavRow {
+            visible: !root.allShown
+            title: qsTr("More providers")
+            onOpened: {
+                root.allShown = true
+                companies.itemAt(root.common).forceActiveFocus()
+            }
+        }
     }
 
     SettingsSection {
@@ -144,6 +159,7 @@ Column {
 
         NavRow {
             id: providerRow
+            mark: root.controller.provider.mark || null
             title: root.providerTitle
             hint: root.loading || root.controller.keyStateKind === "checking" ? qsTr("Connecting…")
                 : root.connected && root.controller.modelState === "ready" ? qsTr("Connected") : qsTr("Not connected")

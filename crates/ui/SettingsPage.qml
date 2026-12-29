@@ -45,22 +45,29 @@ Window {
     // The first-start guide: the step shown, or "" outside it. A step reuses the settings pages.
     property string guide: ""
     readonly property var guideTitles: ({
-        ai: qsTr("Welcome to Highdive"), permissions: qsTr("Allow access"), voice: qsTr("Voice or typing"), "try": qsTr("Try a task")
+        ai: qsTr("Welcome to Highdive"), permissions: qsTr("Allow access")
     })
     // Only GNOME Wayland has something to allow. X11 and Windows have no such step.
-    readonly property var guideSteps: controlsPage.gnomeWayland ? ["ai", "permissions", "voice", "try"] : ["ai", "voice", "try"]
+    readonly property var guideSteps: controlsPage.gnomeWayland ? ["ai", "permissions"] : ["ai"]
     readonly property int guideAt: guideSteps.indexOf(guide)
-    readonly property bool guideDeeper: ["model", "speech", "languages", "live"].includes(view) || (view === "providers" && providersFrom === "model")
+    readonly property bool guideDeeper: ["model", "live"].includes(view) || (view === "providers" && providersFrom === "model")
     // Whether this step needs nothing more, so that going on skips nothing.
-    readonly property bool stepDone: guide === "ai" ? setupComplete
-        : guide === "permissions" ? controlsPage.ready
-        : guide === "voice" ? voicePage.missing === "" : true
+    readonly property bool stepDone: guide === "ai" ? setupComplete : controlsPage.ready
+    readonly property bool lastStep: guideAt === guideSteps.length - 1
+    // Everything is in place, so a first task can run.
+    readonly property bool canTry: lastStep && !guideDeeper && stepDone && setupComplete
+    signal tried(string task)
+    function tryIt() {
+        if (!endGuide()) return
+        visible = false
+        tried(qsTr("Look at my screen, tell me in a sentence or two what you see, and suggest three things you could do for me there. Do not change anything."))
+    }
 
     function goStep(name) {
         go(name === "ai" ? (chosen ? "ai" : "providers") : name, name)
     }
     function next() {
-        if (guideAt < guideSteps.length - 1) goStep(guideSteps[guideAt + 1])
+        if (!lastStep) goStep(guideSteps[guideAt + 1])
         else if (endGuide()) visible = false
     }
     // Finished or skipped: it does not come back by itself.
@@ -177,6 +184,8 @@ Window {
     // The core's table of providers, and the chosen one's row.
     property var providers: []
     property var liveModels: []
+    property var deepgramMark: null
+    function markOf(engine) { return (providers.find(p => p.id === engine) || {}).mark || null }
     // The live model of this id, if it is one: it answers only in live conversation.
     function liveModel(id) { return liveModels.find(m => m.id === String(id).replace(/^models\//, "")) }
     // Saved as the model for typed tasks by an older version or by hand.
@@ -366,8 +375,8 @@ Window {
         if (visibility === Window.Minimized) visibility = shownAs
         else visible = true
         reload()
-        // Closed before it ended, the guide is where it was.
-        if (afresh && !section && problem === "" && (guide !== "" || config.show_guide)) goStep(guide || "ai")
+        // Closed before it ended, the guide is where it was; after the log-out for the extension, at what comes next.
+        if (afresh && !section && problem === "" && (guide !== "" || config.show_guide)) goStep(guide || (chosen && controlsPage.gnomeWayland ? "permissions" : "ai"))
         raise()
         requestActivate()
         brought()
@@ -385,7 +394,10 @@ Window {
             return false
         }
         // The table never changes, and a new array would build every row again.
-        if (providers.length === 0) providers = snapshot.providers
+        if (providers.length === 0) {
+            providers = snapshot.providers
+            deepgramMark = snapshot.deepgram_mark
+        }
         liveModels = snapshot.live_models
         config = snapshot.config
         envKey = snapshot.environment_key_name
@@ -742,7 +754,7 @@ Window {
                 visible: page.view !== "" && (mood || page.guide !== "")
                 x: parent.width - width - 16
                 anchors.verticalCenter: parent.verticalCenter
-                text: mood ? page.moodText : qsTr("Step %1 of %2").arg(page.guideAt + 1).arg(page.guideSteps.length)
+                text: mood ? page.moodText : page.guideSteps.length === 1 ? "" : qsTr("Step %1 of %2").arg(page.guideAt + 1).arg(page.guideSteps.length)
                 color: mood ? page.moodColor : "#8f96a4"
                 font.pixelSize: 13
                 textFormat: Text.PlainText
@@ -784,20 +796,6 @@ Window {
                     visible: page.guide === "ai" && page.view === "providers"
                     text: qsTr("Highdive does what you ask in your apps. Choose the AI that plans the steps. It receives your requests and pictures of the window you work in. Nothing is sent before you choose.")
                 }
-                GuideNote {
-                    visible: page.guide === "voice" && page.view === "voice"
-                    text: qsTr("Speak, or just type: typing needs no download. The microphone stays off until you press its button on the bar.")
-                }
-                SettingsSection {
-                    visible: page.guide === "voice" && page.view === "voice"
-                    width: parent.width
-
-                    ShortcutRow {
-                        title: qsTr("Open the text box")
-                        value: page.config.type_hotkey
-                        onRecorded: keys => page.apply({ type_hotkey: keys })
-                    }
-                }
 
                 Column {
                     visible: page.view === ""
@@ -821,6 +819,7 @@ Window {
                         NavRow {
                             id: aiRow
                             glyph: "key"
+                            mark: page.markOf(page.config.engine)
                             title: qsTr("AI provider and key")
                             value: page.chosen ? page.providerTitle : qsTr("Not chosen")
                             wanting: !page.chosen || (page.custom && page.config.base_url.trim() === "")
@@ -843,6 +842,7 @@ Window {
                         }
                         NavRow {
                             glyph: "spark"
+                            mark: livePage.current ? page.markOf(livePage.current.provider) : null
                             title: qsTr("Live conversation")
                             value: livePage.current ? livePage.current.name : qsTr("Off")
                             hint: livePage.does
@@ -1013,22 +1013,12 @@ Window {
                 }
 
                 GuideNote {
-                    visible: page.view === "try"
-                    text: qsTr("Open an app with something to read and click in it. Then press %1, or click the keyboard button on the bar. Type this and press Enter:")
+                    visible: page.canTry
+                    text: qsTr("All set. Try it now: Highdive looks at your screen and says what it could do there, without changing anything. Later, press %1 or click the bar to ask for something, and set up voice in Settings.")
                         .arg(Qt.platform.os === "windows" ? page.config.type_hotkey.replace("Super", "Win").replace("Return", "Enter") : page.config.type_hotkey)
                 }
-                SettingsSection {
-                    visible: page.view === "try"
-                    width: parent.width
-
-                    SettingRow {
-                        stacked: true
-                        title: qsTr("Describe this window without changing it.")
-                        hint: qsTr("Highdive looks and answers. Stop is beside the bar.")
-                    }
-                }
                 GuideNote {
-                    visible: page.view === "try" && !page.setupComplete
+                    visible: page.guide === "permissions" && !page.setupComplete
                     color: "#ffbe6b"
                     text: page.nextStep
                 }
@@ -1089,15 +1079,16 @@ Window {
             SettingsButton {
                 anchors.horizontalCenter: parent.horizontalCenter
                 kind: "ghost"
-                label: qsTr("Skip setup")
-                onClicked: page.endGuide()
+                label: page.canTry ? qsTr("Finish") : qsTr("Skip setup")
+                onClicked: page.canTry ? page.next() : page.endGuide()
             }
             SettingsButton {
                 anchors.right: parent.right
-                visible: !page.guideDeeper
+                // On the last step there is only the first task to go on to.
+                visible: !page.guideDeeper && (!page.lastStep || page.canTry)
                 kind: page.stepDone ? "primary" : "secondary"
-                label: page.guideAt === page.guideSteps.length - 1 ? qsTr("Finish") : page.stepDone ? qsTr("Next") : qsTr("Skip")
-                onClicked: page.next()
+                label: page.canTry ? qsTr("Try it now") : page.stepDone ? qsTr("Next") : qsTr("Skip")
+                onClicked: page.canTry ? page.tryIt() : page.next()
             }
         }
     }

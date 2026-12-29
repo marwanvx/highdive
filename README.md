@@ -83,10 +83,10 @@ Not available yet: Mac, and Linux with KDE. [See all supported systems](docs/COM
 ## Start in 3 steps
 
 1. **Open Highdive** from your apps. A short guide opens. On Ubuntu it may ask you to log out and back in once, and then to allow Highdive to see and control the screen.
-2. **Choose your AI** in the guide. The next part helps you decide.
+2. **Choose your AI** in the guide, then press **Try it now**. The next part helps you decide.
 3. **Give it a job.** Click the keyboard button on the bar, type what you want and press Enter.
 
-To talk instead, turn on voice in the guide or in Settings. The microphone stays off until you turn it on.
+To talk instead, turn on voice in Settings. The microphone stays off until you turn it on.
 
 ## Choose your AI
 
@@ -95,7 +95,7 @@ Highdive is the hands. The AI is the brain. A stronger model finishes harder job
 | You have | Choose | What you pay |
 |---|---|---|
 | A ChatGPT plan with Codex | **ChatGPT plan.** Install [Codex](https://github.com/openai/codex) and sign in once | Nothing extra: it uses your plan's limits |
-| No plan | **An API key** from [OpenAI](https://platform.openai.com/api-keys), [Claude](https://platform.claude.com/), [Gemini](https://aistudio.google.com/apikey) or [another company](docs/CONFIGURATION.md#providers) | That company charges you for what you use |
+| No plan | **An API key** from [OpenAI](https://platform.openai.com/api-keys), [Claude](https://platform.claude.com/settings/keys), [Gemini](https://aistudio.google.com/apikey) or [another company](docs/CONFIGURATION.md#providers) | That company charges you for what you use |
 | An AI model on your own computer | **Your own server** | Nothing. The model must understand pictures and use tools |
 
 An **API key** is a long code that lets Highdive use your account with that company. Keep it secret, like a password.

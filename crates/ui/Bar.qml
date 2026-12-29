@@ -26,6 +26,7 @@ Window {
         // Settings shows it too, so a busy bar need not.
         onUpdateReady: version => { if (bar.phase === "Idle" && !bar.inFlight) said.say(bar.words.updateReady.arg(version)) }
         onFirstStart: welcome.play()
+        onTried: task => daemon.submit(task, 0)
         // Later: Qt says shown before Windows has shown the window.
         onBrought: if (bar.windows) Qt.callLater(daemon.takeKeyboard, title)
     }

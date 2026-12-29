@@ -2803,20 +2803,8 @@ fn a_new_install_is_guided_and_finishing_ends_it_for_good() {
     assert!(window(&c, root, "Highdive welcome").is_none());
     saved(&ui, "show_guide = true");
     shoot_page(&c, root, page, "guide-1-ai");
-    // X11 has nothing to allow: AI, voice, a task. Skip, Next, Finish.
-    guide_button(&c, root, page, 1.0, true);
-    shoot_page(&c, root, page, "guide-3-voice");
-    // Back, at the left of the footer, and forward again.
-    let g = geometry(&c, page);
-    click(&c, root, g.0 + 50, g.1 + g.3 as i16 - 34);
-    pause(900);
-    shoot_page(&c, root, page, "guide-back-to-1");
-    guide_button(&c, root, page, 1.0, true);
-    guide_button(&c, root, page, 1.0, true);
-    shoot_page(&c, root, page, "guide-4-try");
-    assert!(ui.config_text().contains("show_guide = true"), "not yet");
-    guide_button(&c, root, page, 1.0, true);
-    closed(&c, root);
+    // X11 has nothing to allow, so the AI is the only step.
+    guide_button(&c, root, page, 1.0, false);
     saved(&ui, "show_guide = false");
     assert!(
         ui.config_text().contains(r#"engine = """#),
@@ -2886,21 +2874,47 @@ fn a_guide_closed_midway_returns_and_is_driven_by_the_keyboard() {
     saved(&ui, r#"engine = "codex""#);
     pause(900);
     shoot_page(&c, root, page, "guide-1-ai-chosen");
-    // The footer is last in the Tab order. Forward to voice, then Escape goes back one step.
-    shift_tab(&c);
-    type_keys(&c, &[RETURN]);
-    pause(900);
+    // Escape goes back to the providers, and the chosen one again.
     type_keys(&c, &[ESCAPE]);
     pause(900);
     assert!(window(&c, root, "Highdive settings").is_some());
-    // Voice again, the task, Finish: three times forward.
-    for _ in 0..3 {
-        shift_tab(&c);
-        type_keys(&c, &[RETURN]);
-        pause(900);
-    }
+    type_keys(&c, &[TAB, RETURN]);
+    pause(900);
+    // The footer is last in the Tab order. Nothing can be tried yet, so it ends with "Skip setup".
+    shift_tab(&c);
+    type_keys(&c, &[RETURN]);
+    saved(&ui, "show_guide = false");
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_finished_guide_runs_the_first_task_with_one_button() {
+    let stub = VOICE_STUB.replace("*) exit 1 ;;", "models) echo gpt-test ;;\n*) exit 1 ;;");
+    let (_dir, mut ui) = bar_with_stub("show_guide = true\n", &stub);
+    let (c, root, _, _) = connect();
+    let page = settings_window(&c, root);
+    // The four most have, then "More providers", which gives way to the fifth.
+    shoot_page(&c, root, page, "guide-providers");
+    type_keys(&c, &[TAB; 5]);
+    type_keys(&c, &[RETURN]);
+    shoot_page(&c, root, page, "guide-more-providers");
+    type_keys(&c, &[RETURN]);
+    saved(&ui, r#"engine = "openrouter""#);
+    pause(900);
+    type_keys(&c, &[ESCAPE]);
+    pause(900);
+    type_keys(&c, &[TAB, RETURN]);
+    saved(&ui, r#"engine = "codex""#);
+    pause(1500);
+    shoot_page(&c, root, page, "guide-try");
+    assert!(ui.config_text().contains("show_guide = true"), "not yet");
+    guide_button(&c, root, page, 1.0, true);
     closed(&c, root);
     saved(&ui, "show_guide = false");
+    let (stream, _) = accept(&ui.daemon, &mut ui.child);
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    assert!(line.contains("Look at my screen"), "{line}");
 }
 
 #[test]

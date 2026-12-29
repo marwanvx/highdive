@@ -4,7 +4,7 @@
 
 Speech recognition with a model on this computer, reading text on screen and matching the spoken controls (stop, cancel, pause, yes and no) happen on your computer. Speech recognition is off on a new install.
 
-While **Settings → Voice and microphone** or the setup guide's voice step is open, Highdive looks for speech models that other apps already downloaded: in the model folders of Highdive, Handy, Buzz, Vibe, OpenWhispr, Whispering, Voxtype, Vocalinux, hyprwhspr, Speech Note and the Hugging Face cache, in your Downloads folder and, on Linux, in system whisper.cpp packages. It lists those folders one level deep and reads the header of model files. Nothing is copied, moved or sent.
+While **Settings → Voice and microphone** is open, Highdive looks for speech models that other apps already downloaded: in the model folders of Highdive, Handy, Buzz, Vibe, OpenWhispr, Whispering, Voxtype, Vocalinux, hyprwhspr, Speech Note and the Hugging Face cache, in your Downloads folder and, on Linux, in system whisper.cpp packages. It lists those folders one level deep and reads the header of model files. Nothing is copied, moved or sent.
 
 ## Your provider
 

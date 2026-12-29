@@ -4,6 +4,11 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- Setup is shorter: one step on Windows and X11, two on GNOME Wayland. It shows the four most used AI providers first, **Get a key** opens the page where you make the key, and **Try it now** runs a first task. Voice moved out of the guide; it is in Settings.
+- On GNOME Wayland, Highdive opens by itself after the log-out its extension needs, and the guide goes on where it was.
+- Settings shows the marks of OpenAI, Gemini and Deepgram beside their names, also on the voice, live and home pages.
+- **Permissions** says for each part whether it is allowed.
+- Deepgram has a **Get a key** button too. New accounts start with $200 of free credit.
 - On Linux, Highdive finds the window of a Markdown, CSV or source code file it has opened. It waited 10 seconds and told the AI that nothing had appeared, which could end the task.
 
 ## [0.2.6] - 2026-12-29

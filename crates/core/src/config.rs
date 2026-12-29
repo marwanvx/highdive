@@ -685,7 +685,7 @@ fn settings_value(
                 "custom": p.custom(),
                 "model": p.model,
                 "key_page": p.key_page,
-                "mark": p.mark(),
+                "mark": providers::mark(p.icon),
                 // Whether the daily limit can count what it charges.
                 "counted": !p.prices.is_empty() || p.reports_cost,
             })
@@ -712,6 +712,7 @@ fn settings_value(
         "max_request": crate::task::MAX_REQUEST_CHARS,
         "config": shown,
         "providers": listed,
+        "deepgram_mark": providers::mark(providers::DEEPGRAM_ICON),
         // Empty: this model has no level to choose, or is not known.
         "thinking_levels": levels.iter().map(|level| level.name()).collect::<Vec<_>>(),
         "environment_key_name": env_key,
