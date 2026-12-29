@@ -56,8 +56,11 @@ pub fn open(
         audio: heard,
         commands: told,
         events,
+        line: Default::default(),
     };
     Link {
+        // Its video goes as it is encoded, over UDP: nothing queues behind it.
+        line: wire.line.clone(),
         maker: model.maker(),
         output_rate: RATE,
         calls_tools: false,

@@ -1,13 +1,20 @@
 //! Carries one [`Protocol`] over its WebSocket: opening, audio, keep-alive, reconnecting, closing.
-//! Every wait has a limit, and nothing but audio is ever sent twice or queued without bound.
-use super::{Command, Decoded, Event, Failure, Protocol, session::Link};
+//! Every wait has a limit, nothing but audio is ever sent twice or queued without bound, and pictures
+//! never stand in the voice's way: one waits at most, and the next goes when the last has arrived.
+use super::{
+    Command, Decoded, Event, Failure, Protocol,
+    session::{Line, Link},
+};
 use futures_util::{SinkExt, StreamExt};
 use highdive_core::debuglog::{self, Entry};
 use serde_json::Value;
-use std::time::Duration;
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 use tokio::{
     sync::mpsc,
-    time::{Instant, interval, sleep, timeout},
+    time::{Instant, interval, sleep, sleep_until, timeout},
 };
 use tokio_tungstenite::{
     connect_async_with_config,
@@ -25,6 +32,42 @@ pub(super) const CLOSE: Duration = Duration::from_secs(3);
 pub(super) const RECONNECTS: u32 = 3;
 /// A connection that lasted this long was not failing: makers end them on a schedule.
 pub(super) const LASTED: Duration = Duration::from_secs(60);
+/// A line slower than this cannot carry a talk; a message gets this long for each of its bytes, and
+/// for those still ahead of it, so that a slow line is not taken for a lost one.
+const SLOWEST: usize = 20_000;
+/// A video frame should arrive within this: the voice behind it waits that long.
+const THROUGH: Duration = Duration::from_millis(600);
+/// The bytes of a video frame: before the line is measured, at the least and, as no limit, at most.
+const FIRST_FRAME: usize = 60_000;
+const SMALLEST_FRAME: usize = 30_000;
+const ANY_FRAME: usize = 600_000;
+/// No longer pause after a slow picture.
+const PAUSE: Duration = Duration::from_secs(10);
+
+fn time_for(bytes: usize) -> Duration {
+    Duration::from_millis((bytes * 1000 / SLOWEST) as u64)
+}
+
+/// Pictures on their way. A send returns once the bytes are in a buffer of this computer, so only
+/// the pong to a ping sent behind them says that they have left it.
+struct Sending {
+    ping: u64,
+    at: Instant,
+    bytes: usize,
+}
+
+/// A picture that needs no answer, so it can wait, and give way to a newer one.
+fn can_wait(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Picture(_)
+            | Command::Show {
+                jpeg: Some(_),
+                silent: true,
+                ..
+            }
+    )
+}
 
 fn record(what: &'static str, code: Option<u16>) {
     debuglog::record(Entry::Live { what, code });
@@ -42,6 +85,7 @@ pub struct Wire {
     pub audio: mpsc::Receiver<Vec<i16>>,
     pub commands: mpsc::UnboundedReceiver<Command>,
     pub events: mpsc::Sender<Event>,
+    pub line: Arc<Line>,
 }
 
 /// Connect in the background. Audio sent before the model is ready waits, ten seconds at most,
@@ -50,7 +94,10 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
     let (audio, heard) = mpsc::channel(500);
     let (commands, told) = mpsc::unbounded_channel();
     let (events, said) = mpsc::channel(256);
+    let line = Arc::new(Line::default());
+    line.room.store(FIRST_FRAME, Ordering::Relaxed);
     Link {
+        line: line.clone(),
         maker: protocol.maker(),
         output_rate: protocol.output_rate(),
         calls_tools: protocol.calls_tools(),
@@ -67,6 +114,7 @@ pub fn open(protocol: Box<dyn Protocol>) -> Link {
                 audio: heard,
                 commands: told,
                 events,
+                line,
             },
         )),
     }
@@ -218,13 +266,50 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
         }
         Err(_) => return Left::Lost(Failure::Network),
     };
+    // The newest picture that has not gone yet, those on their way, and when the next may go.
+    let mut waiting: Option<Command> = None;
+    let mut sending: Option<Sending> = None;
+    let mut free_at = Instant::now();
+    let mut pings = 0u64;
     macro_rules! send {
-        ($message:expr) => {
-            match timeout(SEND, socket.send($message)).await {
+        ($message:expr) => {{
+            let message: Message = $message;
+            let ahead = sending.as_ref().map_or(0, |s| s.bytes);
+            match timeout(SEND + time_for(message.len() + ahead), socket.send(message)).await {
                 Ok(Ok(())) => {}
                 _ => return Left::Lost(Failure::Network),
             }
-        };
+        }};
+    }
+    // One thing to tell, and behind a picture the ping whose pong says it has arrived.
+    macro_rules! tell {
+        ($command:expr) => {{
+            let command: Command = $command;
+            let picture = matches!(
+                command,
+                Command::Picture(_) | Command::Show { jpeg: Some(_), .. }
+            );
+            if picture {
+                wire.line.busy.store(true, Ordering::Relaxed);
+            }
+            let at = Instant::now();
+            let mut bytes = 0;
+            for text in protocol.encode(&command) {
+                // Base64 in the message is a third longer than the picture.
+                bytes += text.len() / 4 * 3;
+                send!(Message::Text(text.into()));
+            }
+            if picture && bytes > 0 {
+                pings += 1;
+                send!(Message::Ping(pings.to_be_bytes().to_vec().into()));
+                let before = sending.take();
+                sending = Some(Sending {
+                    ping: pings,
+                    at: before.as_ref().map_or(at, |s| s.at),
+                    bytes: bytes + before.map_or(0, |s| s.bytes),
+                });
+            }
+        }};
     }
     for text in protocol.opening() {
         send!(Message::Text(text.into()));
@@ -237,6 +322,17 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
     let opened = Instant::now();
     let mut ping = interval(PING);
     loop {
+        // The voice first: a picture goes only when none of it waits.
+        if ready
+            && sending.is_none()
+            && Instant::now() >= free_at
+            && wire.audio.is_empty()
+            && let Some(picture) = waiting.take()
+        {
+            tell!(picture);
+        }
+        let held = waiting.is_some() || sending.is_some() || Instant::now() < free_at;
+        wire.line.busy.store(held, Ordering::Relaxed);
         let decoded = tokio::select! {
             message = socket.next() => {
                 heard = Instant::now();
@@ -255,19 +351,53 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                             why => Left::Lost(why.unwrap_or(Failure::Closed)),
                         };
                     }
+                    Some(Ok(Message::Pong(data))) => {
+                        if let Some(sent) = sending.take_if(|s| data[..] == s.ping.to_be_bytes()) {
+                            let took = sent.at.elapsed().max(Duration::from_millis(1));
+                            let fits = (sent.bytes as u128 * THROUGH.as_millis() / took.as_millis()) as usize;
+                            // A quick one says nothing against the size it could have had.
+                            let room = if took <= THROUGH {
+                                fits.max(wire.line.room.load(Ordering::Relaxed))
+                            } else {
+                                fits
+                            };
+                            wire.line.room.store(room.clamp(SMALLEST_FRAME, ANY_FRAME), Ordering::Relaxed);
+                            // As long again for the voice alone.
+                            free_at = Instant::now() + took.min(PAUSE);
+                        }
+                        continue;
+                    }
                     Some(Ok(_)) => continue,
                     _ => return Left::Lost(trouble.unwrap_or(Failure::Network)),
                 }
             }
             command = wire.commands.recv() => match command {
                 None | Some(Command::End) => break,
-                Some(command) if !ready => {
-                    early.push(command);
+                Some(command) if can_wait(&command) => {
+                    waiting = Some(command);
                     continue;
                 }
                 Some(command) => {
-                    for text in protocol.encode(&command) {
-                        send!(Message::Text(text.into()));
+                    match command {
+                        // The picture that follows is newer than the one that waits.
+                        Command::Show { jpeg: Some(_), .. }
+                        | Command::Result { shows: true, .. } => waiting = None,
+                        // The answer may be about the one that waits, so that goes first.
+                        Command::Result { .. } => {
+                            if let Some(picture) = waiting.take() {
+                                if ready {
+                                    tell!(picture);
+                                } else {
+                                    early.push(picture);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    if ready {
+                        tell!(command);
+                    } else {
+                        early.push(command);
                     }
                     continue;
                 }
@@ -283,12 +413,20 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                 if !ready && opened.elapsed() >= READY {
                     return Left::Failed(trouble.unwrap_or(Failure::Silent));
                 }
-                if heard.elapsed() >= DEAF {
+                // A pong waits behind the pictures.
+                let ahead = sending.as_ref().map_or(Duration::ZERO, |s| time_for(s.bytes));
+                if heard.elapsed() >= DEAF + ahead {
                     return Left::Lost(Failure::Silent);
+                }
+                // No pong at all must not end the pictures.
+                if sending.as_ref().is_some_and(|s| s.at.elapsed() >= SEND * 2 + ahead) {
+                    sending = None;
+                    wire.line.room.store(SMALLEST_FRAME, Ordering::Relaxed);
                 }
                 send!(Message::Ping(Default::default()));
                 continue;
             }
+            () = sleep_until(free_at), if free_at > Instant::now() => continue,
             () = sleep(READY.saturating_sub(opened.elapsed())), if !ready => {
                 return Left::Failed(trouble.unwrap_or(Failure::Silent));
             }
@@ -321,9 +459,7 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
                 *started = true;
                 record("ready", None);
                 for command in early.drain(..) {
-                    for text in protocol.encode(&command) {
-                        send!(Message::Text(text.into()));
-                    }
+                    tell!(command);
                 }
                 if wire.events.send(Event::Ready).await.is_err() {
                     return Left::Done;

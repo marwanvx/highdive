@@ -727,11 +727,8 @@ async fn gemini_4_live_from_start_to_close() {
         ],
     );
     // A silent one would cut the model off for nothing, so it goes as video, like a frame.
-    link.commands.send(show(true)).unwrap();
-    link.commands
-        .send(Command::Picture(vec![0xff, 0xd8]))
-        .unwrap();
-    for _ in 0..2 {
+    for command in [show(true), Command::Picture(vec![0xff, 0xd8])] {
+        link.commands.send(command).unwrap();
         strict(
             &server.message().await,
             &[fixture!("gemini-bidi/client-video.json")],

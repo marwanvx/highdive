@@ -9,7 +9,14 @@ use highdive_core::{
     task::{EndKind, TaskEvent},
 };
 use serde_json::Value;
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     sync::mpsc,
     task::{JoinHandle, JoinSet},
@@ -49,6 +56,11 @@ const AGAIN: &str =
     "Your answer to what I just said got lost and nothing was done. Do what I asked.";
 const REPLY_MOST: usize = 2000;
 const TICK: Duration = Duration::from_millis(50);
+/// On a slow line a video frame is made smaller, down to this longer side. A picture the model is
+/// to read keeps the second, and gets several frames' room.
+const VIDEO_SIDE: u32 = 640;
+const SHARP_SIDE: u32 = 1366;
+const SHARP_LEAST: usize = 200_000;
 
 /// Where the model's voice goes.
 pub trait Speaker: Send {
@@ -62,6 +74,15 @@ pub trait Speaker: Send {
     fn lost(&self) -> bool {
         false
     }
+}
+
+/// What the connection's line takes: told by the connection, read before a picture is made.
+#[derive(Default)]
+pub struct Line {
+    /// A picture still waits or is on its way, so no video frame is wanted.
+    pub busy: AtomicBool,
+    /// The bytes a video frame may have; 0 for no limit.
+    pub room: AtomicUsize,
 }
 
 /// The other end of a connection to a model: [`super::socket::open`], or a script in tests.
@@ -79,6 +100,7 @@ pub struct Link {
     pub commands: mpsc::UnboundedSender<Command>,
     pub events: mpsc::Receiver<Event>,
     pub done: JoinHandle<Result<(), Failure>>,
+    pub line: Arc<Line>,
 }
 
 /// See [`Session::status`].
@@ -867,10 +889,29 @@ impl State {
         let ticket = self.pictures;
         let (daemon, notes) = (self.daemon.clone(), self.notes.clone());
         let fresh = !after.is_zero() || self.acted_at.is_some_and(|at| at.elapsed() < FRAME);
+        let line = self.link.line.clone();
         self.jobs.spawn(async move {
             sleep(after).await;
-            let picture = highdive_core::picture_at(&daemon, fresh).await;
-            let _ = notes.send(Note::Picture(picture.ok().flatten(), want, ticket));
+            let mut picture = highdive_core::picture_at(&daemon, fresh)
+                .await
+                .ok()
+                .flatten();
+            let room = line.room.load(Ordering::Relaxed);
+            let (most, side) = match want {
+                Want::Video => (room, VIDEO_SIDE),
+                Want::Silent => (room, SHARP_SIDE),
+                _ => ((room * 3).max(SHARP_LEAST), SHARP_SIDE),
+            };
+            if room > 0
+                && let Some((number, jpeg)) = picture.take_if(|(_, jpeg)| jpeg.len() > most)
+            {
+                // Not on the thread that carries the voice.
+                let smaller = tokio::task::spawn_blocking(move || {
+                    highdive_desktop::capture::fit_jpeg(&jpeg, most, side).unwrap_or(jpeg)
+                });
+                picture = smaller.await.ok().map(|jpeg| (number, jpeg));
+            }
+            let _ = notes.send(Note::Picture(picture, want, ticket));
         });
     }
 
@@ -914,6 +955,7 @@ impl State {
             && self.screen
             && self.link.pictures
             && !self.looking
+            && !self.link.line.busy.load(Ordering::Relaxed)
             && self.looked.is_none_or(|at| at.elapsed() >= FRAME)
         {
             self.looking = true;
