@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-29
+
 - Highdive's instructions to the AI no longer contradict each other, such as finishing in few replies against finishing everything, and several error messages now say what to do next. After a pause because nothing changed, "continue" tells the AI to try a different way.
 - A live conversation that loses its connection comes back. It tries for longer, and if the old conversation cannot be joined again, it goes on in a new one that is told what was said before. Until then the bar says that it is connecting, and whether your internet is too slow.
 - The live model's words are now on the screen, and **Read replies aloud** also turns its voice off, so it can answer in text only.
@@ -162,7 +164,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/marwanvx/highdive/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/marwanvx/highdive/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/marwanvx/highdive/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/marwanvx/highdive/compare/v0.2.2...v0.2.3
