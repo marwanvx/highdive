@@ -64,7 +64,7 @@ After input, frames are watched for up to 500 ms, ending early once the window h
 
 ### Limits
 
-There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 200 actions (planning, notes and ending are free) and 200 model turns (with Codex, 401 tool calls). A new request resets both.
+There is no small action budget, because long tasks are legitimate. [Progress](../../crates/agent/src/run/progress.rs) pauses a task after 8 model turns that change no view and say nothing new, or when the same acting calls arrive 4 times with no visible change. The safety ceiling is 1000 actions (planning, notes and ending are free) and 1000 model turns (with Codex, 2001 tool calls). A new request resets both.
 
 ### The conversation
 
