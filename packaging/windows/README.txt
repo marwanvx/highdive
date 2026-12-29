@@ -1,11 +1,10 @@
-Highdive @VERSION@ for Windows: preview
-====================================
+Highdive @VERSION@ for Windows
+==============================
 
 Highdive is a desktop assistant. You type or say what you want, and it does it with your mouse
 and keyboard, using an AI provider that you choose.
 
-PREVIEW. It has been used far less on Windows than on Linux. Do not use it for anything that
-matters, and watch it while it works.
+Watch it while it works: an AI can make mistakes.
 
 Needs: Windows 10 (version 2004 or newer) or Windows 11, on a 64-bit Intel or AMD processor.
 It needs no administrator rights.
