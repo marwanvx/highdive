@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-30
+
 - Setup is shorter: one step on Windows and X11, two on GNOME Wayland. It shows the four most used AI providers first, **Get a key** opens the page where you make the key, and **Try it now** runs a first task. Voice moved out of the guide; it is in Settings.
 - On GNOME Wayland, Highdive opens by itself after the log-out its extension needs, and the guide goes on where it was.
 - New AI provider: Databricks. Paste your workspace's address and a token. Not yet tried with a real workspace.
@@ -181,7 +183,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/marwanvx/highdive/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/marwanvx/highdive/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/marwanvx/highdive/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/marwanvx/highdive/compare/v0.2.3...v0.2.4
