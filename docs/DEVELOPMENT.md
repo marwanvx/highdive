@@ -100,7 +100,7 @@ The [Windows workflow](../.github/workflows/windows.yml) runs on Windows Server 
 
 - **Windows**: Clippy and `cargo test` without the bar, a run with German formats, the core, agent and CLI tests again as a standard user with a Unicode name ([windows-standard-user.ps1](../.github/windows-standard-user.ps1), which creates and removes a local account: CI only).
 - **Desktop**: capture, input, key watch, UI Automation and whole-task tests on the runner's own desktop, set to 1920x1080.
-- **Bar (Qt)**: builds the bar and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifact. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
+- **Bar**, on two machines (`looks` and `use`): builds the bar and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifacts. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
 
 While fixing one Windows test, put only its commands in [try.ps1](../.github/try.ps1) and push a `try/windows-*` branch: [windows-try.yml](../.github/workflows/windows-try.yml) runs just that.
 

@@ -14,7 +14,11 @@ use highdive_desktop::{
     capture::{Frame, filter::Rect},
 };
 use serde_json::Value;
-use std::{io, process::Command, time::Instant};
+use std::{
+    io,
+    process::Command,
+    time::{Duration, Instant},
+};
 use support::{TestWindow, desktop, testwin, wait_until};
 use windows::Win32::{
     Foundation::{HWND, POINT},
@@ -461,9 +465,17 @@ async fn buttons_wheels_and_drags_arrive_as_sent() {
     desktop.focus(window.id()).await.unwrap();
 
     // The wheel goes to the window Windows last saw the pointer over. The product's injector makes sure
-    // of that with a movement of its own; this layer below it does not.
+    // of that with a movement of its own; this layer below it does not, and a single movement right after
+    // a window came forward now and then reaches nobody.
     let since = window.mark();
-    move_to(&mut desktop, window.center("list")).await;
+    let (x, y) = window.center("list");
+    for aside in (0..100).map(|n| f64::from(n % 2)) {
+        move_to(&mut desktop, (x + aside, y)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if window.events(since).iter().any(mouse("list", "move")) {
+            break;
+        }
+    }
     window.wait(since, "the pointer over the list", mouse("list", "move"));
     let since = window.mark();
     send(&mut desktop, InputEvent::Scroll { dx: 0, dy: 3 }).await;

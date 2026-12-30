@@ -158,10 +158,15 @@ jobs:
           key: ${{ steps.cargo.outputs.key }}
           hit: ${{ steps.cargo.outputs.hit }}
 
+  # One screen again, so two machines take half each.
   bar:
-    name: Bar (Qt)
+    name: Bar (${{ matrix.part }})
     runs-on: windows-2025
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [looks, use]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -194,17 +199,19 @@ jobs:
       - name: Drive the bar on the desktop
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 20
-        run: ./crates/ui/tests/windows/screen.ps1 -Shots shots
+        run: ./crates/ui/tests/windows/screen.ps1 -Shots shots -Part ${{ matrix.part }}
 
       - name: Keep the screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-bar
+          name: windows-bar (${{ matrix.part }})
           path: shots
           retention-days: 14
 
+      # Both halves build the same.
       - uses: ./.github/actions/cargo-cache/save
+        if: matrix.part == 'looks'
         with:
           key: ${{ steps.cargo.outputs.key }}
           hit: ${{ steps.cargo.outputs.hit }}
