@@ -106,26 +106,13 @@ fn events(s: &Shared) -> Vec<InputEvent> {
 }
 
 #[test]
-fn scanner_finds_the_end_of_an_object_split_anywhere() {
+fn a_call_is_whole_only_once_its_object_is_closed() {
     let text = r#"{"text":"a } \" { b","n":{"k":[1,2]}}"#;
-    for step in 1..=text.len() {
-        let mut scan = Scanner::default();
-        let pieces: Vec<_> = text
-            .as_bytes()
-            .chunks(step)
-            .map(|c| std::str::from_utf8(c).unwrap())
-            .collect();
-        let closed: Vec<_> = pieces.iter().map(|p| scan.push(p)).collect();
-        assert!(
-            closed[..closed.len() - 1].iter().all(|c| !c),
-            "step {step} closed early"
-        );
-        assert!(closed[closed.len() - 1], "step {step}");
+    for end in 0..text.len() {
+        assert!(!whole(&text[..end]), "{}", &text[..end]);
     }
-    let mut scan = Scanner::default();
-    assert!(scan.push("  {} \n"));
-    assert_eq!(scan.depth, 0);
-    assert!(scan.push("x"), "closed stays closed");
+    assert!(whole(text));
+    assert!(whole("  {} \nx"));
 }
 
 #[test]
