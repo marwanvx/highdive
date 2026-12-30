@@ -1,7 +1,8 @@
 name: Release
 
 # A tag v<version> publishes the packages that packages.yml built and tried from exactly these files, in the pull
-# request that set the version. Nothing is built again.
+# request that set the version. Nothing is built again. It is a pre-release until people have used it: see
+# "Releases" in docs/DEVELOPMENT.md.
 on:
   push:
     tags: ["v*"]
@@ -68,4 +69,4 @@ jobs:
           for file in download/*.deb download/*.exe; do
             cp "$file" "$(sed "s/[_-]$version//" <<< "$file")"
           done
-          gh release create "$GITHUB_REF_NAME" download/* --verify-tag --title "Highdive $version" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" download/* --verify-tag --title "Highdive $version" --notes-file notes.md --prerelease

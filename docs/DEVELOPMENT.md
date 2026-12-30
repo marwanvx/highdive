@@ -128,6 +128,16 @@ A failed desktop test keeps a screenshot in CI; `HIGHDIVE_TYPING_RUNS=30` repeat
 
 Run `node crates/core/src/providers/update.mjs` for the current models and prices and read its diff, above all the addresses it prints: people's keys go there. Set the version in the workspace [Cargo.toml](../Cargo.toml) and the app metadata, and move the `[Unreleased]` lines of the [changelog](../CHANGELOG.md) under it. That pull request builds and tries the packages. After merging it, push the tag `v<version>`: [release.yml](../.github/workflows/release.yml) publishes those same packages with the changelog lines and SHA-256 files, without building again. It refuses when no successful run had exactly the tagged files; then run Packages by hand on that commit.
 
+A tag publishes a **pre-release**. The updater and the README's download links skip it, so only people who fetch it from the [releases page](https://github.com/marwanvx/highdive/releases) get it. Use it for at least 24 hours on Linux and on Windows: install it over the public version, do a real task, talk to it, change a setting, and try everything the changelog names. Then make the same files public:
+
+```sh
+gh release edit v<version> --prerelease=false --latest
+```
+
+- A serious bug found in that time is fixed in a new version, which is a pre-release for 24 hours again. The one with the bug never becomes public.
+- Say in the release notes what nobody tried, such as a system or a provider.
+- Only a crash, lost data, a security problem or something important that used to work skips the 24 hours, and then the version holds that fix alone: branch from the public version's tag.
+
 ## The Windows package
 
 [windows-package.yml](../.github/workflows/windows-package.yml) is the Windows part of packages.yml and also runs on demand. [package.ps1](../packaging/windows/package.ps1) makes one release build and from it the [installer](../packaging/windows/installer.iss), with Qt, the Visual C++ runtime, licences and a SHA-256 file, and fails if an imported DLL is missing or a program holds a path of the building machine. The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) 6, which the `windows-2025` runner image includes and whose [licence](https://jrsoftware.org/files/is/license.txt) permits this use. A second job tries it on a machine that did not build it, as a new standard user and from a Unicode path: install, start, upgrade over a running copy and removal. A third installs and starts it on Windows 11 for ARM. Those scripts change accounts and Defender settings, so run them only on a throwaway machine. A person with a Windows PC follows [WINDOWS-CHECK.md](WINDOWS-CHECK.md).
