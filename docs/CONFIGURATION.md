@@ -35,6 +35,7 @@ What a daily limit covers:
 | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` | OpenAI Responses |
 | `anthropic` | `claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `gemini` | `gemini-helium` | `GEMINI_API_KEY` | Gemini |
+| `google-cloud` | `gemini-helium` | `GOOGLE_API_KEY` | Gemini, `aiplatform.googleapis.com` |
 | `openrouter` | pick one | `OPENROUTER_API_KEY` | Chat completions, `openrouter.ai` |
 | `vercel` | pick one | `AI_GATEWAY_API_KEY` | Chat completions, `ai-gateway.vercel.sh` |
 | `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` | Chat completions, `api.deepseek.com` |
@@ -47,6 +48,7 @@ What a daily limit covers:
 - The model must accept pictures and use tools. The model list leaves out those a provider says cannot, says how many and why, and says when a provider does not tell. You can type the id of one that is not listed.
 - "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
 - A key saved in Settings goes only to the provider it was saved for, and a key for your own server only to that server (scheme, host and port). A key in a variable is not tied to an address: it goes to whatever `base_url` says.
+- Google Cloud takes an [API key of its Gemini platform](https://docs.cloud.google.com/gemini/platform/models/start/express-mode), and Google chooses the region. It does not list its models to a key, so Highdive offers the ones it has prices for. It has not been tried with a real account.
 - For Databricks, paste your workspace's address and a [personal access token](https://docs.databricks.com/aws/en/dev-tools/auth/pat). Choose a Claude or Gemini model: Databricks lets its [newer GPT models](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models) use tools only through another API, which Highdive does not speak to it. It has not been tried with a real workspace.
 - [OpenCode describes Go](https://opencode.ai/v2/docs/console/go/) as made for coding agents and monitors its use. Check that your use is allowed before choosing it.
 

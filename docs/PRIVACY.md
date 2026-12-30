@@ -71,6 +71,7 @@ Each service has its own terms. Check them for your account before sharing.
 | [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Highdive sets `store=false` on each request. That does not govern all provider logs; check your project's data controls. |
 | [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | The API retention terms and any agreement for your organization. |
 | [Gemini API](https://ai.google.dev/gemini-api/terms) | The data-use terms for your account tier and region. |
+| [Google Cloud](https://cloud.google.com/terms/service-terms) | Your Google Cloud agreement. Google chooses the region that serves a request. |
 | [OpenRouter](https://openrouter.ai/docs/guides/privacy/data-collection) | Your logging settings, and the policy of the company that hosts the chosen model. |
 | [Vercel AI Gateway](https://vercel.com/docs/ai-gateway/capabilities/zdr) | The policy of the model's host. Zero data retention has [conditions](https://vercel.com/docs/ai-gateway/capabilities/zdr). |
 | [DeepSeek](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html) | Data is stored in China and may be used for training unless you opt out. |

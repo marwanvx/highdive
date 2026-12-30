@@ -161,6 +161,17 @@ fn models_with(
     if key.is_none() && provider.needs_key() {
         return Err(io::Error::other("save a key first"));
     }
+    // Google Cloud lists its models only to a login, not to an API key.
+    if provider.id == "google-cloud" {
+        let priced = crate::spend::PRICES.iter();
+        return Ok(Models {
+            ids: priced
+                .filter(|p| p.provider == provider.prices)
+                .map(|p| p.model.to_owned())
+                .collect(),
+            ..Models::default()
+        });
+    }
     let key = key.as_ref().map(Key::reveal);
     let header = |name, value: Option<String>| value.map(|v| (name, v)).into_iter().collect();
     let base = address(provider, consent);
@@ -965,7 +976,7 @@ impl Keyed {
                 Box::new(openai::Responses::new(&model, key, instructions))
             }
             (Protocol::Gemini, Some(key)) => {
-                Box::new(gemini::Generate::new(&model, key, instructions))
+                Box::new(gemini::Generate::new(&model, key, instructions, base))
             }
             (Protocol::Anthropic, key) => Box::new(anthropic::Messages::new(
                 &model,

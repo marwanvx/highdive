@@ -32,6 +32,42 @@ impl Chat {
     }
 }
 
+/// What goes back as it came: fields of the message, then fields of its calls by their position.
+fn kept(round: &mut Round) -> &mut [Value] {
+    if round.raw.is_empty() {
+        round.raw = vec![json!({}), json!({})];
+    }
+    &mut round.raw
+}
+
+fn append(to: &mut Value, text: &str) {
+    match to {
+        Value::String(kept) => kept.push_str(text),
+        _ => *to = text.into(),
+    }
+}
+
+/// A block of text arrives in pieces and must go back whole; encrypted blocks arrive whole.
+fn add_detail(details: &mut Vec<Value>, new: &Value) {
+    let text = match new["type"].as_str() {
+        Some("reasoning.text") => "text",
+        Some("reasoning.summary") => "summary",
+        _ => return details.push(new.clone()),
+    };
+    match details.last_mut() {
+        Some(last) if last["type"] == new["type"] && last["index"] == new["index"] => {
+            for (name, value) in new.as_object().into_iter().flatten() {
+                match value.as_str() {
+                    Some(piece) if name == text => append(&mut last[text], piece),
+                    _ if !value.is_null() => last[name] = value.clone(),
+                    _ => {}
+                }
+            }
+        }
+        _ => details.push(new.clone()),
+    }
+}
+
 impl Wire for Chat {
     fn matches_key(&self, key: Option<&Key>) -> bool {
         match (self.key.as_ref(), key) {
@@ -72,7 +108,17 @@ impl Wire for Chat {
                         message["tool_calls"] = m
                             .calls
                             .iter()
-                            .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args}}))
+                            .enumerate()
+                            .map(|(at, c)| {
+                                let mut call = json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args}});
+                                if let (Some(call), Some(extra)) = (
+                                    call.as_object_mut(),
+                                    m.raw.get(1).and_then(|all| all[at.to_string()].as_object()),
+                                ) {
+                                    call.extend(extra.clone());
+                                }
+                                call
+                            })
                             .collect();
                     }
                     // DeepSeek refuses a tool conversation in which a turn lacks its reasoning.
@@ -176,11 +222,17 @@ impl Wire for Chat {
             .iter()
             .find_map(|name| Some((*name, delta[*name].as_str()?)))
         {
-            if round.raw.is_empty() {
-                round.raw.push(json!({(name): ""}));
+            append(&mut kept(round)[0][name], text);
+        }
+        // The gateways carry the signatures of Gemini, Claude and OpenAI here, and Gemini refuses a
+        // tool conversation without them.
+        for detail in delta["reasoning_details"].as_array().into_iter().flatten() {
+            let details = &mut kept(round)[0]["reasoning_details"];
+            if details.is_null() {
+                *details = json!([]);
             }
-            if let Some(Value::String(kept)) = round.raw[0].get_mut(name) {
-                kept.push_str(text);
+            if let Some(details) = details.as_array_mut() {
+                add_detail(details, detail);
             }
         }
         for call in delta["tool_calls"].as_array().into_iter().flatten() {
@@ -207,6 +259,15 @@ impl Wire for Chat {
                     at
                 }
             };
+            // Whatever else a service puts on a call goes back with it: Google's own endpoint signs
+            // Gemini's calls in `extra_content` and answers 400 when that is missing.
+            for (name, value) in call.as_object().into_iter().flatten() {
+                if !matches!(name.as_str(), "index" | "id" | "type" | "function")
+                    && !value.is_null()
+                {
+                    kept(round)[1][at.to_string()][name] = value.clone();
+                }
+            }
             if let Some(args) = function["arguments"].as_str() {
                 round.args(at, args, emit)?;
             }

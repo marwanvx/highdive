@@ -1990,6 +1990,60 @@ async fn a_compatible_model_gets_its_own_thinking_back_in_every_later_request() 
 }
 
 #[tokio::test]
+async fn a_compatible_model_gets_its_signatures_back() {
+    let p = providers().pop().unwrap();
+    let chunk = |delta: Value| format!("data: {}\n\n", json!({"choices": [{"delta": delta}]}));
+    // Google's own endpoint: whole calls without an index, the first one signed, then "stop".
+    let call = |id: &str| json!({"id": id, "type": "function", "function": {"name": "move", "arguments": MOVE}});
+    let signature = json!({"google": {"thought_signature": "sig-a"}});
+    let mut signed = call("a");
+    signed["extra_content"] = signature.clone();
+    let google = chunk(json!({"tool_calls": [signed, call("b")]}));
+    // The gateways: text in pieces, the signature in a block of its own.
+    let text = |t: &str, signature: Value| {
+        chunk(json!({"reasoning_details": [
+            {"type": "reasoning.text", "text": t, "signature": signature, "index": 0},
+        ]}))
+    };
+    let sealed = json!({"type": "reasoning.encrypted", "data": "sig-b", "id": "c", "index": 0});
+    let gateway = [
+        text("Press", Value::Null),
+        text(" Save.", json!("sig-t")),
+        chunk(json!({"reasoning_details": [sealed]})),
+        chunk(json!({"tool_calls": [call("c")]})),
+    ]
+    .concat();
+    let end = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    let http = Replay::new([google + end, gateway + end, p.rounds[1].into()]);
+    let mut engine = keyed(&p, http.clone());
+    stream(&mut engine, Input::Request("save it".into()))
+        .await
+        .unwrap();
+    let results = vec![result("a", None), result("b", None)];
+    stream(&mut engine, Input::Results(results)).await.unwrap();
+    stream(&mut engine, Input::Results(vec![result("c", None)]))
+        .await
+        .unwrap();
+
+    let bodies = http.bodies();
+    let turns: Vec<&Value> = bodies[2]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .collect();
+    assert_eq!(turns[0]["tool_calls"][0]["extra_content"], signature);
+    assert!(turns[0]["tool_calls"][1].get("extra_content").is_none());
+    assert_eq!(
+        turns[1]["reasoning_details"],
+        json!([
+            {"type": "reasoning.text", "text": "Press Save.", "signature": "sig-t", "index": 0},
+            sealed,
+        ])
+    );
+}
+
+#[tokio::test]
 async fn broken_observations_never_start_another_provider_request() {
     for p in providers() {
         let http = Replay::new([p.rounds[0].into(), p.rounds[1].into()]);
@@ -2769,6 +2823,33 @@ fn a_model_that_cannot_work_is_named_as_such() {
 }
 
 /// People paste the address their browser shows. The key still goes only to that host.
+#[test]
+fn google_cloud_takes_an_api_key_at_its_own_address() {
+    let consent = ProviderConsent {
+        engine: "google-cloud".into(),
+        model: None,
+        base_url: None,
+    };
+    let models = super::models_with(
+        &consent,
+        || Ok(Some(consent.clone())),
+        |_, _| Key::new(SECRET),
+        |_, _| panic!("an API key cannot list its models"),
+    )
+    .unwrap();
+    assert!(models.ids.iter().any(|id| id == "gemini-4-hydrogen"));
+    let engine =
+        Keyed::with_transport(&consent, Key::new(SECRET), "Use it.", Replay::new([])).unwrap();
+    assert!(engine.grid);
+    let state = engine.state.lock().unwrap();
+    let request = state.wire.request(&[], &[], Thinking::High);
+    assert_eq!(
+        request.url,
+        "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse"
+    );
+    assert_eq!(request.headers, [("x-goog-api-key", SECRET.to_owned())]);
+}
+
 #[test]
 fn a_databricks_workspace_is_asked_at_its_gateway_whatever_was_pasted() {
     for pasted in [

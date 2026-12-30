@@ -6,7 +6,6 @@ use highdive_core::{Thinking, providers};
 use serde_json::{Value, json};
 use std::io;
 
-const BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models/";
 /// Older Gemini models send calls without an id; this prefix marks the ones we made up.
 const MADE_UP: &str = "gemini-call-";
 
@@ -14,14 +13,16 @@ pub(super) struct Generate {
     model: String,
     key: Key,
     instructions: String,
+    base: String,
 }
 
 impl Generate {
-    pub fn new(model: &str, key: Key, instructions: &str) -> Self {
+    pub fn new(model: &str, key: Key, instructions: &str, base: &str) -> Self {
         Self {
             model: model.into(),
             key,
             instructions: instructions.into(),
+            base: base.into(),
         }
     }
 }
@@ -92,7 +93,10 @@ impl Wire for Generate {
             .map(|t| json!({"name": t.name, "description": t.description, "parametersJsonSchema": t.schema}))
             .collect();
         let mut request = Request {
-            url: format!("{BASE}{}:streamGenerateContent?alt=sse", self.model),
+            url: format!(
+                "{}/models/{}:streamGenerateContent?alt=sse",
+                self.base, self.model
+            ),
             headers: vec![("x-goog-api-key", self.key.reveal().into())],
             body: json!({
                 "systemInstruction": {"parts": [{"text": self.instructions}]},
