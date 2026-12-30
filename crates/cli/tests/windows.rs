@@ -364,15 +364,33 @@ fn a_double_click_leaves_no_console_window_behind() {
     let _screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
     let home = home();
     let folder = installed(&home);
-    // The machine that runs this may have consoles of its own on screen.
-    let before = consoles();
+    // The machine opens consoles of its own: one of ours is titled with the program it was made for.
+    let ours = || -> Vec<String> {
+        let titles = consoles().into_iter().map(title);
+        titles
+            .filter(|title| title.contains("Highdive Zoë"))
+            .collect()
+    };
+    let system = std::env::var("SystemRoot").unwrap();
+    let ping = folder.join("ping.exe");
+    std::fs::copy(format!(r"{system}\System32\ping.exe"), &ping).unwrap();
+    let mut control = Command::new(ping)
+        .args(["-n", "3", "127.0.0.1"])
+        .creation_flags(CREATE_NEW_CONSOLE.0)
+        .spawn()
+        .unwrap();
+    until("a console that does stay is not seen", || {
+        !ours().is_empty()
+    });
+    control.wait().unwrap();
+    until("the control's console stayed", || ours().is_empty());
     let mut started = installed_command(&home, &folder)
         .creation_flags(CREATE_NEW_CONSOLE.0)
         .spawn()
         .unwrap();
     assert!(started.wait().unwrap().success());
     std::thread::sleep(std::time::Duration::from_secs(3));
-    let left: Vec<String> = consoles().difference(&before).map(|&w| title(w)).collect();
+    let left = ours();
     // It runs on: its own daemon answers.
     let stopped = run(&home, &["stop"]);
     end(&folder, "highdive.exe", "");

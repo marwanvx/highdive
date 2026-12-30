@@ -6,9 +6,9 @@ on:
   push:
     branches: [main]
     # The pull request has tested this code. Run again only to save a build cache that others can use.
-    paths: [rust-toolchain.toml, Cargo.lock, crates/voice/Cargo.toml, "crates/voice/**/*.sha256", .github/workflows/windows-voice.yml]
+    paths: [rust-toolchain.toml, Cargo.lock, crates/voice/Cargo.toml, "crates/voice/**/*.sha256", .github/workflows/windows-voice.yml, .github/actions/**]
   pull_request:
-    paths: ["crates/voice/**", ".github/workflows/windows-voice.yml"]
+    paths: ["crates/voice/**", ".github/workflows/windows-voice.yml", ".github/actions/**"]
   workflow_dispatch:
 
 permissions:
@@ -39,17 +39,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache Cargo downloads, build output and speech engines
+      - name: Restore Cargo downloads and build output
         id: cargo
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-            ${{ matrix.home }}
-          key: voice-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/voice/**/*.sha256', 'crates/voice/Cargo.toml') }}
-          restore-keys: voice-${{ runner.os }}-
+          name: voice
+          files: ${{ hashFiles('crates/voice/**/*.sha256') }}
+          also: ${{ matrix.home }}
 
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libclang-dev
@@ -90,13 +86,8 @@ jobs:
           Set-ItemProperty $store Value Deny
           cargo test --locked -p highdive-voice a_blocked_microphone_is_named -- --ignored --nocapture
 
-      # Only main saves, as in ci.yml.
-      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache/save
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-            ${{ matrix.home }}
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          key: ${{ steps.cargo.outputs.key }}
+          hit: ${{ steps.cargo.outputs.hit }}
+          also: ${{ matrix.home }}

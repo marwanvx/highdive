@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     # Saves a build cache that every pull request can use; without it each one starts from nothing.
-    paths: [rust-toolchain.toml, Cargo.lock, "**/Cargo.toml", packaging/**/package.*]
+    paths: [rust-toolchain.toml, Cargo.lock, "**/Cargo.toml", packaging/**/package.*, .github/actions/**]
   pull_request:
     paths:
       - packaging/**
@@ -18,6 +18,7 @@ on:
       - .github/workflows/packages.yml
       - .github/workflows/windows-package.yml
       - .github/windows-package-*.ps1
+      - .github/actions/**
 
 permissions:
   contents: read
@@ -56,16 +57,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - id: cargo
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Cargo downloads and build output
+        id: cargo
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: linux-${{ matrix.arch }}-package-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', 'packaging/linux/package.sh') }}
-          restore-keys: linux-${{ matrix.arch }}-package-
+          name: package
+          files: ${{ hashFiles('packaging/linux/package.sh') }}
 
       - run: rm -rf target/package && packaging/linux/package.sh
 
@@ -76,16 +73,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # Only main saves, as in ci.yml.
-      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache/save
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          key: ${{ steps.cargo.outputs.key }}
+          hit: ${{ steps.cargo.outputs.hit }}
 
   try-linux:
     name: Try on Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.arch }}

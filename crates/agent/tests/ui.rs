@@ -3626,132 +3626,161 @@ fn the_wheel_moves_the_settings_as_far_as_it_was_turned() {
 }
 
 /// Every page as PNGs under `HIGHDIVE_SHOTS`, and each one drawn whatever the size.
-#[test]
-#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn every_settings_page_is_drawn() {
+fn settings_pages(name: &'static str, scale: &'static str, text: &'static str, narrow: bool) {
     // The provider's own model, which has thinking levels to choose from.
     const FULL: &str =
         "engine = \"openai\"\nvoice_model = \"medium\"\ndaily_spend_cap_cents = 500\n";
-    const LONG: &str = "engine = \"openai\"\nmodel = \"meta-llama/llama-4-maverick-17b-128e-instruct-preview-2026-extended\"\n";
-    let looks = [
-        ("100", FULL, "1", "1.0", false, true),
-        ("150", FULL, "1.5", "1.0", false, true),
-        ("large-text", FULL, "1", "1.5", false, true),
-        ("narrow", FULL, "1", "1.0", true, true),
-        ("narrow-large-text", FULL, "1", "1.5", true, true),
-        ("no-provider", "", "1", "1.0", false, false),
-        ("long-model", LONG, "1", "1.0", false, false),
-        (
-            "no-key",
-            "engine = \"anthropic\"\n",
-            "1",
-            "1.0",
-            false,
-            false,
-        ),
-        (
-            "databricks",
-            "engine = \"databricks\"\n",
-            "1",
-            "1.0",
-            false,
-            false,
-        ),
-    ];
-    for (name, config, scale, text, narrow, every) in looks {
-        let it = Look {
+    draw_settings(
+        Look {
             name,
-            config,
+            config: FULL,
             scale,
             text,
             narrow,
-        };
-        let (_dir, mut ui) = look(&it);
-        let (c, root, _, _) = connect();
-        let page = open_settings(&mut ui, &c, root);
-        if it.narrow {
-            c.configure_window(page, &ConfigureWindowAux::new().width(400))
-                .unwrap();
-            c.flush().unwrap();
-        }
-        pause(1500);
-        let shot = |what: &str| shoot_page(&c, root, page, &format!("{}-{what}", it.name));
-        let keys = |keys: &[u32]| {
-            type_keys(&c, keys);
-            pause(600);
-        };
-        shot("home");
-        shift_tab(&c);
+        },
+        true,
+    );
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn every_settings_page_is_drawn() {
+    settings_pages("100", "1", "1.0", false);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn every_settings_page_is_drawn_at_150_percent() {
+    settings_pages("150", "1.5", "1.0", false);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn every_settings_page_is_drawn_with_large_text() {
+    settings_pages("large-text", "1", "1.5", false);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn every_settings_page_is_drawn_narrow() {
+    settings_pages("narrow", "1", "1.0", true);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn every_settings_page_is_drawn_narrow_with_large_text() {
+    settings_pages("narrow-large-text", "1", "1.5", true);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn settings_are_drawn_for_each_kind_of_provider() {
+    const LONG: &str = "engine = \"openai\"\nmodel = \"meta-llama/llama-4-maverick-17b-128e-instruct-preview-2026-extended\"\n";
+    for (name, config) in [
+        ("no-provider", ""),
+        ("long-model", LONG),
+        ("no-key", "engine = \"anthropic\"\n"),
+        ("databricks", "engine = \"databricks\"\n"),
+    ] {
+        draw_settings(
+            Look {
+                name,
+                config,
+                scale: "1",
+                text: "1.0",
+                narrow: false,
+            },
+            false,
+        );
+    }
+}
+
+fn draw_settings(it: Look, every: bool) {
+    let (_dir, mut ui) = look(&it);
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    if it.narrow {
+        c.configure_window(page, &ConfigureWindowAux::new().width(400))
+            .unwrap();
+        c.flush().unwrap();
+    }
+    pause(1500);
+    let shot = |what: &str| shoot_page(&c, root, page, &format!("{}-{what}", it.name));
+    let keys = |keys: &[u32]| {
+        type_keys(&c, keys);
         pause(600);
-        shot("home-bottom");
-        // Closed and opened again, it is at the top with nothing focused.
-        keys(&[ESCAPE]);
-        closed(&c, root);
-        let reopen = |ui: &mut Ui| {
-            open_settings(ui, &c, root);
-            pause(900);
-        };
-        reopen(&mut ui);
-        if !every {
-            // Model, then the provider's page.
-            keys(&[TAB, RETURN]);
-            shot("model");
-            if !it.config.is_empty() {
-                keys(&[ESCAPE, TAB, RETURN]);
-                shot("provider");
-            }
-            continue;
+    };
+    shot("home");
+    shift_tab(&c);
+    pause(600);
+    shot("home-bottom");
+    // Closed and opened again, it is at the top with nothing focused.
+    keys(&[ESCAPE]);
+    closed(&c, root);
+    let reopen = |ui: &mut Ui| {
+        open_settings(ui, &c, root);
+        pause(900);
+    };
+    reopen(&mut ui);
+    if !every {
+        // Model, then the provider's page.
+        keys(&[TAB, RETURN]);
+        shot("model");
+        if !it.config.is_empty() {
+            keys(&[ESCAPE, TAB, RETURN]);
+            shot("provider");
         }
-        // Above the title there is only the page's own colour: the software renderer once left icons of
-        // rows scrolled out of the list there.
-        let bare_top = |what: &str| {
-            let g = geometry(&c, page);
-            let (_, _, w, h) = geometry(&c, root);
-            let pixels = screen(&c, root, w, h);
-            let stray = count_if(&pixels, w, (g.0, g.1, g.2, 14), |p| p != [0x07, 0x08, 0x0b]);
-            assert_eq!(
-                stray, 0,
-                "{}-{what}: something is drawn above the title",
-                it.name
-            );
-        };
-        let rows = [
-            "model",
-            "provider",
-            "voice",
-            "reply-text",
-            "shortcuts",
-            "pointer",
-            "permissions",
-            "instructions",
-            "memory",
-        ];
-        for row in rows {
+        return;
+    }
+    // Above the title there is only the page's own colour: the software renderer once left icons of
+    // rows scrolled out of the list there.
+    let bare_top = |what: &str| {
+        let g = geometry(&c, page);
+        let (_, _, w, h) = geometry(&c, root);
+        let pixels = screen(&c, root, w, h);
+        let stray = count_if(&pixels, w, (g.0, g.1, g.2, 14), |p| p != [0x07, 0x08, 0x0b]);
+        assert_eq!(
+            stray, 0,
+            "{}-{what}: something is drawn above the title",
+            it.name
+        );
+    };
+    let rows = [
+        "model",
+        "provider",
+        "voice",
+        "reply-text",
+        "shortcuts",
+        "pointer",
+        "permissions",
+        "instructions",
+        "memory",
+    ];
+    for row in rows {
+        keys(&[TAB, RETURN]);
+        shot(row);
+        bare_top(row);
+        if row == "provider" {
             keys(&[TAB, RETURN]);
-            shot(row);
-            bare_top(row);
-            if row == "provider" {
-                keys(&[TAB, RETURN]);
-                shot("choose-a-provider");
-                keys(&[ESCAPE]);
-            }
-            if row == "voice" {
-                shift_tab(&c);
-                pause(600);
-                shot("voice-bottom");
-                keys(&[RETURN]);
-                shot("spoken-language");
-                keys(&[ESCAPE]);
-                // Back on the row of the language: how well it hears is above the key and the switch.
-                for _ in 0..3 {
-                    shift_tab(&c);
-                }
-                keys(&[RETURN]);
-                shot("how-well");
-                keys(&[ESCAPE]);
-            }
+            shot("choose-a-provider");
             keys(&[ESCAPE]);
         }
+        if row == "voice" {
+            shift_tab(&c);
+            pause(600);
+            shot("voice-bottom");
+            keys(&[RETURN]);
+            shot("spoken-language");
+            keys(&[ESCAPE]);
+            // Back on the row of the language: how well it hears is above the key and the switch.
+            for _ in 0..3 {
+                shift_tab(&c);
+            }
+            keys(&[RETURN]);
+            shot("how-well");
+            keys(&[ESCAPE]);
+        }
+        keys(&[ESCAPE]);
     }
 }
 

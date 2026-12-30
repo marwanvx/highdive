@@ -76,18 +76,19 @@ isolated() {
 
 ## X11 suites (run by CI)
 
-Each line is one suite. The `ui` tests need the bar binary built first.
+The first line builds for all the suites. Name the whole workspace in each one: with `-p`, Cargo picks other features and builds again.
 
 ```sh
-isolated cargo test --locked -p highdive-desktop --test x11 -- --ignored
-isolated cargo test --locked -p highdive-desktop --lib filter::x11 -- --ignored   # one test needs GTK 4
-isolated cargo test --locked -p highdive-agent --test x11 -- --ignored
-isolated cargo test --locked -p highdive-agent --test live -- --ignored --test-threads=1   # both tests use one window title
-isolated cargo test --locked -p highdive-agent --lib suite::wm -- --ignored
-cargo run --locked -p highdive-cli -- bench --apps --engine fake --strict   # makes its own sessions
-cargo build --locked -p highdive-ui
-isolated cargo test --locked -p highdive-agent --test ui -- --ignored
+cargo build --locked --workspace --bins --tests
+isolated cargo test --locked --workspace --test x11 -- --ignored
+isolated cargo test --locked --workspace --lib filter::x11 -- --ignored   # one test needs GTK 4
+isolated cargo test --locked --workspace --lib suite::wm -- --ignored
+isolated cargo test --locked --workspace --test live -- --ignored --test-threads=1   # both tests use one window title
+target/debug/highdive bench --apps --engine fake --strict   # makes its own sessions
+isolated crates/agent/tests/ui.sh   # the bar and Settings
 ```
+
+[ui.sh](../crates/agent/tests/ui.sh) runs one test on each of several private screens at once, as many as the machine has processors. `isolated env SCREENS=7` sets another number, and an argument picks tests by name.
 
 `HIGHDIVE_SHOTS=/absolute/folder` makes the `ui` tests save screenshots of the bar (add it after `isolated env`). If generated Qt bridge code is stale after a bridge change, run `cargo clean -p highdive-ui`.
 
@@ -243,8 +244,10 @@ A running daemon is reused even after you rebuild. Quit the bar and its daemon b
 CI checks the stage times against [budgets.rs](../crates/bench/src/budgets.rs); a median more than 20% over fails:
 
 ```sh
-cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
+cargo test --locked --lib replay_latency_budget -- --ignored --nocapture
 ```
+
+The tests of Stop only hold it to its budget with `HIGHDIVE_TEST_BUDGETS=1`, which CI sets where nothing runs beside them.
 
 ## What CI covers
 
@@ -252,7 +255,7 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, whisper.cpp transcription of a file). Not a packaged install, microphone or desktop test.
 
-Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the build setup changed, to save a build cache for later pull requests. Only `main` saves caches.
+Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the build setup changed, to save a build cache for later pull requests. Only `main` saves caches, without Highdive's own crates and under a name that a new version does not change ([cargo-cache](../.github/actions/cargo-cache/action.yml)): GitHub keeps 10 GB and drops the oldest.
 
 A pull request that changes only `docs/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 

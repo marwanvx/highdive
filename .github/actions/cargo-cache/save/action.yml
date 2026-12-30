@@ -1,0 +1,35 @@
+name: Save the Cargo cache
+description: Saves what cargo-cache restores, on main only. A pull request's copy helps no other one and takes the room of shared ones.
+
+inputs:
+  key:
+    description: The key output of cargo-cache.
+    required: true
+  hit:
+    description: The hit output of cargo-cache.
+    required: true
+  also:
+    description: The same as for cargo-cache.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Our own crates are built again after every checkout, so a copy of them only takes room and time.
+    - if: github.ref == 'refs/heads/main' && inputs.hit != 'true'
+      shell: bash
+      run: |
+        cargo clean --workspace
+        cargo clean --workspace --release
+        rm -rf target/package target/*/incremental
+
+    - if: github.ref == 'refs/heads/main' && inputs.hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git
+          target
+          ${{ inputs.also }}
+        key: ${{ inputs.key }}

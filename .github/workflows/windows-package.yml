@@ -23,17 +23,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache Cargo downloads and build output
+      - name: Restore Cargo downloads and build output
         id: cargo
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-package-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', 'packaging/windows/package.ps1') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-package-
+          name: package
+          files: ${{ hashFiles('packaging/windows/package.ps1') }}
 
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
@@ -59,16 +54,10 @@ jobs:
         shell: pwsh
         run: ./.github/windows-package-cpu.ps1
 
-      # Only main saves, as in ci.yml.
-      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache/save
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          key: ${{ steps.cargo.outputs.key }}
+          hit: ${{ steps.cargo.outputs.hit }}
 
   try:
     name: Try it on a fresh machine

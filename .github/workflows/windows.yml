@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     # The pull request has tested this code. Run again only to save a build cache that others can use.
-    paths: [rust-toolchain.toml, Cargo.lock, "**/Cargo.toml", .github/workflows/windows.yml]
+    paths: [rust-toolchain.toml, Cargo.lock, "**/Cargo.toml", .github/workflows/windows.yml, .github/actions/**]
 
 permissions:
   contents: read
@@ -33,15 +33,9 @@ jobs:
 
       - name: Restore Cargo downloads and build output
         id: cargo
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          name: windows
 
       # One command per step: PowerShell reports only the last one's exit code.
       # The bar needs Qt: it has its own job below, so this one stays fast.
@@ -68,16 +62,10 @@ jobs:
         shell: pwsh
         run: ./.github/windows-standard-user.ps1
 
-      # Only main saves, as in ci.yml.
-      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache/save
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          key: ${{ steps.cargo.outputs.key }}
+          hit: ${{ steps.cargo.outputs.hit }}
 
   # The tests share one screen, so they cannot run beside each other on one machine: two machines take half each.
   desktop:
@@ -95,15 +83,9 @@ jobs:
 
       - name: Restore Cargo downloads and build output
         id: cargo
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          name: desktop
 
       # The tests below move the pointer and type: only ever on a throwaway machine like this one.
       - name: Prepare the desktop
@@ -169,16 +151,12 @@ jobs:
           path: ${{ runner.temp }}\shots
           if-no-files-found: ignore
 
-      # Only main saves, as in ci.yml. Both halves build the same.
-      - if: github.ref == 'refs/heads/main' && matrix.part == 'screen and input' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Both halves build the same.
+      - uses: ./.github/actions/cargo-cache/save
+        if: matrix.part == 'screen and input'
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          key: ${{ steps.cargo.outputs.key }}
+          hit: ${{ steps.cargo.outputs.hit }}
 
   bar:
     name: Bar (Qt)
@@ -191,15 +169,9 @@ jobs:
 
       - name: Restore Cargo downloads and build output
         id: cargo
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          name: bar
 
       # Linux CI builds with 6.4, whose headers current MSVC rejects (stdext): the long-term release
       # that builds, from Qt's public mirrors.
@@ -232,16 +204,10 @@ jobs:
           path: shots
           retention-days: 14
 
-      # Only main saves, as in ci.yml.
-      - if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/cargo-cache/save
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
+          key: ${{ steps.cargo.outputs.key }}
+          hit: ${{ steps.cargo.outputs.hit }}
 
   # Beside the bar job, not before it: each builds the Qt bridge in its own way.
   lint-bar:
@@ -254,15 +220,10 @@ jobs:
           persist-credentials: false
 
       - name: Restore Cargo downloads and build output
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-bar-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.github/workflows/windows.yml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-bar-
+          name: bar
 
       # Linux CI builds with 6.4, whose headers current MSVC rejects (stdext): the long-term release
       # that builds, from Qt's public mirrors.
