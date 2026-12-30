@@ -728,7 +728,7 @@ fn settings_value(
                 "key_page": p.key_page,
                 "mark": providers::mark(p.icon),
                 // Whether the daily limit can count what it charges.
-                "counted": !p.prices.is_empty() || p.reports_cost,
+                "counted": p.priced() || p.reports_cost,
             })
         })
         .collect();
@@ -1719,7 +1719,7 @@ mod tests {
         ] {
             assert_eq!(levels(engine, model), "[]", "{engine} {model}");
         }
-        let two = providers::thinking("deepseek", "any");
+        let two = providers::thinking("deepseek", "deepseek-flash");
         assert_eq!(Thinking::Low.among(two), Some(Thinking::Low));
         assert_eq!(Thinking::Medium.among(two), Some(Thinking::High));
         assert_eq!(Thinking::High.among(&[]), None);

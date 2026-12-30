@@ -4,7 +4,7 @@ import QtQuick
 // One out of many: a list with the chosen one ticked, and a search above it once it is long.
 Column {
     id: list
-    // [{id, label, detail, audio}]
+    // [{id, label, detail, audio, badged, mark}]
     property var options: []
     property string value
     property string label
@@ -21,13 +21,17 @@ Column {
     readonly property var entries: {
         const want = typed.toLowerCase()
         const found = options.filter(o => want === "" || [o.id, o.label, o.detail || ""].some(t => String(t).toLowerCase().includes(want)))
-        return unlisted ? found.concat([{ id: typed, label: qsTr("Use “%1”").arg(typed) }]) : found
+        // Return takes the first, so a name that starts like this goes before one that only mentions it.
+        const starts = o => String(o.label).toLowerCase().startsWith(want)
+        const sorted = found.filter(starts).concat(found.filter(o => !starts(o)))
+        return unlisted ? sorted.concat([{ id: typed, label: qsTr("Use “%1”").arg(typed) }]) : sorted
     }
     function choose(id) {
         search.text = ""
-        if (id !== value) picked(id)
+        picked(id)
     }
     function clear() { search.text = "" }
+    function find() { search.edit() }
 
     width: parent ? parent.width : 320
     padding: 6
@@ -65,6 +69,7 @@ Column {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
+        Wheel { area: view }
         model: list.entries
         currentIndex: -1
         activeFocusOnTab: count > 0
@@ -97,11 +102,18 @@ Column {
             Accessible.selected: chosen
             Accessible.onPressAction: list.choose(modelData.id)
 
+            Mark {
+                visible: !!entry.modelData.badged
+                x: 12
+                anchors.verticalCenter: parent.verticalCenter
+                mark: entry.modelData.mark
+                letter: entry.modelData.label.charAt(0)
+            }
             Text {
                 id: name
-                x: 10
+                x: entry.modelData.badged ? 42 : 10
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, parent.width - 48 - (tag.visible ? tag.width + 8 : 0))
+                width: Math.min(implicitWidth, parent.width - 38 - x - (tag.visible ? tag.width + 8 : 0))
                 text: entry.modelData.label
                 color: entry.chosen ? "#ffffff" : "#cdd2dc"
                 font.pixelSize: 14

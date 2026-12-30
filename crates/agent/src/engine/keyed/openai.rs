@@ -1,20 +1,19 @@
 //! OpenAI Responses API: function tools, image input, streamed events, stateless (store: false).
 use super::{Key, Msg, Request, Round, Wire, event_json, failure, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::Thinking;
 use highdive_core::task::Reply;
-use highdive_core::{Thinking, providers};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     io,
 };
 
-const URL: &str = "https://api.openai.com/v1/responses";
-
 pub(super) struct Responses {
     model: String,
     key: Key,
     instructions: String,
+    url: String,
     /// Stream position of an output item -> the call it carries.
     calls: HashMap<u64, usize>,
     /// Calls whose arguments arrived as deltas, so the closing item does not repeat them.
@@ -22,11 +21,12 @@ pub(super) struct Responses {
 }
 
 impl Responses {
-    pub fn new(model: &str, key: Key, instructions: &str) -> Self {
+    pub fn new(model: &str, key: Key, instructions: &str, base: &str) -> Self {
         Self {
             model: model.into(),
             key,
             instructions: instructions.into(),
+            url: format!("{base}/responses"),
             calls: HashMap::new(),
             streamed: HashSet::new(),
         }
@@ -47,7 +47,7 @@ impl Wire for Responses {
         self.streamed.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Option<Thinking>) -> Request {
         let mut input = vec![];
         for msg in history {
             match msg {
@@ -93,7 +93,7 @@ impl Wire for Responses {
             .map(|t| json!({"type": "function", "name": t.name, "description": t.description, "parameters": t.schema, "strict": false}))
             .collect();
         let mut request = Request {
-            url: URL.into(),
+            url: self.url.clone(),
             headers: vec![("authorization", format!("Bearer {}", self.key.reveal()))],
             body: json!({
                 "model": self.model,
@@ -104,7 +104,7 @@ impl Wire for Responses {
                 "stream": true,
             }),
         };
-        if let Some(level) = thinking.among(providers::thinking("openai", &self.model)) {
+        if let Some(level) = thinking {
             request.body["reasoning"] = json!({"effort": level.name()});
         }
         request

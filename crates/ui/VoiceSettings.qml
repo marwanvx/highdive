@@ -18,7 +18,9 @@ Column {
     readonly property bool saved: keyStateKind === "saved"
     property string keyProblem: ""
 
-    function chooseAudioModel() { controller.go(controller.chosen ? "model" : "providers") }
+    // Only OpenAI's models hear this way, by key or on the ChatGPT plan.
+    readonly property bool canChooseAudio: ["openai", "codex"].includes(cfg.engine)
+    function chooseAudioModel() { controller.go(canChooseAudio ? "model" : "providers") }
 
     function selectModel(model) {
         if (model !== cfg.voice_model) controller.apply({ voice_model: model })
@@ -133,8 +135,9 @@ Column {
     property bool slow: false
     readonly property var tryCommand: pending ? ["voice", "try", pending.kind, pending.model] : []
 
-    function pick(choice) {
+    function pick(choice, own) {
         cancelPick()
+        ownWanted = own === true
         const current = choice.kind === cfg.voice_model && choice.model === (choice.kind === "gguf" ? cfg.gguf_model : cfg.whisper_model)
         if (current && !choice.download) return
         pending = choice
@@ -188,7 +191,7 @@ Column {
         const gguf = path.toLowerCase().endsWith(".gguf")
         const program = !gguf && whisper.program.bytes > 0
         pick({ kind: gguf ? "gguf" : "whisper", model: path, name: fileName(path), app: "", bytes: 0,
-               download: gguf && root.gguf.engine_bytes > 0 ? ["voice", "download", "engine"] : program ? ["whisper", "download", "program"] : null })
+               download: gguf && root.gguf.engine_bytes > 0 ? ["voice", "download", "engine"] : program ? ["whisper", "download", "program"] : null }, true)
     }
 
     // Downloads by their command: running, done, total and why one failed.
@@ -338,6 +341,8 @@ Column {
         readonly property string size: root.controller.sizeText(choice.bytes || 0)
 
         visible: !!root.pending || root.offering && root.foundListed && !!root.offer
+        // A model further down may have been picked.
+        onVisibleChanged: if (visible && root.pending) Qt.callLater(root.controller.reveal, row)
         stacked: root.tryProblem !== ""
         title: root.tryProblem !== "" ? root.slow ? qsTr("This model is slow on this computer") : qsTr("This model did not work")
             : root.pending ? root.pending.name
@@ -412,7 +417,7 @@ Column {
             searchLabel: qsTr("Search")
             options: root.languageOptions()
             value: root.cfg.voice_language
-            onPicked: id => { root.controller.apply({ voice_language: id }); root.controller.back() }
+            onPicked: id => { if (root.controller.apply({ voice_language: id })) root.controller.back() }
         }
     }
 
@@ -482,6 +487,9 @@ Column {
             title: qsTr("GPT-6.3 Astra hears you directly")
             audio: true
             subtitle: root.aiHears ? qsTr("Your recording is the request: your AI model hears it, with no text step.")
+                : !root.canChooseAudio ? qsTr("Needs OpenAI or the ChatGPT plan as your AI provider.")
+                : root.cfg.engine === "codex" && root.controller.planAudioState === "failed"
+                    ? qsTr("Could not ask Codex which models hear: %1").arg(root.controller.planAudioProblem)
                 : qsTr("Choose a model marked Audio under Model first.")
             selected: root.astra
             onPicked: root.aiHears ? root.selectModel("astra") : root.chooseAudioModel()
@@ -611,7 +619,7 @@ Column {
         OptionRow {
             title: qsTr("My own file")
             selected: root.ownWanted || root.cfg.voice_model === "whisper" && root.ownFile
-            onPicked: root.ownWanted = true
+            onPicked: { root.ownWanted = true; Qt.callLater(ownPath.edit) }
         }
         SettingRow {
             visible: root.ownWanted || root.cfg.voice_model === "whisper" && root.ownFile
@@ -668,7 +676,11 @@ Column {
             model: root.languageNotes()
             delegate: Note { required property string modelData; text: modelData }
         }
-        Note { visible: root.astra; text: qsTr("Stop is Escape twice or the Stop button: spoken stop, yes and no do not work here.") }
+        Note {
+            visible: root.astra
+            text: root.cfg.double_escape_ms > 0 ? qsTr("Stop is Escape twice or the Stop button: spoken stop, yes and no do not work here.")
+                : qsTr("Stop is the Stop button: spoken stop, yes and no do not work here.")
+        }
         Note { visible: root.astra; text: qsTr("When you speak to it, the recording goes to your AI provider.") }
         Note { visible: root.flux; text: qsTr("When you speak to it, your voice goes to Deepgram.") }
         Note { visible: root.local; text: qsTr("Your voice does not leave this computer.") }

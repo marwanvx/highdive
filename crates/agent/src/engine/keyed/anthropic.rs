@@ -1,7 +1,7 @@
 //! Anthropic Messages API: tool use, image input, streamed events.
 use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, mime, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
-use highdive_core::{Thinking, providers};
+use highdive_core::Thinking;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
@@ -64,7 +64,7 @@ impl Wire for Messages {
         self.fed.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Option<Thinking>) -> Request {
         let mut messages = vec![];
         for msg in history {
             match msg {
@@ -144,9 +144,7 @@ impl Wire for Messages {
                 "stream": true,
             }),
         };
-        if self.own.is_none()
-            && let Some(level) = thinking.among(providers::thinking("anthropic", &self.model))
-        {
+        if let Some(level) = thinking {
             request.body["output_config"] = json!({"effort": level.name()});
         }
         request

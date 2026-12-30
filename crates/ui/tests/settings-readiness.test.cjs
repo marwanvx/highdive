@@ -339,3 +339,27 @@ test("Hold to talk is one component on the voice page and on Keyboard shortcuts"
     for (const name of ["VoiceSettings", "ControlsSettings"]) assert.match(source(name), /HoldToTalk \{/, name)
     assert.match(source("HoldToTalk"), /talk_hotkey/)
 })
+
+test("a provider that could not be saved keeps its page and the reason", () => {
+    const choose = saved => {
+        const went = []
+        const controller = { chooseEngine: () => saved, go: view => went.push(view) }
+        evaluate(source("ProviderSettings"), "function choose(engine)", { controller, engine: "groq", allShown: true })
+        return went
+    }
+    assert.deepEqual(choose(false), [])
+    assert.deepEqual(choose(true), ["ai"])
+})
+
+test("one shortcut cannot take the keys of the other", () => {
+    const Qt = { Key_Space: 32, Key_Escape: 27, platform: { os: "linux" } }
+    const press = taken => {
+        const got = []
+        const body = source("ShortcutRow").split("    function take(event) {\n")[1].split("\n    }")[0]
+        Function("event", "Qt", "modifiers", "keyName", "qsTr", "recorded", "taken", "held", "recording", "refusal", body)(
+            { key: 32 }, Qt, () => ["Super", "Alt"], () => "Space", tr, keys => got.push(keys), taken, [], true, "")
+        return got
+    }
+    assert.deepEqual(press("super+alt+space"), [])
+    assert.deepEqual(press("Ctrl+Alt+Return"), ["Super+Alt+Space"])
+})

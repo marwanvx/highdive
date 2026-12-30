@@ -4,6 +4,16 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
+- **More than 200 more providers**, such as Mistral, Groq, xAI, Together AI, Fireworks, NVIDIA, Hugging Face, Ollama Cloud and Z.AI. Open **More providers** in Settings and search for yours; each shows the address your key goes to. They come from [models.dev](https://models.dev) and have not been tried with real accounts.
+- Prices, thinking levels and what each model can do now come from [models.dev](https://models.dev), so many more models offer the **Thinking** choice, and models that cannot see pictures or use tools are left out of the list even when the provider does not say so.
+- With OpenCode Go and Zen and some gateways, the Claude, GPT and Gemini models are asked in their own protocol.
+- The mouse wheel scrolls Settings evenly: every notch counts in full, also when you turn it fast, and the same on every system. The page has no scroll bar of its own any more.
+- Settings always answer: a provider or language that could not be saved says why, turning on "See buttons and text in apps" shows that it is working, a speech model you pick comes into view, and choosing another one takes the mark off **My own file**.
+- Settings know about each other: the first page no longer says "Ready" while a permission is missing or hides that your instructions are not saved, the two shortcuts cannot be the same, and hints about Escape, the talk key and GPT-6.3 Astra fit what you have turned on.
+- The daily limit now also counts OpenCode Zen and Databricks, and OpenAI's "pro" models at their real price.
+
 ## [0.3.1] - 2026-12-30
 
 - **Google Cloud is a provider.** Choose it in Settings and paste an API key of your Google Cloud account to use Gemini.
@@ -217,7 +227,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/marwanvx/highdive/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/marwanvx/highdive/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/marwanvx/highdive/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/marwanvx/highdive/compare/v0.2.6...v0.2.7

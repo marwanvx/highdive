@@ -13,6 +13,8 @@ Rectangle {
     // Return only: what is typed in a search must not be applied by leaving the field.
     signal entered
 
+    function edit() { input.forceActiveFocus() }
+
     implicitWidth: 300
     implicitHeight: 40
     radius: 12

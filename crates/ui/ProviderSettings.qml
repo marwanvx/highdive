@@ -73,6 +73,13 @@ Column {
             .filter(id => !controller.liveModels.some(m => m.id === id))
             .map(id => ({ id: id, label: id, audio: controller.hears(cfg.engine, id) })))
 
+    function choose(engine) {
+        // Refused, it stays here, where the reason is shown.
+        if (!controller.chooseEngine(engine)) return
+        controller.go("ai")
+        allShown = false
+    }
+
     function syncFields() {
         const engine = controller.config.engine
         if (lastEngine !== engine) {
@@ -116,6 +123,7 @@ Column {
         function onVisibleChanged() {
             if (root.controller.visible) return
             root.allShown = false
+            all.clear()
             keyRow.clear()
             modelList.clear()
         }
@@ -128,21 +136,17 @@ Column {
         width: parent.width
 
         Repeater {
-            id: companies
             model: root.controller.providers
             delegate: OptionRow {
                 required property var modelData
                 required property int index
-                visible: index < root.common || root.allShown || selected
+                visible: !root.allShown && (index < root.common || selected)
                 title: modelData.name
                 subtitle: modelData.about
                 badged: true
                 mark: modelData.mark
                 selected: root.cfg.engine === modelData.id
-                onPicked: {
-                    root.controller.chooseEngine(modelData.id)
-                    root.controller.go("ai")
-                }
+                onPicked: root.choose(modelData.id)
             }
         }
         NavRow {
@@ -150,8 +154,18 @@ Column {
             title: qsTr("More providers")
             onOpened: {
                 root.allShown = true
-                companies.itemAt(root.common).forceActiveFocus()
+                all.find()
             }
+        }
+        PickList {
+            id: all
+            visible: root.allShown
+            room: root.controller.room
+            label: qsTr("Providers")
+            searchLabel: qsTr("Search providers")
+            options: root.controller.providers.map(p => ({ id: p.id, label: p.name, detail: p.about, mark: p.mark, badged: true }))
+            value: root.cfg.engine
+            onPicked: id => root.choose(id)
         }
     }
 

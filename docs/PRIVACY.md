@@ -77,6 +77,7 @@ Each service has its own terms. Check them for your account before sharing.
 | [DeepSeek](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html) | Data is stored in China and may be used for training unless you opt out. |
 | [OpenCode Go and Zen](https://opencode.ai/docs/console/models/) | Retention and training differ by model, and some models train on what you send. |
 | [Databricks](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models) | Your company's agreement and workspace settings, and the policy of the model's host. |
+| Any other listed provider | Its own terms, and the policy of the model's host where it passes requests on. Highdive has not reviewed them. |
 | OpenAI-compatible endpoint or Anthropic-compatible server of your own | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
 
 ## Debug log

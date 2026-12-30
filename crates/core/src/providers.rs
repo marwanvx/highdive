@@ -1,7 +1,12 @@
-//! The providers Highdive can send requests to. This table is what the engine, the config, the CLI and
-//! the settings page know about them: an ordinary OpenAI-compatible service is one more row.
+//! The providers Highdive can send requests to, and what is known of their models. This is what the
+//! engine, the config, the CLI and the settings page go by.
+//!
+//! `models.tsv` comes from <https://models.dev> through `update.mjs` and is part of the build, never
+//! fetched: it says where keys and pictures go. OpenAI-compatible services come with it; a provider with
+//! something of its own has a row here.
 
 use crate::Thinking;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -15,7 +20,7 @@ pub enum Protocol {
     Gemini,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Provider {
     /// The `engine` of config.toml, and the name its key is stored under.
     pub id: &'static str,
@@ -29,9 +34,12 @@ pub struct Provider {
     pub env_key: &'static str,
     /// Empty: the user must pick a model.
     pub model: &'static str,
-    /// Its name in the price table; empty: billed by what a reply says it cost.
-    pub prices: &'static str,
+    /// Its name in `models.tsv`, if it is there.
+    pub list: &'static str,
+    /// Each reply says what it cost.
     pub reports_cost: bool,
+    /// Paid by subscription: a request has no price of its own.
+    pub plan: bool,
     pub key_page: &'static str,
     /// The official mark, if we show one: SVG, or a picture of the bar's.
     pub icon: &'static str,
@@ -46,14 +54,38 @@ const NONE: Provider = Provider {
     path: "",
     env_key: "",
     model: "",
-    prices: "",
+    list: "",
     reports_cost: false,
+    plan: false,
     key_page: "",
     icon: "",
 };
 
 /// In the order the settings page lists them.
-pub const PROVIDERS: &[Provider] = &[
+pub static PROVIDERS: LazyLock<Vec<Provider>> = LazyLock::new(|| {
+    let listed = LIST.lines().filter_map(|line| {
+        let f: Vec<_> = line.strip_prefix('@')?.split('\t').collect();
+        let [id, name, address, env_key, key_page, plan, icon] = f[..] else {
+            return None;
+        };
+        Some(Provider {
+            id,
+            name,
+            address,
+            env_key,
+            key_page,
+            plan: !plan.is_empty(),
+            // Who gets the key and the pictures, as many of these are little known.
+            about: address.split('/').nth(2)?,
+            icon,
+            list: id,
+            ..NONE
+        })
+    });
+    OWN.iter().copied().chain(listed).collect()
+});
+
+const OWN: &[Provider] = &[
     Provider {
         id: "codex",
         name: "ChatGPT plan",
@@ -71,7 +103,7 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://api.openai.com/v1",
         env_key: "OPENAI_API_KEY",
         model: "gpt-6.2-sol",
-        prices: "openai",
+        list: "openai",
         key_page: "https://platform.openai.com/api-keys",
         icon: include_str!("../icons/openai.svg"),
         ..NONE
@@ -84,7 +116,7 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://api.anthropic.com",
         env_key: "ANTHROPIC_API_KEY",
         model: "claude-sonnet-5-6",
-        prices: "anthropic",
+        list: "anthropic",
         key_page: "https://platform.claude.com/settings/keys",
         ..NONE
     },
@@ -96,13 +128,14 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://generativelanguage.googleapis.com/v1beta",
         env_key: "GEMINI_API_KEY",
         model: "gemini-helium",
-        prices: "google",
+        list: "google",
         key_page: "https://aistudio.google.com/apikey",
         icon: "gemini.png",
         ..NONE
     },
     Provider {
         id: "openrouter",
+        list: "openrouter",
         name: "OpenRouter",
         about: "Models of many makers behind one key.",
         address: "https://openrouter.ai/api/v1",
@@ -114,6 +147,7 @@ pub const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "vercel",
+        list: "vercel",
         name: "Vercel AI Gateway",
         about: "Models of many makers, paid with Vercel credits.",
         address: "https://ai-gateway.vercel.sh/v1",
@@ -130,13 +164,15 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://api.deepseek.com",
         env_key: "DEEPSEEK_API_KEY",
         model: "deepseek-flash",
-        prices: "deepseek",
+        list: "deepseek",
         key_page: "https://platform.deepseek.com/api_keys",
         icon: include_str!("../icons/deepseek.svg"),
         ..NONE
     },
     Provider {
         id: "opencode-go",
+        list: "opencode-go",
+        plan: true,
         name: "OpenCode Go",
         about: "A subscription to open models, offered for coding agents.",
         address: "https://opencode.ai/inference/go/openai/v1",
@@ -146,6 +182,7 @@ pub const PROVIDERS: &[Provider] = &[
     },
     Provider {
         id: "opencode-zen",
+        list: "opencode",
         name: "OpenCode Zen",
         about: "OpenCode's pay-as-you-go models.",
         address: "https://opencode.ai/inference/openai/v1",
@@ -161,13 +198,14 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://aiplatform.googleapis.com/v1/publishers/google",
         env_key: "GOOGLE_API_KEY",
         model: "gemini-helium",
-        prices: "google",
+        list: "google-vertex",
         key_page: "https://docs.cloud.google.com/gemini/platform/models/start/express-mode",
         icon: "gemini.png",
         ..NONE
     },
     Provider {
         id: "databricks",
+        list: "databricks",
         name: "Databricks",
         about: "Models of many makers in your company's workspace.",
         path: "/ai-gateway/mlflow/v1",
@@ -200,6 +238,16 @@ impl Provider {
         self.address.is_empty() && self.protocol != Protocol::Codex
     }
 
+    /// What is known of one of its models.
+    pub fn known(&self, id: &str) -> Option<&'static Model> {
+        models(self.list).iter().find(|m| m.id == id)
+    }
+
+    /// Whether its requests are counted at the prices of `models.tsv`.
+    pub fn priced(&self) -> bool {
+        !self.list.is_empty() && !self.reports_cost && !self.plan
+    }
+
     /// Only a server of the user's own may do without a key.
     pub fn needs_key(&self) -> bool {
         !self.custom() || !self.path.is_empty()
@@ -213,70 +261,95 @@ pub const DEEPGRAM_ICON: &str = include_str!("../icons/deepgram.svg");
 pub fn mark(icon: &str) -> serde_json::Value {
     let get = |name: &str| icon.split_once(name)?.1.split_once('"').map(|v| v.0);
     match (get(" viewBox=\""), get(" d=\""), get(" fill=\"")) {
-        (Some(area), Some(path), Some(fill)) => serde_json::json!([area, path, fill]),
+        (Some(area), Some(path), Some(fill)) => {
+            serde_json::json!([area, path, fill, icon.contains("evenodd")])
+        }
         _ if icon.ends_with(".png") => icon.into(),
         _ => serde_json::Value::Null,
     }
 }
 
-/// The thinking levels a model takes, in order; empty when it takes none or is not known, because a
-/// setting it does not have can be refused. Read on the makers' pages: a new model needs a line here.
-/// openai: developers.openai.com/api/docs/models, anthropic: platform.claude.com effort,
-/// gemini: ai.google.dev/gemini-api/docs/generate-content/thinking, deepseek: api-docs.deepseek.com.
-pub fn thinking(engine: &str, model: &str) -> &'static [Thinking] {
-    use Thinking::{High, Low};
-    // The gateways name a model after its maker, some with dots where the maker has dashes.
-    let (maker, model) = match engine {
-        "openrouter" | "vercel" => model.split_once('/').unwrap_or_default(),
-        _ => (engine, model),
+const LIST: &str = include_str!("providers/models.tsv");
+
+/// What `models.tsv` says of one model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Model {
+    pub id: &'static str,
+    pub sees: bool,
+    pub calls: bool,
+    pub retired: bool,
+    /// The thinking levels it takes, in order; empty when it takes none.
+    pub levels: &'static [Thinking],
+    /// Nano-USD per token: in, cached, out.
+    pub price: Option<[u64; 3]>,
+    /// The protocol and address this one is served at, where they are not the provider's.
+    pub at: Option<(Protocol, &'static str)>,
+}
+
+fn model(line: &'static str) -> Option<Model> {
+    use Thinking::{High, Low, Medium};
+    let f: Vec<_> = line.split('\t').collect();
+    let [id, can, levels, input, cached, output, at] = f[..] else {
+        return None;
     };
-    match (maker, model.replace('.', "-").as_str()) {
-        ("codex", _)
-        | (
-            "openai",
-            "gpt-6-luna" | "gpt-6-1-terra" | "gpt-6-1-sol" | "gpt-6-2-sol" | "gpt-6-3-astra",
-        )
-        | (
-            "anthropic",
-            "claude-fable-5-2"
-            | "claude-mythos-5-2"
-            | "claude-fable-5-1"
-            | "claude-mythos-5-1"
-            | "claude-fable-5"
-            | "claude-mythos-5"
-            | "claude-mythos-preview"
-            | "claude-opus-5-6"
-            | "claude-opus-5-5"
-            | "claude-opus-5"
-            | "claude-opus-4-8"
-            | "claude-opus-4-7"
-            | "claude-opus-4-6"
-            | "claude-opus-4-5"
-            | "claude-opus-4-5-20251101"
-            | "claude-sonnet-5-6"
-            | "claude-sonnet-5-5"
-            | "claude-sonnet-5"
-            | "claude-sonnet-4-6"
-            | "claude-haiku-5-5",
-        )
-        | (
-            "gemini" | "google" | "google-cloud",
-            "gemini-helium"
-            | "gemini-4-carbon"
-            | "gemini-4-neon"
-            | "gemini-4-hydrogen"
-            | "gemini-3-8-flash"
-            | "gemini-3-6-flash"
-            | "gemini-3-5-flash-lite"
-            | "gemini-3-1-flash-lite"
-            | "gemini-3-1-pro-preview"
-            | "gemini-3-flash-preview"
-            | "gemini-robotics-er-2-preview",
-        ) => &Thinking::ALL,
-        // DeepSeek reads medium as high.
-        ("gemini" | "google" | "google-cloud", "gemini-3-pro-preview") | ("deepseek", _) => {
-            &[Low, High]
+    let price = |text: &str| text.parse().ok();
+    Some(Model {
+        id,
+        sees: can.contains('v'),
+        calls: can.contains('t'),
+        retired: can.contains('d'),
+        levels: match levels {
+            "lmh" => &Thinking::ALL,
+            "lh" => &[Low, High],
+            "lm" => &[Low, Medium],
+            "mh" => &[Medium, High],
+            "l" => &[Low],
+            "m" => &[Medium],
+            "h" => &[High],
+            _ => &[],
+        },
+        price: price(input)
+            .zip(price(cached))
+            .zip(price(output))
+            .map(|((input, cached), output)| [input, cached, output]),
+        at: at.split_once(' ').and_then(|(protocol, address)| {
+            let protocol = match protocol {
+                "anthropic" => Protocol::Anthropic,
+                "responses" => Protocol::Responses,
+                "gemini" => Protocol::Gemini,
+                "chat" => Protocol::Chat,
+                _ => return None,
+            };
+            Some((protocol, address))
+        }),
+    })
+}
+
+/// The models of a provider by its name in `models.tsv`, newest first.
+pub fn models(list: &str) -> &'static [Model] {
+    static MODELS: LazyLock<Vec<(&str, Vec<Model>)>> = LazyLock::new(|| {
+        let mut all: Vec<(&str, Vec<Model>)> = vec![];
+        for line in LIST.lines() {
+            if let Some(provider) = line.strip_prefix('@') {
+                all.push((provider.split('\t').next().unwrap_or_default(), vec![]));
+            } else if let (Some((_, models)), Some(model)) = (all.last_mut(), model(line)) {
+                models.push(model);
+            }
         }
+        all
+    });
+    MODELS
+        .iter()
+        .find(|(id, _)| *id == list)
+        .map_or(&[], |(_, models)| models)
+}
+
+/// The thinking levels a model takes, in order; empty when it takes none or is not known, because a
+/// setting it does not have can be refused.
+pub fn thinking(engine: &str, model: &str) -> &'static [Thinking] {
+    match find(engine) {
+        Some(p) if p.protocol == Protocol::Codex => &Thinking::ALL,
+        Some(p) if !p.custom() => p.known(model).map_or(&[], |m| m.levels),
         _ => &[],
     }
 }

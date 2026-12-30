@@ -16,46 +16,16 @@ use tokio::sync::mpsc;
 /// Calls run per model round trip; the rest are cut so the model sees the screen again first.
 pub const MAX_BATCH: usize = 8;
 
-/// Finds the end of one JSON object in text that arrives in arbitrary pieces.
-#[derive(Default)]
-struct Scanner {
-    depth: u32,
-    in_string: bool,
-    escaped: bool,
-    closed: bool,
-}
-
-impl Scanner {
-    /// True once the object is closed.
-    fn push(&mut self, fragment: &str) -> bool {
-        for c in fragment.chars() {
-            if self.closed {
-                // Text after the closing brace never reaches the call that already ran.
-                break;
-            }
-            match (self.in_string, self.escaped, c) {
-                (true, true, _) => self.escaped = false,
-                (true, false, '\\') => self.escaped = true,
-                (true, false, '"') => self.in_string = false,
-                (true, false, _) => {}
-                (false, _, '"') => self.in_string = true,
-                (false, _, '{') => self.depth += 1,
-                (false, _, '}') => {
-                    self.depth = self.depth.saturating_sub(1);
-                    self.closed = self.depth == 0;
-                }
-                _ => {}
-            }
-        }
-        self.closed
-    }
+/// Whether the text holds one whole JSON value; what follows it never reaches the call.
+fn whole(args: &str) -> bool {
+    let mut values = serde_json::Deserializer::from_str(args).into_iter::<serde::de::IgnoredAny>();
+    matches!(values.next(), Some(Ok(_)))
 }
 
 struct Pending {
     id: String,
     name: String,
     args: String,
-    scan: Scanner,
     /// Arguments are all here: the object closed or the turn ended.
     complete: bool,
 }
@@ -347,14 +317,12 @@ impl Turn {
                         "duplicate or invalid streamed tool call",
                     ));
                 }
-                let scan = Scanner::default();
                 self.calls.insert(
                     index,
                     Pending {
                         id,
                         name,
                         args: String::new(),
-                        scan,
                         complete: false,
                     },
                 );
@@ -365,7 +333,7 @@ impl Turn {
                 })?;
                 if !p.complete {
                     p.args.push_str(&fragment);
-                    p.complete = p.scan.push(&fragment);
+                    p.complete = fragment.contains('}') && whole(&p.args);
                 }
             }
             Chunk::Done => self.calls.values_mut().for_each(|p| p.complete = true),

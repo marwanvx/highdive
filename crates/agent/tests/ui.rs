@@ -2742,7 +2742,7 @@ fn an_own_file_is_tried_from_its_path_field_before_it_is_saved() {
     type_keys(&c, &text_keys(" "));
     shoot_page(&c, root, page, "speech-model");
     pause(300);
-    type_keys(&c, &[TAB]);
+    // Choosing it puts the cursor in the field.
     type_keys(&c, &text_keys("/nowhere/mine.bin"));
     type_keys(&c, &[RETURN]);
     saved(&ui, r#"whisper_model = "/nowhere/mine.bin""#);
@@ -2898,11 +2898,14 @@ fn a_finished_guide_runs_the_first_task_with_one_button() {
     let (_dir, mut ui) = bar_with_stub("show_guide = true\n", &stub);
     let (c, root, _, _) = connect();
     let page = settings_window(&c, root);
-    // The four most have, then "More providers", which gives way to the fifth.
+    // The four most have, then "More providers", where typing finds the others.
     shoot_page(&c, root, page, "guide-providers");
     type_keys(&c, &[TAB; 5]);
     type_keys(&c, &[RETURN]);
     shoot_page(&c, root, page, "guide-more-providers");
+    type_keys(&c, &"openr".chars().map(u32::from).collect::<Vec<_>>());
+    pause(300);
+    shoot_page(&c, root, page, "guide-found-provider");
     type_keys(&c, &[RETURN]);
     saved(&ui, r#"engine = "openrouter""#);
     pause(900);
@@ -3566,6 +3569,60 @@ fn look(look: &Look) -> (tempfile::TempDir, Ui) {
         Some(&appearance),
     );
     (dir, ui)
+}
+
+/// How far the page moved up between two pictures: the distance at which most rows that show something agree.
+fn moved(before: &[u8], after: &[u8], w: u16, page: (i16, i16, u16, u16)) -> usize {
+    let row = |bgr: &[u8], y: usize| {
+        let at = (y * usize::from(w) + page.0 as usize + 30) * 3;
+        bgr[at..at + (usize::from(page.2) - 60) * 3].to_vec()
+    };
+    let (top, bottom) = (
+        page.1 as usize + 90,
+        page.1 as usize + usize::from(page.3) - 10,
+    );
+    let rows = |bgr: &[u8]| (top..bottom).map(|y| row(bgr, y)).collect::<Vec<_>>();
+    let (before, after) = (rows(before), rows(after));
+    let agree = |by: usize| {
+        let same =
+            |y: &usize| after[*y] == before[y + by] && after[*y][..30] != after[*y][300..330];
+        (0..before.len() - by).filter(same).count()
+    };
+    (0..before.len() - 40).max_by_key(|by| agree(*by)).unwrap()
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_wheel_moves_the_settings_as_far_as_it_was_turned() {
+    let mut ui = Ui::start("engine = \"openai\"\n");
+    let (c, root, w, h) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    pause(1200);
+    let g = geometry(&c, page);
+    let turn = |button: u8, notches: usize| {
+        let before = screen(&c, root, w, h);
+        for _ in 0..notches {
+            press(&c, root, g.0 + g.2 as i16 / 2, g.1 + g.3 as i16 / 2, button);
+            pause(30);
+        }
+        pause(700);
+        let after = screen(&c, root, w, h);
+        if button == 5 {
+            moved(&before, &after, w, g)
+        } else {
+            moved(&after, &before, w, g)
+        }
+    };
+    let one = turn(5, 1);
+    let three = turn(5, 3);
+    let back = turn(4, 3);
+    eprintln!("one notch {one}, three quick ones {three}, back {back}");
+    assert!((80..=130).contains(&one), "{one}");
+    assert!(
+        three.abs_diff(3 * one) <= 3,
+        "{three} for three times {one}"
+    );
+    assert!(back.abs_diff(three) <= 3, "{back} back from {three}");
 }
 
 /// Every page as PNGs under `HIGHDIVE_SHOTS`, and each one drawn whatever the size.

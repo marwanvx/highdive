@@ -1,8 +1,8 @@
 //! Gemini generateContent: function calling, image input (also inside function responses), SSE.
 use super::{Key, Msg, Request, Round, Wire, base64, event_json, failure, mime, request_text};
 use crate::{engine::Chunk, spend::Tokens, tools::ToolSpec};
+use highdive_core::Thinking;
 use highdive_core::task::Reply;
-use highdive_core::{Thinking, providers};
 use serde_json::{Value, json};
 use std::io;
 
@@ -34,7 +34,7 @@ impl Wire for Generate {
 
     fn reset(&mut self) {}
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Option<Thinking>) -> Request {
         let mut contents: Vec<Value> = vec![];
         let mut asked: &[crate::engine::RawCall] = &[];
         for msg in history {
@@ -104,7 +104,7 @@ impl Wire for Generate {
                 "tools": [{"functionDeclarations": declarations}],
             }),
         };
-        if let Some(level) = thinking.among(providers::thinking("gemini", &self.model)) {
+        if let Some(level) = thinking {
             request.body["generationConfig"] =
                 json!({"thinkingConfig": {"thinkingLevel": level.name()}});
         }

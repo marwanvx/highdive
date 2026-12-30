@@ -163,11 +163,11 @@ fn models_with(
     }
     // Google Cloud lists its models only to a login, not to an API key.
     if provider.id == "google-cloud" {
-        let priced = crate::spend::PRICES.iter();
+        let listed = providers::models(provider.list).iter();
         return Ok(Models {
-            ids: priced
-                .filter(|p| p.provider == provider.prices)
-                .map(|p| p.model.to_owned())
+            ids: listed
+                .filter(|m| m.sees && m.calls && !m.retired)
+                .map(|m| m.id.to_owned())
                 .collect(),
             ..Models::default()
         });
@@ -194,13 +194,14 @@ fn models_with(
     };
     // Secret Service lookup can block while Settings changes the approved destination.
     check_sharing()?;
-    Ok(listed(&get_json(&url, &headers)?))
+    Ok(listed(&get_json(&url, &headers)?, provider))
 }
 
 /// Ids of a model listing (`data` of OpenAI, Anthropic and compatible endpoints, `models` of
 /// Gemini), newest first where the listing dates them, without the ones it says cannot read an
-/// image, call tools or chat. Each service words this its own way.
-fn listed(listing: &Value) -> Models {
+/// image, call tools or chat. Each service words this its own way, and `models.tsv` knows many
+/// models of those that say nothing.
+fn listed(listing: &Value, provider: &Provider) -> Models {
     // None: the listing does not say.
     let lists = |field: &Value, want: &str| {
         field.as_array().map(|all| {
@@ -225,15 +226,26 @@ fn listed(listing: &Value) -> Models {
     for m in listing["data"]
         .as_array()
         .or(listing["models"].as_array())
+        // Together AI sends the bare list.
+        .or(listing.as_array())
         .into_iter()
         .flatten()
     {
+        let id = m["id"]
+            .as_str()
+            .or_else(|| m["name"].as_str()?.strip_prefix("models/"));
+        let Some(id) = id else {
+            continue;
+        };
+        let known = provider.known(id);
         let sees = lists(&m["architecture"]["input_modalities"], "image")
             .or_else(|| lists(&m["input_modalities"], "image"))
             .or_else(|| lists(&m["modalities"]["input"], "image"))
-            .or_else(|| m["capabilities"]["image_input"]["supported"].as_bool());
+            .or_else(|| m["capabilities"]["image_input"]["supported"].as_bool())
+            .or(known.map(|m| m.sees));
         let calls = lists(&m["supported_parameters"], "tools")
-            .or_else(|| m["capabilities"]["tools"]["supported"].as_bool());
+            .or_else(|| m["capabilities"]["tools"]["supported"].as_bool())
+            .or(known.map(|m| m.calls));
         let chats = lists(&m["supportedGenerationMethods"], "generateContent") != Some(false)
             && !matches!(
                 m["type"].as_str(),
@@ -249,12 +261,6 @@ fn listed(listing: &Value) -> Models {
                         | "video"
                 )
             );
-        let id = m["id"]
-            .as_str()
-            .or_else(|| m["name"].as_str()?.strip_prefix("models/"));
-        let Some(id) = id else {
-            continue;
-        };
         // Google's listing says nothing that tells its Live models apart where they claim
         // `generateContent`, and they answer it with "only available through the Interactions
         // API" (seen with gemini-live-1, listed as a Live model in its Interactions overview).
@@ -384,9 +390,9 @@ fn picture_limit(provider: &Provider, model: &str) -> Option<Limit> {
 
 /// Gemini is trained on positions from 0 to 1000 (its image and computer use guides). Asked for pixels,
 /// 3.5 Flash-Lite still gave those: 0 of 8 buttons hit, and 8 of 8 read this way (2026-12-29). The
-/// gateways put the maker before the model's name.
+/// gateways put more before the model's name.
 fn on_grid(model: &str) -> bool {
-    (model.rsplit('/').next()).is_some_and(|name| name.starts_with("gemini-"))
+    model.contains("gemini-")
 }
 
 /// A tool result as the conversation keeps it: the frame already a data URL, once.
@@ -489,7 +495,7 @@ pub(crate) trait Wire: Send {
     }
     fn reset(&mut self);
     /// The whole conversation as one request, with the thinking level where the model is known to take one.
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request;
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Option<Thinking>) -> Request;
     /// One event payload of the stream. Usage goes to `usage`; a terminal event sets `round.done`.
     fn event(
         &mut self,
@@ -555,6 +561,10 @@ struct State {
     round: Round,
     view: Option<View>,
     thinking: Thinking,
+    /// The levels the model takes.
+    levels: &'static [Thinking],
+    /// The conversation's id for OpenCode, which wants it on every protocol; `compat` sends its own.
+    session: Option<String>,
     reply: Reply,
     /// The input tokens of the last reply.
     size: u64,
@@ -839,7 +849,11 @@ fn round(
     {
         progress(Phase::PngReady);
     }
-    let request = state.wire.request(tools, &state.history, state.thinking);
+    let thinking = state.thinking.among(state.levels);
+    let mut request = state.wire.request(tools, &state.history, thinking);
+    if let Some(id) = &state.session {
+        request.headers.push(("x-opencode-session", id.clone()));
+    }
     state.round = Round::default();
     state.wire.reset();
     state.pending = true;
@@ -946,11 +960,16 @@ impl Keyed {
             .model
             .clone()
             .unwrap_or_else(|| provider.model.into());
+        let own = address(provider, consent);
+        let (protocol, base) = provider
+            .known(&model)
+            .and_then(|m| m.at)
+            .unwrap_or((provider.protocol, &own));
         // The model is part of Gemini's address, so there it cannot reach another path.
-        let extra = if provider.protocol == Protocol::Gemini {
+        let extra = if protocol == Protocol::Gemini {
             "._-"
         } else {
-            "._-:/~"
+            "._-:/~@+"
         };
         if model.is_empty()
             || model.contains("..")
@@ -968,12 +987,16 @@ impl Keyed {
         let grid = on_grid(&model);
         let on_grid = instructions.replace(crate::host::IN_PIXELS, crate::host::ON_GRID);
         let instructions = if grid { &on_grid } else { instructions };
-        let base = address(provider, consent);
-        let base = base.as_ref();
-        let (protocol, held, named) = (provider.protocol, key.clone(), model.clone());
-        let wire: Box<dyn Wire> = match (provider.protocol, key) {
+        // A server of the user's own may be a listed provider's; no other is sent a setting it may refuse.
+        let maker = match provider.protocol {
+            Protocol::Chat if provider.custom() => providers::at(base),
+            _ => Some(provider),
+        };
+        let levels = maker.map_or(&[][..], |p| providers::thinking(p.id, &model));
+        let (held, named) = (key.clone(), model.clone());
+        let wire: Box<dyn Wire> = match (protocol, key) {
             (Protocol::Responses, Some(key)) => {
-                Box::new(openai::Responses::new(&model, key, instructions))
+                Box::new(openai::Responses::new(&model, key, instructions, base))
             }
             (Protocol::Gemini, Some(key)) => {
                 Box::new(gemini::Generate::new(&model, key, instructions, base))
@@ -993,15 +1016,13 @@ impl Keyed {
             // Nothing is billed by a server on this computer, so the cap does not apply.
             billing: if provider.custom() && highdive_core::is_loopback(base) {
                 Billing::Plan
-            } else if provider.prices.is_empty() {
-                Billing::Reported {
-                    model: model.clone(),
-                }
-            } else {
+            } else if provider.priced() {
                 Billing::Paid {
-                    provider: provider.prices.into(),
+                    provider: provider.list.into(),
                     model,
                 }
+            } else {
+                Billing::Reported { model }
             },
             state: Arc::new(Mutex::new(State {
                 wire,
@@ -1009,6 +1030,9 @@ impl Keyed {
                 round: Round::default(),
                 view: None,
                 thinking: Thinking::default(),
+                levels,
+                session: (provider.id.starts_with("opencode") && protocol != Protocol::Chat)
+                    .then(session),
                 reply: Reply::default(),
                 size: 0,
                 steer: None,
@@ -1118,7 +1142,7 @@ impl Keyed {
         std::thread::spawn(move || {
             let url = {
                 let state = state.lock().unwrap_or_else(PoisonError::into_inner);
-                state.wire.request(&[], &[], state.thinking).url
+                state.wire.request(&[], &[], None).url
             };
             let host = url.find("://").map_or(0, |at| at + 3);
             let end = url[host..].find('/').map_or(url.len(), |at| host + at);

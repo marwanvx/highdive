@@ -113,8 +113,8 @@ Window {
         else if (guideAt > 0) goStep(guideSteps[guideAt - 1])
         else visible = false
     }
-    // How high a list may be to fit the page without a second scroll bar.
-    readonly property real room: scroller.height - 24
+    // How high a list may be to fit the page, so that only one of them scrolls.
+    readonly property real room: scroller.height - 24 - (welcome.visible ? welcome.height + body.spacing : 0)
 
     function sizeText(bytes) {
         return bytes >= 1e9 ? qsTr("%1 GB").arg((bytes / 1e9).toFixed(1)) : qsTr("%1 MB").arg(Math.max(1, Math.round(bytes / 1e6)))
@@ -277,10 +277,11 @@ Window {
         : working ? qsTr("Checking the key")
         : talking && live ? qsTr("%1 is running").arg(live.name)
         : !setupComplete ? qsTr("Needs setup")
+        : controlsPage.lacking ? controlsPage.summary
         : voicePage.missing !== "" ? qsTr("Voice is not ready yet") : qsTr("Ready")
     readonly property color moodColor: problem !== "" ? "#ff8f8a"
         : justSaved ? "#7fe0b0"
-        : !working && !talking && (!setupComplete || voicePage.missing !== "") ? "#ffbe6b" : "#8f96a4"
+        : !working && !talking && (!setupComplete || controlsPage.lacking || voicePage.missing !== "") ? "#ffbe6b" : "#8f96a4"
 
     signal reloaded()
     signal keySettled()
@@ -334,12 +335,13 @@ Window {
                 Math.max(0, scroller.contentHeight - scroller.height),
                 scroller.contentY + bottom - scroller.height + padding)
     }
-    // What a click opened further down is brought into view, its title first.
+    // What a click opened elsewhere on the page is brought into view, its title first.
     function reveal(item) {
         if (!item.visible || !insideBody(item)) return
         const top = item.mapToItem(body, 0, 0).y
         const want = Math.min(top - 16, top + item.height + 16 - scroller.height)
         if (want > scroller.contentY) scroller.contentY = want
+        else if (top - 16 < scroller.contentY) scroller.contentY = Math.max(0, top - 16)
     }
     onActiveFocusItemChanged: {
         byKeys = Date.now() - pressed > 400
@@ -503,9 +505,8 @@ Window {
     }
 
     function chooseEngine(engine) {
-        if (engine === config.engine) return
         // The core keeps each provider's own model and address.
-        apply({ engine: engine })
+        return engine === config.engine || apply({ engine: engine })
     }
 
     function saveKey(text) {
@@ -770,6 +771,7 @@ Window {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
+            Wheel { area: scroller; reduced: page.reduced }
 
             Column {
                 id: body
@@ -777,6 +779,7 @@ Window {
                 spacing: 22
 
                 GuideNote {
+                    id: welcome
                     visible: page.guide === "ai" && page.view === "providers"
                     text: qsTr("Highdive does what you ask in your apps. Choose the AI that plans the steps. It receives your requests and pictures of the window you work in. Nothing is sent before you choose.")
                 }
@@ -865,7 +868,8 @@ Window {
                             glyph: "pencil"
                             title: qsTr("Custom instructions")
                             hint: qsTr("How it should work and answer")
-                            value: page.config.custom_instructions.trim() !== "" ? qsTr("Set") : qsTr("None")
+                            value: instructionsPage.changed ? qsTr("Not saved yet") : page.config.custom_instructions.trim() !== "" ? qsTr("Set") : qsTr("None")
+                            wanting: instructionsPage.changed
                             onOpened: page.go("instructions")
                         }
                         NavRow {
@@ -974,6 +978,7 @@ Window {
                     controller: page
                 }
                 InstructionsSettings {
+                    id: instructionsPage
                     width: parent.width
                     controller: page
                 }
@@ -1022,13 +1027,6 @@ Window {
                 GradientStop { position: 0; color: "#07080b" }
                 GradientStop { position: 1; color: "#0007080b" }
             }
-        }
-
-        SettingsScrollBar {
-            x: parent.width - width - 5
-            y: scroller.y
-            height: scroller.height - 12
-            target: scroller
         }
 
         Item {
