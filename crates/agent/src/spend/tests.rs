@@ -97,15 +97,16 @@ fn a_model_without_a_price_is_metered_at_the_providers_highest_and_the_cap_stops
     };
     m.admit(&unknown, 1).unwrap();
     m.record(&unknown, million_in(), 1).unwrap();
-    // gpt-6.3-astra, the dearest OpenAI row: $8 per million input tokens.
-    assert_eq!(m.today().nano_usd, 8_000_000_000);
+    let (most, _) = price("openai", "my-new-model").unwrap();
+    assert_eq!(m.today().nano_usd, most.input * 1_000_000);
+    assert!(m.today().nano_usd >= 8_000_000_000);
     let refused = m.admit(&unknown, 1).unwrap_err();
     assert!(matches!(
         refused,
         Refusal::CapReached { estimate: true, .. }
     ));
     assert!(
-        refused.to_string().contains("an estimated $8.00 of $8.00"),
+        refused.to_string().contains("an estimated $") && refused.to_string().contains(" of $8.00"),
         "{refused}"
     );
     let nobody = Billing::Paid {
@@ -138,19 +139,12 @@ fn totals_survive_a_restart_and_a_damaged_file_is_an_error() {
 }
 
 #[test]
-fn every_price_row_is_unique_and_cached_input_is_never_dearer() {
-    for (i, a) in PRICES.iter().enumerate() {
-        assert!(
-            a.cached_input <= a.input && a.input <= a.output,
-            "{}",
-            a.model
-        );
-        assert!(
-            PRICES[i + 1..]
-                .iter()
-                .all(|b| (a.provider, a.model) != (b.provider, b.model))
-        );
-    }
+fn a_model_without_a_listed_price_costs_the_most_its_provider_asks() {
+    let (listed, estimate) = price("anthropic", "claude-sonnet-5-6").unwrap();
+    assert!(!estimate && listed.cached_input < listed.input && listed.input < listed.output);
+    let (unlisted, estimate) = price("anthropic", "claude-of-tomorrow").unwrap();
+    assert!(estimate && unlisted.input >= listed.input && unlisted.output >= listed.output);
+    assert_eq!(price("nobody", "any"), None);
 }
 
 #[test]

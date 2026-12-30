@@ -1125,7 +1125,7 @@ fn a_saved_key_is_read_only_for_the_server_it_was_saved_for() {
 #[tokio::test]
 async fn every_listed_chat_provider_is_sent_to_its_own_address_with_its_own_key() {
     let p = &providers()[3];
-    for listed in providers::PROVIDERS {
+    for listed in providers::PROVIDERS.iter() {
         if listed.protocol != Protocol::Chat || listed.custom() {
             continue;
         }
@@ -1160,13 +1160,13 @@ async fn every_listed_chat_provider_is_sent_to_its_own_address_with_its_own_key(
             "{}",
             listed.id
         );
-        let billed = if listed.prices.is_empty() {
+        let billed = if !listed.priced() {
             Billing::Reported {
                 model: "maker/some-model:free".into(),
             }
         } else {
             Billing::Paid {
-                provider: listed.prices.into(),
+                provider: listed.list.into(),
                 model: "maker/some-model:free".into(),
             }
         };
@@ -1179,9 +1179,9 @@ async fn every_listed_chat_provider_is_sent_to_its_own_address_with_its_own_key(
         );
     }
     // Every priced provider has its default model in the price table.
-    for listed in providers::PROVIDERS {
-        if !listed.prices.is_empty() {
-            let price = crate::spend::price(listed.prices, listed.model);
+    for listed in providers::PROVIDERS.iter() {
+        if listed.priced() && !listed.model.is_empty() {
+            let price = crate::spend::price(listed.list, listed.model);
             assert!(
                 price.is_some_and(|(_, estimate)| !estimate),
                 "{}",
@@ -1605,7 +1605,7 @@ async fn live_keys_call_a_catalogue_tool() {
     );
     let env = |name| std::env::var(name).ok();
     let mut tried = 0;
-    for provider in providers::PROVIDERS {
+    for provider in providers::PROVIDERS.iter() {
         if provider.protocol == Protocol::Codex {
             continue;
         }
@@ -1723,13 +1723,19 @@ fn the_newest_models_come_first_where_the_provider_dates_them() {
             {"id": "new", field: 1_800_000_000},
             {"id": "undated"},
         ]});
-        assert_eq!(super::listed(&listing).ids, ["new", "old", "undated"]);
+        assert_eq!(
+            super::listed(&listing, row("compatible")).ids,
+            ["new", "old", "undated"]
+        );
     }
     let anthropic = serde_json::json!({"data": [
         {"id": "a-old", "created_at": "2025-02-19T00:00:00Z"},
         {"id": "b-new", "created_at": "2026-12-21T00:00:00Z"},
     ]});
-    assert_eq!(super::listed(&anthropic).ids, ["b-new", "a-old"]);
+    assert_eq!(
+        super::listed(&anthropic, row("compatible")).ids,
+        ["b-new", "a-old"]
+    );
 }
 
 #[test]
@@ -1740,18 +1746,21 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
         {"id": "c/plain"},
         {"id": "d/no-tools", "supported_parameters": ["temperature"]},
     ]});
-    assert_eq!(super::listed(&openrouter).ids, ["b/vision", "c/plain"]);
+    assert_eq!(
+        super::listed(&openrouter, row("compatible")).ids,
+        ["b/vision", "c/plain"]
+    );
     let gemini = serde_json::json!({"models": [
         {"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
         {"name": "models/gemini-live-1", "supportedGenerationMethods": ["generateContent"]},
         {"name": "models/gemini-lively", "supportedGenerationMethods": ["generateContent"]},
     ]});
-    let gemini = super::listed(&gemini);
+    let gemini = super::listed(&gemini, row("compatible"));
     assert_eq!(gemini.ids, ["gemini-lively", "gemini-x"]);
     assert_eq!(gemini.hidden.not_chat, 2);
     assert!(
-        super::listed(&serde_json::json!({"error": "x"}))
+        super::listed(&serde_json::json!({"error": "x"}), row("compatible"))
             .ids
             .is_empty()
     );
@@ -1761,7 +1770,7 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
         {"id": "b/blind", "type": "language", "modalities": {"input": ["text"]}, "supported_parameters": ["tools"]},
         {"id": "c/painter", "type": "image", "modalities": {"input": ["text", "image"]}},
     ]});
-    let vercel = super::listed(&vercel);
+    let vercel = super::listed(&vercel, row("compatible"));
     assert_eq!(
         (vercel.ids, vercel.unknown),
         (vec!["a/sees".to_owned()], false)
@@ -1772,7 +1781,7 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
         {"id": "no-tools", "type": "chat", "modalities": {"input": ["image/png"]}, "capabilities": {"tools": {"supported": false}}},
         {"id": "judge", "type": "decision"},
     ]});
-    let opencode = super::listed(&opencode);
+    let opencode = super::listed(&opencode, row("compatible"));
     assert_eq!(opencode.ids, ["sees"]);
     assert_eq!(
         opencode.note().unwrap(),
@@ -1788,7 +1797,7 @@ fn model_listings_of_every_provider_become_ids_the_agent_can_use() {
         {"id": "blind", "input_modalities": ["text"]},
     ]});
     for listing in [anthropic, deepseek] {
-        let models = super::listed(&listing);
+        let models = super::listed(&listing, row("compatible"));
         assert_eq!(
             (models.ids, models.unknown),
             (vec!["sees".to_owned()], true)
@@ -1821,11 +1830,7 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
     for attached in [false, true, false] {
         let view = attached.then(|| (2, 2, frame(10).url().unwrap()));
         let body = chat
-            .request(
-                catalogue(),
-                &[Msg::User("observe".into(), view)],
-                Thinking::High,
-            )
+            .request(catalogue(), &[Msg::User("observe".into(), view)], None)
             .body;
         let mut found = vec![];
         images(&body, &mut found);
@@ -1839,7 +1844,7 @@ fn compatible_initial_image_is_only_advertised_on_a_request_with_pixels() {
 fn only_claude_through_openrouter_gets_a_cache_mark() {
     let request = |model: &str, base: &str| {
         let chat = compat::Chat::new(model, None, "rules", base).unwrap();
-        chat.request(catalogue(), &[], Thinking::High)
+        chat.request(catalogue(), &[], None)
     };
     let session = |r: &Request| r.headers.iter().any(|(name, _)| *name == "x-session-id");
     let router = "https://openrouter.ai/api/v1";
@@ -2111,7 +2116,7 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         }
         let body = state
             .wire
-            .request(catalogue(), &state.history, Thinking::High)
+            .request(catalogue(), &state.history, None)
             .body
             .to_string();
         let pixels = |n| base64(&frame(n).url().unwrap()).to_owned();
@@ -2122,10 +2127,7 @@ fn a_note_stays_in_every_later_request_while_its_picture_does_not() {
         // Nothing of it is anywhere but in that conversation.
         let other = keyed(&p, Replay::new([]));
         let other = other.state.lock().unwrap();
-        let fresh = other
-            .wire
-            .request(catalogue(), &other.history, Thinking::High)
-            .body;
+        let fresh = other.wire.request(catalogue(), &other.history, None).body;
         assert!(!fresh.to_string().contains(FACT), "{}", p.engine);
     }
 }
@@ -2381,7 +2383,7 @@ fn only_gemini_is_told_to_give_positions_from_0_to_1000() {
         let engine = Keyed::with_transport(&consent, Key::new(SECRET), INSTRUCTIONS, http).unwrap();
         assert_eq!(engine.grid, grid, "{model}");
         let state = engine.state.lock().unwrap();
-        let body = (state.wire.request(&[], &[], Thinking::High).body).to_string();
+        let body = (state.wire.request(&[], &[], None).body).to_string();
         assert_eq!(body.contains(ON_GRID), grid, "{model}");
         assert_eq!(body.contains(IN_PIXELS), !grid, "{model}");
     }
@@ -2824,6 +2826,83 @@ fn a_model_that_cannot_work_is_named_as_such() {
 
 /// People paste the address their browser shows. The key still goes only to that host.
 #[test]
+fn what_a_listing_leaves_out_is_known_from_the_shipped_list() {
+    // As Together AI sends it: a bare list that says nothing of pictures or tools.
+    let known = providers::models("togetherai");
+    let one = |sees: bool| known.iter().find(|m| m.sees == sees && m.calls).unwrap().id;
+    let listing = json!([{"id": one(true)}, {"id": one(false)}, {"id": "new/unheard-of"}]);
+    let models = super::listed(&listing, row("togetherai"));
+    assert!(models.ids.iter().any(|id| id == one(true)));
+    assert!(models.ids.iter().any(|id| id == "new/unheard-of"));
+    assert_eq!((models.ids.len(), models.hidden.no_pictures), (2, 1));
+    assert!(models.unknown);
+}
+
+#[tokio::test]
+async fn opencode_models_are_asked_in_the_protocol_of_their_maker() {
+    let all = providers();
+    for engine in ["opencode-zen", "opencode-go"] {
+        for protocol in [Protocol::Responses, Protocol::Anthropic, Protocol::Gemini] {
+            let models = providers::models(row(engine).list).iter();
+            let Some((model, base)) = models
+                .filter_map(|m| m.at.map(|at| (m.id, at)))
+                .find_map(|(id, (p, base))| (p == protocol).then_some((id, base)))
+            else {
+                panic!("{engine} has no model for {protocol:?}");
+            };
+            let (p, path) = match protocol {
+                Protocol::Responses => (&all[0], "/responses".to_owned()),
+                Protocol::Anthropic => (&all[1], "/messages".to_owned()),
+                _ => (
+                    &all[2],
+                    format!("/models/{model}:streamGenerateContent?alt=sse"),
+                ),
+            };
+            let http = Replay::new([p.rounds[0].to_owned()]);
+            let consent = ProviderConsent {
+                engine: engine.into(),
+                model: Some(model.into()),
+                base_url: None,
+            };
+            let mut engine =
+                Keyed::with_transport(&consent, Key::new(SECRET), "Use it.", http.clone()).unwrap();
+            stream(&mut engine, Input::Request("hi".into()))
+                .await
+                .unwrap();
+            let sent = http.sent.lock().unwrap();
+            let (url, headers, _) = &sent[0];
+            assert_eq!(*url, format!("{base}{path}"));
+            assert!(url.starts_with("https://opencode.ai/"), "{url}");
+            let named = |wanted: &str| headers.iter().filter(|(name, _)| name == wanted).count();
+            assert_eq!(named("x-opencode-session"), 1, "{url}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_listed_service_gets_the_level_its_model_takes_and_nothing_it_refuses() {
+    for (engine, options) in [("groq", true), ("mistral", false)] {
+        let of = |m: &&providers::Model| m.sees && m.calls && m.levels.contains(&Thinking::High);
+        let model = providers::models(engine).iter().find(of).unwrap().id;
+        let http = Replay::new([providers()[3].rounds[0].to_owned()]);
+        let consent = ProviderConsent {
+            engine: engine.into(),
+            model: Some(model.into()),
+            base_url: None,
+        };
+        let mut keyed =
+            Keyed::with_transport(&consent, Key::new(SECRET), "Use it.", http.clone()).unwrap();
+        keyed.set_thinking(Thinking::High);
+        stream(&mut keyed, Input::Request("hi".into()))
+            .await
+            .unwrap();
+        let body = &http.bodies()[0];
+        assert_eq!(body["reasoning_effort"], "high", "{engine}");
+        assert_eq!(body.get("stream_options").is_some(), options, "{engine}");
+    }
+}
+
+#[test]
 fn google_cloud_takes_an_api_key_at_its_own_address() {
     let consent = ProviderConsent {
         engine: "google-cloud".into(),
@@ -2842,7 +2921,7 @@ fn google_cloud_takes_an_api_key_at_its_own_address() {
         Keyed::with_transport(&consent, Key::new(SECRET), "Use it.", Replay::new([])).unwrap();
     assert!(engine.grid);
     let state = engine.state.lock().unwrap();
-    let request = state.wire.request(&[], &[], Thinking::High);
+    let request = state.wire.request(&[], &[], None);
     assert_eq!(
         request.url,
         "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse"

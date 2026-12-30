@@ -125,7 +125,7 @@ A failed desktop test keeps a screenshot in CI; `HIGHDIVE_TYPING_RUNS=30` repeat
 
 ## Releases
 
-Set the version in the workspace [Cargo.toml](../Cargo.toml) and the app metadata, and move the `[Unreleased]` lines of the [changelog](../CHANGELOG.md) under it. That pull request builds and tries the packages. After merging it, push the tag `v<version>`: [release.yml](../.github/workflows/release.yml) publishes those same packages with the changelog lines and SHA-256 files, without building again. It refuses when no successful run had exactly the tagged files; then run Packages by hand on that commit.
+Run `node crates/core/src/providers/update.mjs` for the current models and prices and read its diff, above all the addresses it prints: people's keys go there. Set the version in the workspace [Cargo.toml](../Cargo.toml) and the app metadata, and move the `[Unreleased]` lines of the [changelog](../CHANGELOG.md) under it. That pull request builds and tries the packages. After merging it, push the tag `v<version>`: [release.yml](../.github/workflows/release.yml) publishes those same packages with the changelog lines and SHA-256 files, without building again. It refuses when no successful run had exactly the tagged files; then run Packages by hand on that commit.
 
 ## The Windows package
 

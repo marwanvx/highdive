@@ -81,7 +81,7 @@ impl Wire for Chat {
         self.calls.clear();
     }
 
-    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Thinking) -> Request {
+    fn request(&self, tools: &[ToolSpec], history: &[Msg], thinking: Option<Thinking>) -> Request {
         let mut messages = vec![json!({"role": "system", "content": self.instructions})];
         // openrouter.ai/docs/guides/best-practices/prompt-caching: Claude caches only what is marked. The
         // tools come before the system message, so this covers them too.
@@ -179,12 +179,17 @@ impl Wire for Chat {
                 "stream_options": {"include_usage": true},
             }),
         };
-        // Other endpoints may refuse a field they do not know.
-        if let Some(level) = thinking.among(providers::thinking(self.provider, &self.model)) {
-            if self.provider == "deepseek" {
-                request.body["reasoning_effort"] = json!(level.name());
-            } else {
+        // Mistral refuses the field, and counts the tokens without being asked.
+        if self.provider == "mistral"
+            && let Some(body) = request.body.as_object_mut()
+        {
+            body.remove("stream_options");
+        }
+        if let Some(level) = thinking {
+            if matches!(self.provider, "openrouter" | "vercel") {
                 request.body["reasoning"] = json!({"effort": level.name()});
+            } else {
+                request.body["reasoning_effort"] = json!(level.name());
             }
         }
         request

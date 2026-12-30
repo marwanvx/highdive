@@ -38,7 +38,7 @@ for file in metadata.json extension.js shell.js overlay.js windows.js; do
     install -Dm644 -t "$root/usr/share/gnome-shell/extensions/$uuid" "gnome-extension/$file"
 done
 # The library itself is not shipped: the user's computer downloads it, and its licence asks for this.
-install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE README.md CHANGELOG.md packaging/licenses/OpenH264-BINARY_LICENSE.txt
+install -Dm644 -t "$root/usr/share/doc/highdive" LICENSE README.md CHANGELOG.md packaging/licenses/OpenH264-BINARY_LICENSE.txt packaging/licenses/models.dev-MIT.txt
 printf 'Copyright 2026 Highdive contributors\nLicensed under Apache-2.0. The full text is in LICENSE in this folder.\nQt and ICU in /usr/lib/highdive/qt come from Ubuntu, unchanged but for their search path. Their licences are in\nlicenses/, and their source is in Ubuntu'"'"'s archive.\n' >"$root/usr/share/doc/highdive/copyright"
 python3 packaging/linux/rust-licenses.py | gzip -9n >"$root/usr/share/doc/highdive/rust-licenses.gz"
 

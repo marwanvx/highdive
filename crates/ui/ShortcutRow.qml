@@ -4,6 +4,8 @@ import QtQuick
 SettingRow {
     id: row
     property string value
+    // The keys of the other shortcut, which cannot do both.
+    property string taken
     property bool recording: false
     // What is held down while the keys are being pressed.
     property var held: []
@@ -50,8 +52,10 @@ SettingRow {
         if (name === "") { refusal = qsTr("That key cannot be used. Try a letter, a number, Space or F1 to F12."); return }
         // On its own such a key would be taken from every app.
         if (!/^F\d/.test(name) && !held.some(m => m !== "Shift")) { refusal = Qt.platform.os === "windows" ? qsTr("Hold Ctrl, Alt or the Windows key as well.") : qsTr("Hold Ctrl, Alt or Super as well."); return }
+        const keys = held.concat([name]).join("+")
+        if (keys.toLowerCase() === taken.toLowerCase()) { refusal = qsTr("Those keys are already the other shortcut."); return }
         recording = false
-        recorded(held.concat([name]).join("+"))
+        recorded(keys)
     }
 
     Rectangle {

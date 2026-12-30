@@ -46,6 +46,7 @@ fn main() {
         "ControlsSettings.qml",
         "AppearanceSettings.qml",
         "TextBox.qml",
+        "Wheel.qml",
         "ConfirmRow.qml",
         "InstructionsSettings.qml",
         "MemorySettings.qml",

@@ -82,11 +82,4 @@ Rectangle {
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
     }
-
-    SettingsScrollBar {
-        x: parent.width - width - 1
-        y: 6
-        height: parent.height - 12
-        target: area
-    }
 }

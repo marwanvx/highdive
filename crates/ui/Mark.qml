@@ -5,7 +5,7 @@ import QtQuick.Shapes
 // Decoration only: the name beside it says it in words.
 Item {
     id: root
-    // [view box, path, fill] of the mark, or the name of a picture.
+    // [view box, path, fill, even-odd] of the mark, or the name of a picture.
     property var mark
     property string glyph
     property string letter
@@ -60,7 +60,7 @@ Item {
         ShapePath {
             strokeWidth: -1
             fillColor: root.drawn ? root.mark[2] : "transparent"
-            fillRule: ShapePath.WindingFill
+            fillRule: root.drawn && root.mark[3] ? ShapePath.OddEvenFill : ShapePath.WindingFill
             PathSvg { path: root.drawn ? root.mark[1] : "" }
         }
     }

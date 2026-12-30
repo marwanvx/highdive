@@ -5,6 +5,7 @@ ShortcutRow {
     property var controller
     title: qsTr("Hold to talk")
     value: controller.config.talk_hotkey
-    note: controller.config.voice_model === "" ? qsTr("Voice is off. Turn it on under Voice and microphone.") : ""
+    note: controller.config.voice_model === "" && !controller.live ? qsTr("Voice is off. Turn it on under Voice and microphone.") : ""
+    taken: controller.config.type_hotkey
     onRecorded: keys => controller.apply({ talk_hotkey: keys })
 }

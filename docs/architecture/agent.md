@@ -125,15 +125,15 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 A session (engine and desktop) is built on the first request and reused while engine, model, endpoint, key and Codex path are unchanged. It is dropped after an error or forced stop. Before each send, the keyed engines check again that the provider and endpoint are still the chosen ones, and Codex checks that Codex still is. A model change applies from the next request.
 
-`thinking` sets how long the model thinks: low, medium or high, never off. Which levels a model takes is one table, `thinking()` in [providers.rs](../../crates/core/src/providers.rs), read by Settings and by each request builder; a level the model lacks becomes the next one up. An unlisted model gets no setting and shows no choice, because it may refuse an unknown field. OpenRouter and Vercel models use the row of their maker. A new model needs a line there.
+`thinking` sets how long the model thinks: low, medium or high, never off. Which levels a model takes comes from the [provider list](#key-based-engines), read by Settings and by the engine; a level the model lacks becomes the next one up. An unlisted model gets no setting and shows no choice, because it may refuse an unknown field.
 
 ### Key-based engines
 
-[One table](../../crates/core/src/providers.rs) says what each provider is: protocol, address, key variable, default model, prices and mark. The engine, config, CLI and settings page read it, so an ordinary OpenAI-compatible service is one more row (and a mark).
+[providers.rs](../../crates/core/src/providers.rs) says what each provider is, for the engine, config, CLI and settings page. The models, prices, thinking levels and the other OpenAI-compatible services come from [models.tsv](../../crates/core/src/providers/models.tsv), which [update.mjs](../../crates/core/src/providers/update.mjs) makes from [models.dev](https://models.dev) (MIT); its rules, corrections and exceptions are there. The file is part of the build and never fetched by Highdive, because it decides where keys and pictures go. A service with its own protocol, default model or rules has a row in providers.rs. Some serve models only in the maker's protocol: the list names it and the engine uses it.
 
 [keyed.rs](../../crates/agent/src/engine/keyed.rs) speaks OpenAI Responses (`store: false`), Anthropic Messages, Gemini streaming and OpenAI-compatible chat completions. A listed provider's address comes from the table, never from config.toml; your own server needs a model id and an API root (HTTPS unless on this computer). The key never follows a redirect, a saved key of your own server is stored with its origin, and it is removed from error text.
 
-They send text, still images and, for a model that hears, the user's recording. There is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see, call tools or chat are left out and counted for the picker (`Models::note`), newest first where it gives dates. Google's listing does not say which models answer only the Live or Interactions API, so its ids with `live` in the name are left out too. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
+They send text, still images and, for a model that hears, the user's recording. There is no text-only path: a model that cannot see pictures cannot be used. Model lists differ by service; the ones a listing marks as unable to see, call tools or chat are left out and counted for the picker (`Models::note`), newest first where it gives dates. Google's listing does not say which models answer only the Live or Interactions API, so its ids with `live` in the name are left out too. Where a listing says nothing, the shipped list decides. History is trimmed at a request boundary, and returned reasoning items are sent back, except Anthropic's thinking blocks.
 
 A call that arrived only partly never runs. A failed connection, a 502, 503 or 529, or a stream cut before its first event is retried a few times. A provider that does not start answering, or goes silent, is asked once more. If it stays silent the task pauses with its conversation kept, so "continue" tries again. Nothing is repeated once data arrived. Timeouts grow on slow machines.
 
@@ -164,8 +164,8 @@ Some of these keys are undocumented and another CLI version may reject them. The
 
 ## Spend
 
-[spend.rs](../../crates/agent/src/spend.rs) counts usage in integer nano-USD from checked-in rates, not live quotes (for providers without rows, the cost a reply reports).
+[spend.rs](../../crates/agent/src/spend.rs) counts usage in integer nano-USD from the shipped list, not live quotes (for gateways and subscriptions, the cost a reply reports).
 
-- What the daily cap covers is in [configuration](../CONFIGURATION.md). Add a price row for a new model of a priced provider.
+- What the daily cap covers is in [configuration](../CONFIGURATION.md).
 - Nothing is reserved, so requests in flight can overshoot the cap. Stopping does not cancel a charge; a cancelled reply is still drained for its usage.
 - The ledger holds daily totals only. A damaged ledger refuses paid requests instead of resetting to zero.

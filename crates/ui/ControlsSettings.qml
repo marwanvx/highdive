@@ -75,6 +75,7 @@ Column {
         onControlsChecked: state => {
             root.controlsListed = state
             root.controlsAsked = true
+            root.switching = ""
         }
         onDownloadFinished: function(id, why) {
             if (id === "controls") {
@@ -114,6 +115,14 @@ Column {
         if (root.linux) desktopCheck.checkControls()
     }
     property string controlsProblem: ""
+    // "on" or "off" while the switch is being turned that way.
+    property string switching: ""
+    function switchControls(to) {
+        if (switching !== "") return
+        switching = to
+        controlsProblem = ""
+        desktopCheck.download("controls", JSON.stringify(["controls", to]))
+    }
 
     // A new install starts with it on; after that it is the user's choice.
     function listControls() {
@@ -176,12 +185,13 @@ Column {
         ShortcutRow {
             title: qsTr("Open the text box")
             value: root.cfg.type_hotkey
+            taken: root.cfg.talk_hotkey
             onRecorded: keys => root.controller.apply({ type_hotkey: keys })
         }
 
         SwitchRow {
             title: qsTr("Stop with Escape")
-            hint: qsTr("Press it twice quickly, in any app.")
+            hint: root.doubleEscapeOn ? qsTr("Press it twice quickly, in any app.") : qsTr("Off: stop Highdive with the Stop button on the bar.")
             checked: root.doubleEscapeOn
             onToggled: root.toggleDoubleEscape()
         }
@@ -239,11 +249,13 @@ Column {
 
         SwitchRow {
             title: qsTr("See buttons and text in apps")
-            hint: root.controlsProblem !== "" ? root.controlsProblem
+            hint: root.switching === "on" ? qsTr("Turning on…") : root.switching === "off" ? qsTr("Turning off…")
+                : root.controlsProblem !== "" ? root.controlsProblem
+                : root.controlsListed === "" ? root.controlsAsked ? qsTr("Could not check whether this is on.") : qsTr("Checking…")
                 : qsTr("Apps such as Firefox then tell Highdive what their buttons and links are called. Turns on your desktop's accessibility support. Restart open apps after it.")
             hintColor: root.controlsProblem !== "" ? "#ff8f8a" : "#8f96a4"
             checked: root.controlsListed === "on"
-            onToggled: desktopCheck.download("controls", JSON.stringify(["controls", checked ? "off" : "on"]))
+            onToggled: if (root.controlsListed !== "" || root.controlsAsked) root.switchControls(checked ? "off" : "on")
         }
     }
 }

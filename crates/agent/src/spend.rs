@@ -13,88 +13,32 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Nano-USD per token (1000 is $1 per million), by token kind. See [`PRICES`] for where each number comes from.
+/// Nano-USD per token (1000 is $1 per million), by token kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelPrice {
-    pub provider: &'static str,
-    pub model: &'static str,
     pub input: u64,
     pub cached_input: u64,
     pub output: u64,
 }
 
-const fn p(provider: &'static str, model: &'static str, i: u64, c: u64, o: u64) -> ModelPrice {
-    ModelPrice {
-        provider,
-        model,
-        input: i,
-        cached_input: c,
-        output: o,
-    }
-}
-
-/// Standard (not batch, not priority) rates, text and image input, read on 2026-12-16.
-/// Where a model has a long-prompt or dated tier, the dearer one is used so the meter never
-/// under-counts; thinking tokens are billed as output.
-///
-/// - OpenAI: <https://developers.openai.com/api/docs/pricing> (short context is up to 272K tokens)
-/// - Anthropic: <https://platform.claude.com/docs/en/about-claude/pricing>
-/// - Google: <https://ai.google.dev/gemini-api/docs/pricing> (now <https://aistudio.google.com/docs/pricing>)
-/// - DeepSeek, read on 2026-12-25: <https://api-docs.deepseek.com/quick_start/pricing>
-///
-/// A model that is not listed is metered at its provider's highest listed rates (see [`price`]), so
-/// any model works and the cap still holds; its cost is an estimate. The other providers and the user's
-/// own server have no rows here: they are billed by the cost a reply reports ([`Billing::Reported`]).
-pub const PRICES: &[ModelPrice] = &[
-    p("openai", "gpt-6.3-astra", 8_000, 400, 40_000),
-    p("openai", "gpt-6.2-sol", 2_000, 100, 10_000),
-    p("openai", "gpt-6.1-terra", 1_000, 50, 5_000),
-    p("openai", "gpt-6-luna", 100, 10, 500),
-    // Claude, read again on 2026-12-22. Ids carry no date from the 4.6 generation on; older models
-    // are left out and metered as unlisted.
-    p("anthropic", "claude-fable-5-2", 8_000, 200, 40_000),
-    p("anthropic", "claude-fable-5-1", 10_000, 250, 50_000),
-    p("anthropic", "claude-fable-5", 10_000, 1_000, 50_000),
-    p("anthropic", "claude-opus-5-6", 4_000, 200, 20_000),
-    p("anthropic", "claude-opus-5-5", 4_000, 200, 20_000),
-    p("anthropic", "claude-opus-5", 5_000, 500, 25_000),
-    p("anthropic", "claude-opus-4-8", 5_000, 500, 25_000),
-    p("anthropic", "claude-opus-4-7", 5_000, 500, 25_000),
-    p("anthropic", "claude-opus-4-6", 5_000, 500, 25_000),
-    p("anthropic", "claude-sonnet-5-6", 2_000, 100, 10_000),
-    p("anthropic", "claude-sonnet-5-5", 2_000, 100, 10_000),
-    p("anthropic", "claude-sonnet-5", 2_000, 200, 10_000),
-    p("anthropic", "claude-sonnet-4-6", 3_000, 300, 15_000),
-    // The rates for prompts over 100K tokens; up to 100K it is $0.10, $0.01, $0.50.
-    p("anthropic", "claude-haiku-5-5", 500, 50, 2_500),
-    // Gemini 4, read on 2026-12-25. From 2027-01-12 a cache write costs 1.25x the input rate, which
-    // is what input is metered at here: $4, $3, $1.50 and $1.50 in, then cached and out.
-    p("google", "gemini-4-carbon", 5_000, 200, 20_000),
-    p("google", "gemini-4-neon", 3_750, 150, 15_000),
-    p("google", "gemini-helium", 1_875, 75, 7_500),
-    p("google", "gemini-4-hydrogen", 1_875, 75, 7_500),
-    // From 2027-01-01: $1.50, $0.15, $7.50 (until 2026-12-31 it is $0.75, $0.075, $3.75).
-    p("google", "gemini-3.8-flash", 1_500, 150, 7_500),
-    p("google", "gemini-3.5-flash-lite", 300, 30, 2_500),
-    // DeepSeek's peak rates; off peak they are half.
-    p("deepseek", "deepseek-flash", 300, 6, 1_200),
-    p("deepseek", "deepseek-v4-pro", 1_320, 44, 3_960),
-];
-
-/// The listed rates of the model, else the highest listed rate of each token kind for its
-/// provider, marked as an estimate. None only for a provider with no rows.
+/// The standard rates of the model in `models.tsv` (`update.mjs` keeps the dearer of two), else the
+/// highest rate of each token kind for its provider, marked as an estimate: any model works and the cap
+/// still holds. None only for a provider with no prices.
 pub fn price(provider: &str, model: &str) -> Option<(ModelPrice, bool)> {
-    let rows = || PRICES.iter().filter(|p| p.provider == provider);
-    if let Some(listed) = rows().find(|p| p.model == model) {
-        return Some((*listed, false));
+    let models = highdive_core::providers::models(provider);
+    let rates = |[input, cached_input, output]: [u64; 3]| ModelPrice {
+        input,
+        cached_input,
+        output,
+    };
+    if let Some(price) = models.iter().find(|m| m.id == model).and_then(|m| m.price) {
+        return Some((rates(price), false));
     }
-    let highest = rows().copied().reduce(|a, b| ModelPrice {
-        input: a.input.max(b.input),
-        cached_input: a.cached_input.max(b.cached_input),
-        output: a.output.max(b.output),
-        ..a
-    })?;
-    Some((highest, true))
+    let highest = models
+        .iter()
+        .filter_map(|m| m.price)
+        .reduce(|a, b| std::array::from_fn(|kind| a[kind].max(b[kind])))?;
+    Some((rates(highest), true))
 }
 
 /// Billed tokens of one request. `input` excludes `cached_input` and `cache_written`: adapters for
