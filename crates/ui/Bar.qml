@@ -149,14 +149,14 @@ Window {
     property string step
     property int peak: 0
     property string note
-    // A live conversation's state while its microphone is open, else empty; and whether it sees the screen.
+    // The state of a live model's session, else empty; and whether it sees the screen.
     property string live
     property bool liveScreen: false
     // The task waits for a window that runs as administrator, and restarting with those rights would help.
     property bool restartable: false
     // Ended by a click, so its last words are not news.
     property bool liveDismissed: false
-    // A prompt waiting for the user outranks what the agent was doing, and a live conversation the rest.
+    // A prompt waiting for the user outranks what the agent was doing, and a live model the rest.
     readonly property string shown: approvalId !== 0 ? "Waiting" : live !== "" ? "Live" : phase
 
     // The open prompt, or 0: Allow and Deny answer only this one.
@@ -186,10 +186,10 @@ Window {
         restartAdmin: qsTr("Restart as administrator"),
         type: qsTr("Type"), settings: qsTr("Settings"), quit: qsTr("Quit Highdive"), placeholder: qsTr("Type a request…"),
         retry: qsTr("Please repeat that"),
-        live: qsTr("Live"), liveScreen: qsTr("Sees screen"),
+        live: (preferencesWindow.live || {}).name || qsTr("Live"), liveScreen: qsTr("Sees screen"),
         liveStates: { connecting: qsTr("Connecting…"), listening: qsTr("Listening"), speaking: qsTr("Speaking"),
-                      working: qsTr("Working"), waiting: qsTr("Waiting for you") },
-        liveLost: qsTr("Live conversation stopped unexpectedly. Press the microphone to start again."),
+                      working: qsTr("Working…"), ready: qsTr("Ready"), waiting: qsTr("Waiting for you") },
+        liveLost: qsTr("The talk stopped unexpectedly. Press the microphone to start again."),
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry."),
         updateReady: qsTr("Highdive %1 is ready. Open Settings to install it.")
     })
@@ -445,7 +445,12 @@ Window {
             Qt.callLater(bar.changeListener)
         }
         onDisconnected: bar.quit()
-        onLiveState: function(state, text, screen) {
+        onForLive: function(text) {
+            if (bar.listensWith !== bar.listenSettings || !daemon.voiceRunning()) bar.restartListener()
+            bar.liveDismissed = false
+            if (!daemon.tell(text)) said.say(bar.words.liveLost, true)
+        }
+        onLiveState: function(state, text, hears, screen) {
             if (state === "connecting") bar.liveDismissed = false
             if (state === "ended") {
                 bar.live = ""
@@ -466,9 +471,10 @@ Window {
             if (text !== "") said.say(text)
             bar.live = state
             bar.liveScreen = screen
-            // The talk key starts it too, and the button has to end it then.
-            bar.voice = true
-            bar.voiceReady = true
+            // The talk key starts it too, and the button has to end it then. One for typed requests
+            // leaves the button to open the microphone.
+            bar.voice = hears
+            bar.voiceReady = hears
         }
         // The type shortcut (or `highdive type`) opens the box from idle: the bar comes up with it.
         onOpened: function(page) {
@@ -553,6 +559,13 @@ Window {
                 bar.tell(bar.words.gotIt)
                 return
             }
+            // What came of a live model's step is for the model, which says how it goes in its own words.
+            if (bar.live !== "" && ["done", "failed", "partial"].includes(state)) {
+                bar.inFlight = false
+                bar.reset("Idle")
+                bar.step = ""
+                return
+            }
             bar.restartable = state === "administrator"
             bar.inFlight = ["working", "checking", "recovering", "model", "capturing", "waiting", "administrator"].includes(state)
             if (!bar.inFlight && state !== "paused") {
@@ -561,7 +574,7 @@ Window {
             }
             silence.stop()
             // An answer stays until it has been read, or something else is said.
-            if (bar.inFlight && !said.answer) said.hush()
+            if (bar.inFlight && !said.answer && bar.live === "") said.hush()
             if (["checking", "recovering", "model", "capturing"].includes(state)) {
                 bar.reset("Acting")
                 bar.doing = state === "capturing" || state === "checking" ? "read" : "think"

@@ -32,7 +32,7 @@ Item {
     property bool voice: false
     property bool voiceReady: false
     property bool voiceFailed: false
-    // The state of a live conversation, and whether it sees the screen.
+    // The state of a live model's session, and whether it sees the screen.
     property string live
     property bool liveScreen: false
     // Loudness of the voice, 0 to 1.
@@ -63,8 +63,8 @@ Item {
     // "Held": the task goes on, but only once the user has done something.
     readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held", "Live"].includes(phase)
     readonly property bool voiced: phase === "Listening" || phase === "Speaking"
-    // The ball follows the microphone: while a request is taken, and all through a live conversation.
-    readonly property bool hearing: voiced || phase === "Live" && live !== "connecting" && live !== "waiting"
+    // The ball follows the microphone: while a request is taken, and all through a talk with a live model.
+    readonly property bool hearing: voiced || phase === "Live" && voice && live !== "connecting" && live !== "waiting"
     // The one button that stands in the body beside the state: carry on, or restart.
     readonly property bool offered: phase === "Paused" || restartable && phase !== "Waiting"
     readonly property bool working: phase === "Thinking" || phase === "Acting"
@@ -87,7 +87,7 @@ Item {
     // Closing is always the last button, so it is in the same place in every state.
     readonly property var tools: (phase === "Listening" || phase === "Speaking" || phase === "Paused"
             ? (voice ? ["mic"] : [])
-        : busy ? (voice ? ["mic"] : []).concat(queued ? [] : ["keyboard"])
+        : busy ? (voice || phase === "Live" ? ["mic"] : []).concat(queued ? [] : ["keyboard"])
         : ["mic", "keyboard", "settings"]).concat(["close"])
     // Quiet until you come near.
     readonly property bool near: hover.hovered || typing
@@ -173,7 +173,7 @@ Item {
     // Still and settled, it stops drawing: that costs nothing.
     property real rest: 0
     readonly property bool lively: working || voiced || phase === "Waiting"
-        || phase === "Live" && live !== "waiting"
+        || phase === "Live" && live !== "waiting" && live !== "ready"
     readonly property bool awake: lively || rest < 2.2
     onBusyChanged: if (busy) retry(Date.now())
     onPhaseChanged: { unhint(hinted); rest = 0; if (phase === "Waiting") menu = false; if (phase === "Done" && !reduced) flash = 1 }
@@ -428,7 +428,7 @@ Item {
                 light: pill.tone
                 shape: pill.voiced ? "listen"
                     : pill.phase === "Live" ? (pill.live === "working" || pill.live === "connecting" ? "think"
-                        : pill.live === "waiting" ? "ask" : "listen")
+                        : pill.live === "waiting" ? "ask" : pill.live === "ready" ? "idle" : "listen")
                     : pill.phase === "Thinking" ? "think"
                     : pill.phase === "Acting" ? pill.doing
                     : pill.phase === "Waiting" || pill.phase === "Held" || pill.phase === "Paused" || pill.phase === "Question" ? "ask"
@@ -441,8 +441,8 @@ Item {
                 id: label
                 // The words without a note, which changes the bar's size only where there are none.
                 readonly property string own: pill.phase === "Waiting" ? pill.labels.allowTitle
-                    : pill.phase === "Live" ? [pill.labels.live, (pill.labels.liveStates ?? {})[pill.live]]
-                        .join("  ·  ")
+                    : pill.phase === "Live" ? [pill.labels.live, pill.live === "working" && pill.step ? pill.step
+                        : (pill.labels.liveStates ?? {})[pill.live]].join("  ·  ")
                     : pill.phase === "Held" ? pill.labels.held
                     : pill.phase === "Listening" ? pill.labels.listening
                     : pill.working ? [pill.planned ? pill.milestones[pill.current - 1] : pill.step, pill.queued ? pill.labels.queued : ""]
@@ -602,7 +602,7 @@ Item {
                     }
                 }
                 Text {
-                    // A live conversation never takes a spoken answer.
+                    // A live model never takes a spoken answer.
                     visible: pill.voice && pill.voiceReady && pill.live === ""
                     text: pill.labels.hint
                     textFormat: Text.PlainText

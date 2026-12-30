@@ -246,7 +246,7 @@ async fn watched<F: Future>(go: F) -> (F::Output, Vec<(i16, i16)>, std::time::Du
 
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
-async fn the_real_pointer_jumps_at_every_pointer_speed() {
+async fn the_real_pointer_travels_at_the_pointer_speed_and_jumps_at_instant() {
     let _server = SERVER.lock().await;
     assert_eq!(std::env::var("HIGHDIVE_TEST_XVFB").as_deref(), Ok("1"));
     let (c, screen) = retry(|| x11rb::connect(None));
@@ -294,12 +294,12 @@ async fn the_real_pointer_jumps_at_every_pointer_speed() {
         "{path:?} {took:?}"
     );
 
-    // A slow speed is for Highdive's own arrow: the real pointer still goes straight there.
+    // At a slower speed it can be followed on its way. This way is a third of a whole one.
     tools.set_glide(std::time::Duration::from_millis(600));
     let (said_slow, path, took) = watched(go(&mut tools, 20, 20)).await;
     assert_eq!(path.last(), Some(&(60, 50)), "{path:?}");
     assert!(
-        path.len() <= 2 && took < std::time::Duration::from_millis(150),
+        path.len() > 10 && took >= std::time::Duration::from_millis(300),
         "{path:?} {took:?}"
     );
     assert_eq!(said_instant, said_slow, "the same result either way");
@@ -564,7 +564,7 @@ async fn the_monitors_and_the_shown_windows_place_among_them_are_known() {
 
 #[tokio::test]
 #[ignore = "injects input, run only inside a dedicated xvfb-run"]
-async fn the_pointer_is_borrowed_for_a_click_or_a_scroll_and_a_hover_keeps_it() {
+async fn the_pointer_stays_where_a_step_ended_and_is_aimed_again_before_an_input() {
     use highdive_core::action::{Button, Context, Executor};
     use highdive_desktop::adapters::Input;
     let _server = SERVER.lock().await;
@@ -618,32 +618,19 @@ async fn the_pointer_is_borrowed_for_a_click_or_a_scroll_and_a_hover_keeps_it() 
     user_moves(500, 400);
     send(&mut x11, spot.clone()).await.unwrap();
     send(&mut x11, click.clone()).await.unwrap();
-    assert_eq!(at(), (500, 400), "back after the click");
+    x11.release_pointer();
+    assert_eq!(at(), (100, 80), "it stays where the step ended");
 
     send(&mut x11, spot.clone()).await.unwrap();
     user_moves(130, 90);
     send(&mut x11, InputEvent::Scroll { dx: 0, dy: 1 })
         .await
         .unwrap();
-    assert_eq!(at(), (530, 410), "plus what the hand moved");
-
-    send(&mut x11, spot.clone()).await.unwrap();
-    send(&mut x11, InputEvent::Scroll { dx: 0, dy: 121 })
-        .await
-        .unwrap_err();
-    assert_eq!(at(), (530, 410), "back after an input that failed");
-
-    send(&mut x11, spot.clone()).await.unwrap();
-    send(&mut x11, InputEvent::Chord(vec![42])).await.unwrap();
-    assert_eq!(at(), (530, 410), "keys end a hover");
-    send(&mut x11, spot.clone()).await.unwrap();
-    assert_eq!(at(), (100, 80), "a hover stays");
+    assert_eq!(at(), (100, 80), "aimed again");
     x11.release_pointer();
-    assert_eq!(at(), (530, 410));
-    send(&mut x11, spot.clone()).await.unwrap();
     user_moves(300, 300);
-    x11.release_pointer();
-    assert_eq!(at(), (300, 300), "the user took it: it is theirs");
+    send(&mut x11, InputEvent::Chord(vec![42])).await.unwrap();
+    assert_eq!(at(), (300, 300), "the user's between steps");
 
     user_button(BUTTON_PRESS_EVENT);
     let started = std::time::Instant::now();

@@ -282,6 +282,7 @@ Column {
 
     // Why the chosen voice cannot hear yet; empty when it can, or when nothing is known against it.
     readonly property string missing: {
+        if (controller.live) return ""
         if (flux) return keyStateKind === "missing" ? qsTr("Needs a key") : keyStateKind === "unavailable" ? qsTr("Key could not be read") : ""
         if (astra) return aiHears || aiUnknown ? "" : qsTr("Needs an Audio model")
         if (retired) return qsTr("Choose a speech model again")
@@ -291,7 +292,7 @@ Column {
     }
     // What is on, for the home page.
     readonly property string does: {
-        if (cfg.live_model !== "") return qsTr("Live conversation is on")
+        if (controller.live) return cfg.spoken_replies ? qsTr("The model hears you and answers aloud") : qsTr("The model hears you")
         const speaks = cfg.spoken_replies && canSpeak
         if (cfg.voice_model !== "") return speaks ? qsTr("It listens, and reads its replies aloud") : qsTr("It listens")
         return speaks ? qsTr("It reads its replies aloud") : qsTr("Off")
@@ -302,7 +303,7 @@ Column {
     readonly property bool voiceless: !!languageRow && !languageRow.voice.installed
     readonly property bool canSpeak: !voiceless && speaker === ""
     // A live model brings its own voice.
-    readonly property bool talks: canSpeak || cfg.live_model !== ""
+    readonly property bool talks: canSpeak || !!controller.live
     readonly property string speakingNeeds: {
         if (Qt.platform.os === "windows")
             return voiceless ? qsTr("Windows has no %1 voice yet.").arg(languageRow.name) : ""
@@ -416,7 +417,20 @@ Column {
     }
 
     SettingsSection {
-        visible: root.controller.view === "voice"
+        visible: root.controller.view === "voice" && !!root.controller.live
+        width: parent.width
+        title: qsTr("You speak")
+
+        NavRow {
+            title: root.controller.live ? qsTr("%1 hears you itself").arg(root.controller.live.name) : ""
+            hint: qsTr("Press the microphone on the bar to talk. Press it again, or Stop, to end.")
+            value: qsTr("Model")
+            onOpened: root.controller.go("model")
+        }
+    }
+
+    SettingsSection {
+        visible: root.controller.view === "voice" && !root.controller.live
         width: parent.width
         title: qsTr("You speak")
 
@@ -524,7 +538,7 @@ Column {
 
         // Windows has voices of its own, added in its settings.
         SettingRow {
-            visible: Qt.platform.os === "windows"
+            visible: Qt.platform.os === "windows" && !root.controller.live
             title: qsTr("Windows voices")
             hint: qsTr("Add one under Settings > Time & language > Speech.")
 

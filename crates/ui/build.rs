@@ -43,7 +43,6 @@ fn main() {
         "DownloadRow.qml",
         "ProviderSettings.qml",
         "VoiceSettings.qml",
-        "LiveSettings.qml",
         "ControlsSettings.qml",
         "AppearanceSettings.qml",
         "TextBox.qml",

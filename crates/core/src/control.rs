@@ -19,7 +19,7 @@ use std::{
 };
 
 mod door;
-pub use door::{act_at, context_at, control_path, picture_at, task_at};
+pub use door::{context_at, control_path, picture_at, task_at, tool_at};
 
 use std::{io, path::Path, time::Duration};
 use tokio::{
@@ -159,14 +159,15 @@ enum Request {
     Status {},
     Timing {},
     Capture {},
-    /// A live model's `act`: `do` steps the daemon replays with no model (see `door`).
-    Do {
-        steps: Vec<serde_json::Value>,
-        /// The picture that positions in the steps are on.
+    /// A live model's tool call, which the daemon runs with no model of its own (see `door`).
+    Tool {
+        name: String,
+        args: serde_json::Value,
+        /// The picture that positions in it are on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<u64>,
     },
-    /// A live model's `task`: as `ask`, but its words are never read as a stop or an answer.
+    /// What GPT-Live hands over: as `ask`, but its words are never read as a stop or an answer.
     Live {
         request: String,
     },
@@ -342,12 +343,12 @@ async fn handle(
                     }
                 }
             }
-            Ok(Request::Do { steps, view }) => match door::check(&steps, view) {
+            Ok(Request::Tool { name, args, view }) => match door::check(name, args, view) {
                 // Queued, it would land on whatever is on screen minutes later.
                 Ok(_) if events.running.load(Ordering::SeqCst) > 0 => door::BUSY_ACT,
-                Ok(args) => {
+                Ok(call) => {
                     let request = (door::ACT.to_owned(), None);
-                    let from = From::Act(args);
+                    let from = From::Act(call);
                     events
                         .task(
                             &mut reader,
@@ -399,6 +400,8 @@ async fn handle(
             }
             Ok(Request::Say { text, context }) => match events.route(&text, context) {
                 Routed::Reply(reply) => reply,
+                // The bar passes it on to the session, which is the listener's.
+                Routed::Request if context.typed && live().is_some_and(|m| m.reads()) => LIVE,
                 Routed::Request => {
                     events
                         .task(
@@ -503,7 +506,14 @@ const NOT_A_REQUEST: &str = "{\"error\":\"nothing to say\"}\n";
 enum From {
     User,
     Live,
-    Act(String),
+    Act(crate::task::ToolCall),
+}
+
+/// Typed text is for the live model that was chosen.
+const LIVE: &str = "{\"live\":true}\n";
+
+fn live() -> Option<&'static crate::live::Model> {
+    crate::config::live_settings().ok()?.map(|live| live.model)
 }
 
 /// The bytes that follow a `voice` line: refused by size before anything is held, then by content.
@@ -638,11 +648,14 @@ pub enum VoiceEvent {
     Open {
         page: Page,
     },
-    /// Live conversation: `state` is connecting, listening, speaking, working, waiting or ended;
-    /// `text` says why it ended. With `said`, which is no state, it is the model's words. And `screen` whether the model sees the screen.
+    /// A live model's session: `state` is connecting, listening, speaking, working, ready, waiting or
+    /// ended; `text` says why it ended. With `said`, which is no state, it is the model's words.
+    /// `screen` is whether the model sees the screen, `hears` whether the microphone is open.
     Live {
         state: String,
         text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hears: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         screen: bool,
     },
@@ -988,7 +1001,10 @@ impl VoiceBus {
             trace.mark(crate::config::engine_label(), Duration::ZERO);
             trace.task
         };
-        let (provider, model) = crate::config::engine_ids();
+        let (provider, model) = match (&from, live()) {
+            (From::Act(_), Some(live)) => (live.provider.into(), live.id.into()),
+            _ => crate::config::engine_ids(),
+        };
         crate::debuglog::record(Entry::TaskStart {
             task: number,
             input: if recording.is_some() {
@@ -1019,7 +1035,7 @@ impl VoiceBus {
             request,
             recording,
             kind: match from {
-                From::Act(args) => JobKind::Steps(args),
+                From::Act(call) => JobKind::Tool(call),
                 From::User | From::Live => JobKind::Ask,
             },
             events,
@@ -1218,6 +1234,8 @@ impl VoiceBus {
             }
         }
         let result = self.read_results(&mut reader).await;
+        // One that died said nothing.
+        self.supervisor.live_over();
         let mut count = self.sessions.lock().unwrap();
         *count -= 1;
         if *count == 0 {
@@ -1249,6 +1267,11 @@ impl VoiceBus {
                 if let Some(s) = &self.speech {
                     s.interrupt();
                 }
+            }
+            if matches!(&event, VoiceEvent::Live { state, .. }
+                if ["listening", "ready", "ended"].contains(&state.as_str()))
+            {
+                self.supervisor.live_over();
             }
             let _ = self.tx.send(event);
         }
@@ -1485,6 +1508,8 @@ pub enum Said {
     Halted(bool),
     /// A yes or no for the open prompt: whether it was taken.
     Answered(bool),
+    /// Nothing ran: the text is for the live model, whose session the listener has.
+    Live,
     Ended(Ended),
 }
 
@@ -1548,6 +1573,7 @@ async fn send_request(path: &Path, message: &[u8]) -> io::Result<Said> {
             l if l == IDLE.as_bytes() => return Ok(Said::Halted(false)),
             l if l == ANSWERED.as_bytes() => return Ok(Said::Answered(true)),
             l if l == STALE.as_bytes() => return Ok(Said::Answered(false)),
+            l if l == LIVE.as_bytes() => return Ok(Said::Live),
             l => match serde_json::from_slice(l) {
                 Ok(TaskEvent::End(ended)) => return Ok(Said::Ended(ended)),
                 // The bar answers a prompt with its own buttons, and sees every line on its subscription.
@@ -1689,6 +1715,7 @@ mod tests {
         let mut daemon = Daemon::at(&path);
         let mut feedback = Feedback::at(Some(path.clone()));
         let live = |state: &str| VoiceEvent::Live {
+            hears: true,
             state: state.into(),
             text: String::new(),
             screen: false,
@@ -2065,6 +2092,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_live_model_that_listens_again_ends_its_request() {
+        let events = bus();
+        let soon = Duration::from_millis(100);
+        for (state, over) in [("working", false), ("speaking", false), ("listening", true)] {
+            let live = VoiceEvent::Live {
+                state: state.into(),
+                text: String::new(),
+                hears: true,
+                screen: true,
+            };
+            let line = live.frame().unwrap();
+            events.read_results(&mut line.as_slice()).await.unwrap();
+            let ended = timeout(soon, events.supervisor.live_ended()).await;
+            assert_eq!(ended.is_ok(), over, "{state}");
+        }
+    }
+
+    #[tokio::test]
     async fn the_voice_is_prepared_with_the_request_and_dropped_without_a_reply() {
         use crate::task::EndKind::{Done, Failed};
         for (kind, spoken) in [(Done, vec!["ok", ""]), (Failed, vec![""])] {
@@ -2360,14 +2405,14 @@ mod tests {
     async fn a_live_models_prompt_takes_a_click_or_typing_and_never_a_yes_of_its_own() {
         let events = bus();
         let (jobs, mut worker) = mpsc::unbounded_channel();
-        let act = "{\"command\":\"do\",\"steps\":[{\"op\":\"key\",\"keys\":[\"ctrl\",\"s\"]}]}\n";
+        let act = "{\"command\":\"tool\",\"name\":\"do\",\"args\":{\"steps\":[]}}\n";
         for (line, typed) in [
             (act, false),
             ("{\"command\":\"live\",\"request\":\"send it\"}\n", true),
         ] {
             let mut client = connection(&events, &jobs, line).await;
             let mut job = worker.recv().await.unwrap();
-            assert_eq!(matches!(job.kind, JobKind::Steps(_)), !typed);
+            assert_eq!(matches!(job.kind, JobKind::Tool(_)), !typed);
             let approve = TaskEvent::Approve {
                 text: "send".into(),
                 id: 7,
@@ -2422,41 +2467,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_door_refuses_points_the_clipboard_long_lists_and_a_busy_desktop() {
+    async fn the_door_takes_only_tools_that_act_or_read_and_none_while_a_task_runs() {
         let events = bus();
         let (jobs, mut worker) = mpsc::unbounded_channel();
-        let wait = r#"{"op":"wait","ms":1}"#;
-        for steps in [
-            "[]".into(),
-            format!("[{}]", [wait; 6].join(",")),
-            r#"[{"op":"paste_read"}]"#.into(),
-            r#"[{"op":"check","target":"~/.ssh/id"}]"#.into(),
-            r#"[{"op":"script","code":"1"}]"#.into(),
-            r#"[{"op":"click","at":{"x":1,"y":2}}]"#.into(),
-            // A position needs the picture it is on, both numbers, and no name beside it.
-            r#"[{"op":"click","x":1,"y":2}]"#.into(),
-        ] {
-            let line = format!("{{\"command\":\"do\",\"steps\":{steps}}}\n");
-            let mut client = connection(&events, &jobs, &line).await;
+        let line = |name: &str| {
+            format!("{{\"command\":\"tool\",\"name\":\"{name}\",\"args\":{{}},\"view\":7}}\n")
+        };
+        for name in ["done", "ask_user", "plan", "approve", "shell"] {
+            let mut client = connection(&events, &jobs, &line(name)).await;
             let end: TaskEvent =
                 serde_json::from_slice(&read_line(&mut client).await.unwrap()).unwrap();
-            assert!(matches!(end, TaskEvent::End(e) if !e.success), "{steps}");
+            assert!(matches!(end, TaskEvent::End(e) if !e.success), "{name}");
         }
-        for steps in [
-            r#"[{"op":"click","x":1001,"y":2}]"#,
-            r#"[{"op":"click","x":1}]"#,
-            r#"[{"op":"click","x":1,"y":2,"element":"Save"}]"#,
-            r#"[{"op":"set","x":1,"y":2,"number":1}]"#,
-        ] {
-            assert!(door::check(&serde_json::from_str::<Vec<_>>(steps).unwrap(), Some(1)).is_err());
-        }
-        let steps = r#"[{"op":"click","x":500,"y":0},{"op":"scroll","x":1,"y":1000}]"#;
-        let args = door::check(&serde_json::from_str::<Vec<_>>(steps).unwrap(), Some(7)).unwrap();
-        assert!(args.contains(r#""view":7"#), "{args}");
         assert!(worker.try_recv().is_err());
+        let client = connection(&events, &jobs, &line("script")).await;
+        let job = worker.recv().await.unwrap();
+        assert!(
+            matches!(job.kind, JobKind::Tool(call) if call.name == "script" && call.view == Some(7))
+        );
+        drop(client);
+        while events.running.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         events.running.fetch_add(1, Ordering::SeqCst);
-        let line = format!("{{\"command\":\"do\",\"steps\":[{wait}]}}\n");
-        let mut client = connection(&events, &jobs, &line).await;
+        let mut client = connection(&events, &jobs, &line("do")).await;
         assert_eq!(
             read_line(&mut client).await.unwrap(),
             door::BUSY_ACT.as_bytes()

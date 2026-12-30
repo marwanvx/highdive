@@ -65,7 +65,7 @@ pub(crate) fn discover(entries: &[Entry], query: &str) -> String {
         .take(8)
         .collect();
     if ids.is_empty() {
-        "No declared match. Try another role or file type, or a suitable built-in tool.".into()
+        "No declared match. Try another role or file type, or a suitable built-in tool. A file needs its full path; for a window that is already open, use focus.".into()
     } else {
         let ids: Vec<_> = ids.iter().map(|e| &e.id).collect();
         format!(
@@ -113,7 +113,11 @@ pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
 
 /// Resolve an installed application only. Opening a website is a separate effect.
 pub fn app(name: &str, entries: &[Entry]) -> Result<Open, String> {
-    let entry = find(entries, name)?;
+    // Also by the program it runs, which is what an open window is listed as.
+    let entry = find(entries, name).or_else(|why| {
+        let mut runs = entries.iter().filter(|e| matches_class(name, &e.classes));
+        runs.next().filter(|_| why == NO_MATCH).ok_or(why)
+    })?;
     Ok(Open::App {
         name: entry.name.clone(),
         entry: entry.path.to_string_lossy().into_owned(),
@@ -210,7 +214,7 @@ pub(crate) fn expand(path: &str) -> Result<PathBuf, String> {
         Ok(expanded)
     } else {
         Err(format!(
-            "{path:?} is not absolute and does not start with ~"
+            "{path:?} is not a full path: put its folder first, starting with / or ~/"
         ))
     }
 }

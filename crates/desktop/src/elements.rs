@@ -113,7 +113,7 @@ pub const NOT_RECEIVED: &str = "but no text field reported receiving it";
 /// How many controls of one name are listed when the name does not tell which is meant.
 const MAX_ALIKE: usize = 10;
 
-const TEXT: [&str; 2] = ["textbox", "combobox"];
+pub const TEXT: [&str; 2] = ["textbox", "combobox"];
 
 impl Elements {
     /// The window the items were read from: ids shown for another window are stale, however alike the two look.
@@ -195,7 +195,9 @@ impl Elements {
         let is = |e: &Element, cut: usize| {
             let shown: String = e.name.trim().chars().take(cut).collect();
             let shown = shown.to_lowercase();
-            !want.is_empty() && shown.trim() == want || format!("{} {shown:?}", e.role) == want
+            !want.is_empty() && (shown.trim() == want || first_line(&shown) == want)
+                || format!("{} {shown:?}", e.role) == want
+                || format!("{} {:?}", e.role, first_line(&shown)) == want
         };
         let pick = |fits: &dyn Fn(&Element) -> bool| -> Vec<Element> {
             self.items.iter().filter(|e| fits(e)).cloned().collect()
@@ -260,6 +262,11 @@ impl Elements {
             f64::from(r.y) + f64::from(r.height) / 2.,
         ))
     }
+}
+
+/// Some apps put a whole tooltip in a control's name: "Rectangle", its shortcut and how to use it.
+pub fn first_line(name: &str) -> &str {
+    name.trim().lines().next().unwrap_or_default().trim()
 }
 
 /// Whether `want` is in `name` without cutting a word. Scripts without letter case often write no
@@ -397,6 +404,19 @@ mod tests {
         m.replace(vec![el("Create", 300)]);
         let id = m.named("Create", false, true).unwrap();
         assert_eq!(m.centre(id).unwrap().0, 320.);
+    }
+
+    #[test]
+    fn a_name_with_a_whole_tooltip_is_found_by_its_first_line() {
+        let mut m = Elements::default();
+        m.replace(vec![
+            el("Rounded Rectangle\nShortcut key: O", 0),
+            el("Rectangle\nShortcut key: O", 50),
+        ]);
+        for name in ["rectangle", "button \"Rectangle\""] {
+            let id = m.named(name, false, true).expect(name);
+            assert_eq!(m.centre(id).unwrap().0, 70.);
+        }
     }
 
     #[test]

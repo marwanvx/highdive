@@ -9,7 +9,7 @@ use crate::{
     supervisor::State,
 };
 use highdive_core::{
-    engine::{ANSWER_SHOWN, EMPTY_REPLY},
+    engine::{ANSWER_SHOWN, EMPTY_REPLY, UNFINISHED},
     task::{Phase, Reply},
 };
 use std::{io, time::SystemTime};
@@ -198,6 +198,12 @@ impl<E: Engine, D: Desktop> Agent<E, D> {
                     && !std::mem::replace(&mut asked_again, true)
                 {
                     Some(EMPTY_REPLY)
+                } else if !text.is_empty()
+                    && self.engine.steerable()
+                    && round < self.rounds
+                    && self.tools.goes_on()
+                {
+                    Some(UNFINISHED)
                 } else {
                     None
                 };

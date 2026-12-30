@@ -9,9 +9,10 @@ use highdive_core::{
 };
 use serde_json::Value;
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
@@ -33,9 +34,14 @@ const QUIET_AGAIN: Duration = Duration::from_millis(300);
 const STALE_GAP: Duration = Duration::from_millis(500);
 const STALE_MOST: Duration = Duration::from_secs(3);
 const SILENCE: Duration = Duration::from_secs(120);
+/// With the microphone closed: the next typed request starts a new one that knows the talk.
+const TYPED_SILENCE: Duration = Duration::from_secs(60);
+/// How long the model may take over its next step or word before it no longer counts as working.
+const THINKS: Duration = Duration::from_secs(20);
 /// The user spoke and the server has said nothing at all since.
 const UNANSWERED: Duration = Duration::from_secs(30);
-/// A tool result that takes longer is answered "still running".
+/// A tool result that takes longer is answered "still running", unless a picture is to follow it:
+/// told so in the middle of a drawing, the model went on without seeing it.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// GPT-Live delegates before the last words of the request are transcribed.
 const SETTLE: Duration = Duration::from_millis(600);
@@ -48,11 +54,18 @@ const FRAME: Duration = Duration::from_secs(1);
 const NO_PICTURE: &str = "There is no picture of the screen right now.";
 /// A task that ended in words only: its own report proves nothing.
 const UNPROVEN: &str = "Answered, nothing confirms that anything was done";
+/// Its points are on the picture from before the first.
+const ONE_AT_A_TIME: &str = "Not sent. Send one do at a time and look at the new picture before the \
+next.";
 /// The daemon's answer to a request it handed to the task that runs.
 const ADDED: &str = "Added to the running task.";
 const RETRIES: u8 = 2;
 const AGAIN: &str =
     "Your answer to what I just said got lost and nothing was done. Do what I asked.";
+/// To a new session, which was told the talk: the connection went while a request was worked on.
+const GO_ON: &str = "The connection was lost while you worked on my last request. Look how far it \
+got, then finish it.";
+/// The longest of its words shown at once: the bar takes no more.
 const REPLY_MOST: usize = 2000;
 /// How much of the talk a new session is told.
 const TALK: usize = 3000;
@@ -123,6 +136,12 @@ pub struct Session {
     pub daemon: PathBuf,
     /// Echo-free 16 kHz audio. Closing it ends the session; an error is the sentence to end with.
     pub mic: mpsc::Receiver<Result<Vec<f32>, String>>,
+    /// Whether the microphone is open: else the session is only for what is typed.
+    pub hears: bool,
+    /// What the user types.
+    pub typed: mpsc::UnboundedReceiver<String>,
+    /// The end of the talk so far, also of sessions before this one. In memory only.
+    pub talk: Arc<Mutex<String>>,
     pub speaker: Box<dyn Speaker>,
     /// Play the model's voice. Its words are shown either way.
     pub aloud: bool,
@@ -159,6 +178,8 @@ enum Want {
     Silent,
     /// To go with asking for a lost answer.
     Again,
+    /// To go with what the user typed.
+    Typed(String),
     /// The screen after an action, and what is still to be told about it.
     After {
         report: String,
@@ -197,14 +218,21 @@ struct State {
     unshown: Option<Instant>,
     /// The connection being made is to a new session.
     anew: bool,
-    /// The end of the talk so far, for that, and whether the user spoke last. In memory only.
-    talk: String,
+    /// For that, and whether the user spoke last.
+    talk: Arc<Mutex<String>>,
     heard: bool,
+    hears: bool,
+    /// Typed before the model was ready.
+    early: Vec<String>,
+    /// Since when the model owes its next step or word.
+    owes: Option<Instant>,
     aloud: bool,
     speaker: Box<dyn Speaker>,
     notes: mpsc::UnboundedSender<Note>,
     jobs: JoinSet<()>,
     runs: Vec<Run>,
+    /// Calls made while one runs, for after it.
+    queue: VecDeque<Call>,
     next: u64,
     ready: bool,
     waiting: bool,
@@ -229,6 +257,8 @@ struct State {
     delegation: Option<(String, Instant)>,
     /// Updates a model that takes none gets with its next result.
     unsaid: String,
+    /// The picture after a step is on its way.
+    awaits: bool,
     told: Instant,
     active: Instant,
     spoke: Option<Instant>,
@@ -251,7 +281,9 @@ struct State {
     hushed: usize,
     /// The model never stops sending sound.
     unbroken: bool,
-    /// Steps the model may give one act.
+    /// The model was told the talk before this session.
+    known: bool,
+    /// Steps the model may give one `do`.
     most_steps: usize,
     /// Since the user last began to speak: lost answers asked again, and whether anything ran.
     retries: u8,
@@ -270,6 +302,18 @@ fn samples(time: Duration) -> usize {
 
 fn record(what: &'static str) {
     super::record(what, None);
+}
+
+/// Whether any of these steps aims at a point of a picture.
+fn aimed(steps: &Value) -> bool {
+    let point = |step: &Value| {
+        ["at", "from", "x"]
+            .iter()
+            .any(|key| step.get(key).is_some())
+    };
+    steps
+        .as_array()
+        .is_some_and(|steps| steps.iter().any(point))
 }
 
 fn clip(text: &str) -> String {
@@ -298,13 +342,17 @@ impl Session {
             replied: now,
             unshown: None,
             anew: false,
-            talk: String::new(),
+            talk: self.talk,
             heard: false,
+            hears: self.hears,
+            early: Vec::new(),
+            owes: None,
             aloud: self.aloud,
             speaker: self.speaker,
             notes,
             jobs: JoinSet::new(),
             runs: Vec::new(),
+            queue: VecDeque::new(),
             next: 0,
             ready: false,
             waiting: false,
@@ -323,6 +371,7 @@ impl Session {
             asked: String::new(),
             delegation: None,
             unsaid: String::new(),
+            awaits: false,
             told: now,
             active: now,
             spoke: None,
@@ -338,7 +387,8 @@ impl Session {
             acted_at: None,
             hushed: 0,
             unbroken,
-            most_steps: self.model.steps(),
+            most_steps: super::prompt::steps(self.model),
+            known: false,
             retries: 0,
             acted: false,
         };
@@ -355,7 +405,7 @@ impl Session {
                     heard = self.mic.recv() => match heard {
                         Some(Ok(audio)) => s.microphone(&audio),
                         Some(Err(why)) => break why,
-                        None => break "Live conversation ended.".into(),
+                        None => break "The talk ended.".into(),
                     },
                     event = s.link.events.recv() => match event {
                         Some(Event::Cost(total)) => counted = counted.max(total),
@@ -365,6 +415,7 @@ impl Session {
                             _ => Failure::Closed.sentence(maker),
                         },
                     },
+                    Some(text) = self.typed.recv() => s.typed(text),
                     Some(note) = noted.recv() => if let Some(why) = s.note(note) {
                         break why;
                     },
@@ -429,10 +480,12 @@ impl State {
             "waiting"
         } else if self.speaker.playing() && self.held.is_none() {
             "speaking"
-        } else if !self.runs.is_empty() {
+        } else if !self.runs.is_empty() || self.owes.is_some_and(|at| at.elapsed() < THINKS) {
             "working"
-        } else {
+        } else if self.hears {
             "listening"
+        } else {
+            "ready"
         };
         if self.unshown.is_some_and(|at| at.elapsed() >= SHOWN) {
             self.unshown = None;
@@ -541,15 +594,29 @@ impl State {
         match event {
             Event::Ready => {
                 record("ready");
+                if !std::mem::replace(&mut self.known, true) {
+                    self.recall("The talk before this one, to know and not to answer:");
+                }
                 self.ready = true;
-                if std::mem::take(&mut self.anew) {
-                    self.note = "Connected again. Say the last thing once more.".into();
+                let early = std::mem::take(&mut self.early);
+                if std::mem::take(&mut self.anew) && early.is_empty() {
+                    if self.owes.is_some() {
+                        self.owes = Some(Instant::now());
+                        self.show(None, 0, GO_ON.into(), false);
+                    } else {
+                        let how = if self.hears { "Say" } else { "Type" };
+                        self.note = format!("Connected again. {how} the last thing once more.");
+                    }
+                }
+                for text in early {
+                    self.typed(text);
                 }
                 self.active = Instant::now();
             }
             Event::Audio(pcm) => {
                 let now = Instant::now();
                 if pcm.iter().any(|s| s.unsigned_abs() > 200) {
+                    self.owes = None;
                     self.active = now;
                     self.hushed = 0;
                 } else {
@@ -592,6 +659,7 @@ impl State {
                 }
             }
             Event::Said(words) => {
+                self.owes = None;
                 self.active = Instant::now();
                 self.utterance.clear();
                 self.remember(false, &words);
@@ -625,32 +693,59 @@ impl State {
             }
             // It knows none of the calls that still run: how they end is news to it.
             Event::Anew => {
+                self.queue.clear();
                 self.anew = true;
                 self.dropped = self.pictures;
                 for run in &mut self.runs {
                     run.asker = Asker::News(None);
                 }
-                if !self.talk.is_empty() {
-                    let talk = self.talk.trim();
-                    let text = format!(
-                        "The connection was lost. The talk before that, to know and not to answer:\n{talk}"
-                    );
-                    self.show(None, 0, text, true);
-                }
+                self.recall(
+                    "The connection was lost. The talk before that, to know and not to answer:",
+                );
             }
         }
     }
 
     fn remember(&mut self, user: bool, words: &str) {
-        if self.talk.is_empty() || self.heard != user {
+        let mut talk = self.talk.lock().unwrap();
+        if talk.is_empty() || self.heard != user {
             self.heard = user;
-            self.talk
-                .push_str(if user { "\nUser: " } else { "\nYou: " });
+            talk.push_str(if user { "\nUser: " } else { "\nYou: " });
         }
-        self.talk.push_str(words);
-        let extra = self.talk.chars().count().saturating_sub(TALK);
-        if let Some((cut, _)) = self.talk.char_indices().nth(extra) {
-            self.talk.drain(..cut);
+        talk.push_str(words);
+        let extra = talk.chars().count().saturating_sub(TALK);
+        if let Some((cut, _)) = talk.char_indices().nth(extra) {
+            talk.drain(..cut);
+        }
+    }
+
+    fn recall(&mut self, what: &str) {
+        let talk = self.talk.lock().unwrap().trim().to_owned();
+        if !talk.is_empty() {
+            self.show(None, 0, format!("{what}\n{talk}"), true);
+        }
+    }
+
+    /// What the user typed, with the screen as it is now. The daemon has already taken a "stop" and
+    /// the answer to a question.
+    fn typed(&mut self, text: String) {
+        if !self.ready {
+            return self.early.push(text);
+        }
+        record("typed");
+        self.cut();
+        self.said.clear();
+        self.unshown = None;
+        // A new line even after the user's own last words.
+        self.heard = false;
+        self.remember(true, &text);
+        let now = Instant::now();
+        (self.active, self.spoke, self.owes) = (now, Some(now), Some(now));
+        (self.retries, self.acted) = (0, false);
+        if self.screen {
+            self.picture(Want::Typed(text), Duration::ZERO);
+        } else {
+            self.show(None, 0, text, false);
         }
     }
 
@@ -680,21 +775,34 @@ impl State {
         }
     }
 
+    fn answering(&self) -> bool {
+        (self.runs.iter()).any(|run| matches!(run.asker, Asker::Call(_)))
+    }
+
     fn call(&mut self, call: Call) {
+        // Several made at once run one after another, as any model's do.
+        if call.name != "stop" && self.answering() {
+            return self.queue.push_back(call);
+        }
         self.active = Instant::now();
+        self.owes = None;
         match call.name.as_str() {
-            "act" => {
-                record("tool_act");
-                let Some(steps) = call.args["steps"].as_array().cloned() else {
-                    return self.answer(call, false, "act needs steps");
+            // Aimed on the picture before the one that is on its way.
+            "do" if self.awaits && aimed(&call.args["steps"]) => {
+                self.reply(call, false, ONE_AT_A_TIME, true);
+            }
+            "do" => {
+                record("tool_do");
+                let Some(steps) = call.args["steps"].as_array() else {
+                    return self.answer(call, false, "do needs steps");
                 };
                 if steps.len() > self.most_steps {
-                    let why = "One step per act: call act again for the next, or task for more.";
+                    let why = "One step per do: call do again for the next.";
                     return self.answer(call, false, why);
                 }
                 let at: Vec<[Value; 2]> = (steps.iter())
-                    .filter(|s| s["op"] == "click" && s.get("x").is_some())
-                    .map(|s| [s["x"].clone(), s["y"].clone()])
+                    .filter(|s| s["op"] == "click" && s.get("at").is_some())
+                    .map(|s| [s["at"]["x"].clone(), s["at"]["y"].clone()])
                     .collect();
                 if !at.is_empty() {
                     let again = |(before, _): &(Vec<_>, u64)| at.iter().any(|p| before.contains(p));
@@ -704,23 +812,13 @@ impl State {
                     }
                     self.clicked = Some((at, u64::MAX));
                 }
-                self.start(Asker::Call(call), Work::Act(steps), PATIENCE);
+                let work = Work::Tool(call.name.clone(), call.args.clone());
+                self.start(Asker::Call(call), work, PATIENCE);
             }
-            "task" => {
-                record("tool_task");
-                let request = call.args["request"].as_str().unwrap_or_default().trim();
-                if request.is_empty() {
-                    return self.answer(call, false, "task needs a request");
-                }
-                let work = Work::Task(request.into());
-                if self.link.takes_news {
-                    let started = "Started, not done yet. You will be told how it ends.";
-                    self.answer(call, true, started);
-                    self.start(Asker::News(None), work, PATIENCE);
-                } else {
-                    // Only a result reaches this model, so wait for one a little longer.
-                    self.start(Asker::Call(call), work, PATIENCE + PATIENCE / 2);
-                }
+            "script" | "elements" | "read_text" | "memory" => {
+                record("tool_other");
+                let work = Work::Tool(call.name.clone(), call.args.clone());
+                self.start(Asker::Call(call), work, PATIENCE);
             }
             "stop" => {
                 record("tool_stop");
@@ -752,7 +850,7 @@ impl State {
         let _ = self.link.commands.send(Command::Result {
             call,
             ok,
-            text: clip(&text),
+            text,
             shows,
         });
     }
@@ -760,12 +858,12 @@ impl State {
     fn news(&mut self, text: String, speak: bool, delegation: Option<String>) {
         if self.link.takes_news {
             let _ = self.link.commands.send(Command::News {
-                text: clip(&text),
+                text,
                 speak,
                 delegation,
             });
         } else if speak {
-            self.unsaid = clip(&text);
+            self.unsaid = text;
         }
     }
 
@@ -773,12 +871,22 @@ impl State {
         self.next += 1;
         self.acted = true;
         let id = self.next;
+        // What only reads changes nothing on the screen.
+        let act = matches!(&work, Work::Tool(name, _) if name == "do" || name == "script");
+        // A script works on files; if it did more, the model can look.
+        let show =
+            self.screen && self.link.stills && matches!(&work, Work::Tool(name, _) if name == "do");
+        if show {
+            // The model went on without the picture of its last step. That one, sent late, would be
+            // answered with the same step again.
+            self.dropped = self.pictures;
+        }
         self.runs.push(Run {
             id,
             asker,
             patience: Instant::now() + patience,
-            act: matches!(work, Work::Act(_)),
-            show: matches!(work, Work::Act(_)) && self.screen && self.link.stills,
+            act,
+            show,
         });
         let (daemon, notes, seen) = (self.daemon.clone(), self.notes.clone(), self.seen);
         self.jobs.spawn(async move {
@@ -793,16 +901,19 @@ impl State {
                 TaskEvent::Result { text, .. } => lines.push(text.clone()),
                 _ => {}
             };
-            let act = matches!(work, Work::Act(_));
+            let act = matches!(work, Work::Tool(..));
             let ended = match work {
-                Work::Act(steps) => highdive_core::act_at(&daemon, steps, seen, on).await,
+                Work::Tool(name, args) => {
+                    highdive_core::tool_at(&daemon, name, args, seen, on).await
+                }
                 Work::Task(request) => highdive_core::task_at(&daemon, &request, on).await,
             };
             let how = |ok| if ok { "Finished" } else { "Not done" };
             let (ok, text, how) = match ended {
-                // An act's own step results say what happened; a task's end does.
-                Ok(end) if act && !lines.is_empty() => {
-                    (end.success, lines.join("\n"), how(end.success))
+                // An act's own step results say what happened. The end of a failed one also says why
+                // it stopped and what did not run.
+                Ok(end) if act && end.success && !lines.is_empty() => {
+                    (true, lines.join("\n"), how(true))
                 }
                 Ok(end) if end.kind == EndKind::Said && end.text != ADDED => {
                     (end.success, end.text, UNPROVEN)
@@ -847,6 +958,7 @@ impl State {
 
     fn done(&mut self, id: u64, ok: bool, text: String, how: &str) {
         self.waiting = false;
+        self.owes = Some(Instant::now());
         // Also for a run the user has spoken since: its news is no reason to ask for it again.
         self.acted = true;
         self.active = Instant::now();
@@ -870,6 +982,15 @@ impl State {
                     text
                 };
                 self.reply(call, ok, &text, run.show);
+                if run.show {
+                    let (late, rest): (VecDeque<Call>, _) = (std::mem::take(&mut self.queue)
+                        .into_iter())
+                    .partition(|call| call.name == "do");
+                    self.queue = rest;
+                    for call in late {
+                        self.reply(call, false, ONE_AT_A_TIME, true);
+                    }
+                }
                 String::new()
             }
             Asker::News(delegation) if ok && text == ADDED => {
@@ -885,6 +1006,7 @@ impl State {
             }
         };
         if run.show {
+            self.awaits = true;
             self.picture(Want::After { report, ok }, PAINTED);
         }
     }
@@ -924,19 +1046,22 @@ impl State {
                 }
             }
             Want::Again => self.show(picture, ticket, format!("{AGAIN}{apps}"), false),
+            Want::Typed(text) => self.show(picture, ticket, format!("{text}{apps}"), false),
             Want::Silent => {
                 if picture.is_some() {
                     self.show(picture, ticket, apps.trim().into(), true);
                 }
             }
             Want::After { report, ok } => {
+                self.awaits = false;
                 if ticket <= self.dropped {
-                    return;
+                    // Nothing to see, so the result need not wait for it any longer.
+                    return self.show(None, ticket, String::new(), true);
                 }
                 let words = match (&picture, ok) {
                     (None, _) => "No picture of the screen could be taken.",
                     (_, true) => {
-                        "The screen after that step. If the request has another step, do it now."
+                        "The screen after that step. Check on it that it worked. If something of the request is left, do the next step now without a word. If nothing is, say so in a few words."
                     }
                     (_, false) => "The screen now, after that step failed.",
                 };
@@ -1004,6 +1129,9 @@ impl State {
         self.stops = None;
         self.dropped = self.pictures;
         self.runs.iter_mut().for_each(|run| run.show = false);
+        for call in std::mem::take(&mut self.queue) {
+            self.answer(call, false, "Stopped before it ran.");
+        }
         let daemon = self.daemon.clone();
         self.jobs.spawn(async move {
             let _ = highdive_core::halt_at(&daemon, false).await;
@@ -1045,7 +1173,7 @@ impl State {
     fn tick(&mut self, ticks: u64) -> Option<String> {
         let now = Instant::now();
         if self.speaker.lost() {
-            return Some("The speaker is gone. Live conversation ended.".into());
+            return Some("The speaker is gone, so the talk ended.".into());
         }
         // Stop, every quarter second.
         if ticks % 5 == 1 {
@@ -1068,7 +1196,7 @@ impl State {
             }
         }
         let late: Vec<u64> = (self.runs.iter())
-            .filter(|r| matches!(r.asker, Asker::Call(_)) && now >= r.patience)
+            .filter(|r| matches!(r.asker, Asker::Call(_)) && !r.show && now >= r.patience)
             .map(|r| r.id)
             .collect();
         for id in late {
@@ -1078,7 +1206,14 @@ impl State {
                 false,
             );
         }
+        if !self.answering()
+            && let Some(call) = self.queue.pop_front()
+        {
+            self.call(call);
+        }
+        // Typed requests bring their own picture.
         if self.ready
+            && self.hears
             && self.screen
             && self.link.pictures
             && !self.looking
@@ -1096,12 +1231,15 @@ impl State {
         if self.speaker.playing() || !self.runs.is_empty() {
             self.active = now;
         }
-        (now - self.active >= SILENCE)
-            .then(|| "Live conversation ended after two quiet minutes.".into())
+        if !self.hears {
+            return (now - self.active >= TYPED_SILENCE).then(String::new);
+        }
+        (now - self.active >= SILENCE).then(|| "The talk ended after two quiet minutes.".into())
     }
 }
 
 enum Work {
-    Act(Vec<Value>),
+    /// A tool's name and arguments.
+    Tool(String, Value),
     Task(String),
 }

@@ -17,6 +17,7 @@ use highdive_core::{
         Element as RiskElement, ElementOp, Executor, Files, InputEvent, Open, Preview, Risk,
         Target, Text,
     },
+    engine::UNFINISHED,
     overlay::{self, Shape},
     risk::{self, in_terminal},
     subtitle::{StylePatch, SubtitleStyle, palette},
@@ -25,7 +26,9 @@ use highdive_core::{
 use highdive_desktop::elements::{CONTENT, FieldQuery, FieldTarget, NOT_RECEIVED};
 use highdive_desktop::{
     capture::{filter::Rect as Bounds, moved},
-    elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TOLD_NAME},
+    elements::{
+        Element, Elements, IdError, MAX_NAME, Operability, Outcome, TEXT, TOLD_NAME, first_line,
+    },
     open_windows::Window,
 };
 use std::{
@@ -59,8 +62,19 @@ const UNKNOWN_FOCUS: &str = if cfg!(windows) {
     "focused window unknown or changed since the last view: check the newest view before acting again (on GNOME Wayland, focus comes from the Highdive extension)"
 };
 
+/// Said with an input that changed nothing on the screen: a miss reads like a hit otherwise.
+fn unseen(changed: bool) -> &'static str {
+    if changed {
+        ""
+    } else {
+        ", with no visible change"
+    }
+}
+
 /// How long a step waits for the control it names.
 const APPEAR: Duration = Duration::from_secs(2);
+/// How often a task is told that it is still open.
+const REMINDERS: usize = 5;
 /// Most controls named with a view.
 const TOLD: usize = 40;
 const POLL: Duration = Duration::from_millis(100);
@@ -139,6 +153,8 @@ const MAX_WINDOW_INVENTORY: usize = 64;
 /// Half the side of the box ignored around a point the pointer moved to (the cursor is in frames).
 const CURSOR: f64 = 24.;
 /// One step of a drag: about a display frame.
+/// From this many pixels on, the pointer takes its whole time.
+const GLIDE_WHOLE: f64 = 800.;
 const GLIDE_STEP_MS: u128 = 16;
 /// The least a drag takes: apps need moves in between to see one.
 const DRAG: Duration = Duration::from_millis(200);
@@ -380,6 +396,9 @@ pub struct Tools<D> {
     /// The previous request ended with done, ask_user or a text reply.
     pub(crate) closed: bool,
     pub(crate) acted: bool,
+    /// It did something since it was last told that the task is still open, and how often it was.
+    acted_since: bool,
+    reminded: usize,
     noted: usize,
     pub(crate) thread_keeps_images: bool,
     remaining: usize,
@@ -392,6 +411,8 @@ pub struct Tools<D> {
     /// A live model's `act` is answered as soon as its last input is sent: nothing here depends
     /// on what that paints, and the next view shows it.
     pub(crate) unwaited: bool,
+    /// The call is a live model's own, not one its script makes.
+    pub(crate) live: bool,
     /// The chosen model gives positions as 0 to 1000 across the picture (`Keyed::grid`).
     pub(crate) grid: bool,
     /// The next step is another key press, so nothing waits for this one's animation to end.
@@ -420,6 +441,8 @@ pub struct Tools<D> {
     hit: Option<String>,
     /// The last open request sent, so the same one is not sent twice in a row.
     launched: Option<(Open, VerificationTime)>,
+    /// And the window it got.
+    launched_window: Option<u64>,
     /// The last call's launch never took focus: nothing queued may follow it unseen.
     pub(crate) launch_unfocused: bool,
     /// Text was typed while the keyboard was not in a text field.
@@ -485,6 +508,8 @@ impl<D: Desktop> Tools<D> {
             ended: None,
             closed: false,
             acted: false,
+            acted_since: false,
+            reminded: 0,
             noted: 0,
             thread_keeps_images: false,
             remaining: crate::agent::DEFAULT_ROUNDS,
@@ -493,6 +518,7 @@ impl<D: Desktop> Tools<D> {
             stuck: false,
             quiet: false,
             unwaited: false,
+            live: false,
             grid: false,
             typing_on: false,
             asked: false,
@@ -508,6 +534,7 @@ impl<D: Desktop> Tools<D> {
             aimed_before: None,
             hit: None,
             launched: None,
+            launched_window: None,
             launch_unfocused: false,
             unreceived: false,
             input_at: None,
@@ -683,6 +710,8 @@ impl<D: Desktop> Tools<D> {
         self.entries = None;
         self.ended = None;
         self.acted = false;
+        self.acted_since = false;
+        self.reminded = 0;
         self.noted = 0;
         self.remaining = limit;
         self.limited = false;
@@ -690,6 +719,7 @@ impl<D: Desktop> Tools<D> {
         self.stuck = false;
         self.quiet = false;
         self.unwaited = false;
+        self.live = false;
         self.typing_on = false;
         self.answering = false;
         self.answered = false;
@@ -708,6 +738,27 @@ impl<D: Desktop> Tools<D> {
         self.elements = Elements::default();
         self.pointer = None;
         resume
+    }
+
+    /// Whether an end that leaves something open is questioned first. A model that did nothing
+    /// since the last time means it.
+    pub(crate) fn goes_on(&mut self) -> bool {
+        let ask = std::mem::take(&mut self.acted_since)
+            && self.reminded < REMINDERS
+            && self.remaining > 0;
+        self.reminded += usize::from(ask);
+        ask
+    }
+
+    /// As [`Self::begin_request`], for one call of a live model. Its request goes on over many, so
+    /// the windows listed in the last one can still be chosen; choosing checks them again. What was
+    /// opened is known too, so that it is not opened again.
+    pub(crate) fn begin_call(&mut self) {
+        let windows = std::mem::take(&mut self.window_handles);
+        let launched = (self.launched.take(), self.launched_window);
+        self.begin_request(crate::tools::MAX_STEPS);
+        self.window_handles = windows;
+        (self.launched, self.launched_window) = launched;
     }
 
     /// Set by `done` or `ask_user`; reading it clears it.
@@ -760,11 +811,13 @@ impl<D: Desktop> Tools<D> {
             }
             self.remaining -= 1;
         }
-        self.acted |= call.policy().effect() || call.policy() == Policy::Move;
+        let acts = call.policy().effect() || call.policy() == Policy::Move;
+        self.acted |= acts;
+        self.acted_since |= acts;
         self.launch_unfocused = false;
         let mut call = call;
         // A live model's positions are pixels already (`place`).
-        if self.grid && !self.unwaited {
+        if self.grid && !self.live {
             let size = (self.last.as_ref()).map(|view| (view.image.width, view.image.height));
             if let Err(why) = call.ungrid(size) {
                 return ToolResult::failed(id, why);
@@ -876,10 +929,9 @@ impl<D: Desktop> Tools<D> {
                     (self.announce)(&preview);
                 } else {
                     self.asked = true;
-                    self.remove_pointer().await;
                     // The answer may be clicked: hand the pointer back first, or the user's own
                     // mouse reads as a takeover.
-                    self.release_pointer().await;
+                    self.release_marks().await;
                     let since = Instant::now();
                     let yes = (self.approve)(&preview).await;
                     self.waited
@@ -1618,6 +1670,22 @@ impl<D: Desktop> Tools<D> {
                 None,
             ));
         }
+        // Its window from the last time is in front: opening it again only piles up windows.
+        if matches!(target, Open::App { .. })
+            && let Some((sent, _)) = &self.launched
+            && *sent == target
+            && let Some(window) = self.launched_window
+            && self.focused_window_id().await? == Some(window)
+        {
+            self.phase(Phase::LaunchAlreadySent);
+            self.shown_window = Some(window);
+            // Asked for once more, it means a second window.
+            self.launched = None;
+            return Ok((
+                "It is open and in front already: go on in it. No second launch was issued. Open it again only for a second window.".into(),
+                None,
+            ));
+        }
         let label = match &target {
             Open::App { name, .. } => name,
             Open::Url(t) | Open::File(t) | Open::Program(t) | Open::Folder(t) => t,
@@ -1644,6 +1712,7 @@ impl<D: Desktop> Tools<D> {
             result = self.desktop.launch(authorized) => result.map_err(|e| e.to_string())?,
         }
         self.launched = Some((target.clone(), VerificationTime::now()));
+        self.launched_window = None;
         self.phase(Phase::LaunchFocus);
         let mut launch = Launch {
             target,
@@ -1670,6 +1739,7 @@ impl<D: Desktop> Tools<D> {
         };
         let status = if let Some(window) = selected {
             self.shown_window = Some(window.id);
+            self.launched_window = Some(window.id);
             self.await_paint().await;
             self.phase(Phase::FocusConfirmed);
             format!("focused {}", safe_app_id(&window.app))
@@ -1857,7 +1927,9 @@ impl<D: Desktop> Tools<D> {
     fn publish(&mut self) {
         if let Some(view) = &self.last
             && self.supervisor.view_wanted()
-            && let Ok(jpeg) = view.image.to_jpeg()
+            // Without the numbers on the controls: each call counts them anew, so a number the
+            // model read here would press another control.
+            && let Ok(jpeg) = view.ordinary().to_jpeg()
         {
             let size = (view.image.width, view.image.height);
             let number = self.supervisor.viewed(jpeg);
@@ -1881,10 +1953,13 @@ impl<D: Desktop> Tools<D> {
     pub(crate) async fn place(
         &mut self,
         number: Option<u64>,
-        steps: &mut serde_json::Value,
+        args: &mut serde_json::Value,
     ) -> Result<(), String> {
         const OLD: &str =
             "that picture is too old, so nothing was clicked: look at the screen again";
+        if number.is_none() {
+            return Err("you have no picture of the screen yet: call look first".into());
+        }
         let seen = (self.shared.iter())
             .find(|s| Some(s.number) == number && s.at.elapsed() < PLACED)
             .ok_or(OLD)?;
@@ -1895,14 +1970,7 @@ impl<D: Desktop> Tools<D> {
                 "the window changed since that picture, so nothing was clicked: look again".into(),
             );
         }
-        for step in steps.as_array_mut().into_iter().flatten() {
-            for (key, length) in [("x", width), ("y", height)] {
-                if let Some(at) = step.get(key).and_then(serde_json::Value::as_f64) {
-                    let at = at / 1000. * f64::from(length);
-                    step[key] = at.min(f64::from(length.saturating_sub(1))).into();
-                }
-            }
-        }
+        crate::tools::ungrid(args, (width, height))?;
         self.desktop.clear_frame();
         self.show(target);
         Ok(())
@@ -2146,7 +2214,10 @@ impl<D: Desktop> Tools<D> {
     /// `typing`: text goes into it.
     async fn element_for(&mut self, element: &str, typing: bool) -> Result<u32, String> {
         self.observe().await?;
-        if let Ok(id) = element.trim().parse::<u32>() {
+        // A live model is shown no numbers, so "3" is the key of a calculator.
+        if !self.live
+            && let Ok(id) = element.trim().parse::<u32>()
+        {
             self.refresh().await?;
             let named = |e: &Element| e.name.trim() == element.trim();
             let other = self.elements.resolve(id).is_ok_and(|e| !named(e));
@@ -2184,7 +2255,7 @@ impl<D: Desktop> Tools<D> {
                 }
                 // Time will not tell two controls of one name apart.
                 Err(same) if !same.is_empty() && !opening => {
-                    return Err(Self::several(element, &same));
+                    return Err(self.several(element, &same));
                 }
                 Err(_) => match self.elements.named(element, typing, true) {
                     Ok(id) if !opening => {
@@ -2198,13 +2269,10 @@ impl<D: Desktop> Tools<D> {
             if last {
                 return Err(if alike.is_empty() {
                     let mut why = format!("no control named {element:?} appeared");
-                    // A live model has no fresh picture to pick from: say what there is.
-                    if self.unwaited {
-                        why.push_str(&self.some_names());
-                    }
+                    why.push_str(&self.some_names());
                     why
                 } else {
-                    Self::several(element, &alike)
+                    self.several(element, &alike)
                 });
             }
             tokio::select! {
@@ -2217,9 +2285,14 @@ impl<D: Desktop> Tools<D> {
 
     fn some_names(&self) -> String {
         let names: Vec<String> = (self.elements.items().iter())
-            .map(|e| e.name.trim().chars().take(TOLD_NAME).collect::<String>())
+            .map(|e| {
+                first_line(&e.name)
+                    .chars()
+                    .take(TOLD_NAME)
+                    .collect::<String>()
+            })
             .filter(|name| !name.is_empty())
-            .take(20)
+            .take(60)
             .collect();
         if names.is_empty() {
             return String::new();
@@ -2287,7 +2360,15 @@ impl<D: Desktop> Tools<D> {
         self.told = (window, now);
     }
 
-    fn several(name: &str, alike: &[String]) -> String {
+    fn several(&self, name: &str, alike: &[String]) -> String {
+        if self.live {
+            let unnumbered = |a: &String| a.split_once(' ').map_or("", |(_, a)| a).to_owned();
+            let alike: Vec<_> = alike.iter().map(unnumbered).collect();
+            return format!(
+                "{name:?} fits several, from the top down: {}. Write one of these in full, or use at",
+                alike.join(", ")
+            );
+        }
         format!(
             "{name:?} fits several, from the top down: {}. Use one's number as element, or at",
             alike.join(", ")
@@ -2375,7 +2456,22 @@ impl<D: Desktop> Tools<D> {
     }
 
     async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
-        self.point(spot, false).await;
+        if self.glide.is_zero() {
+            self.point(spot, false).await;
+        } else {
+            // The user may have moved it since the last step.
+            let from = self.desktop.pointer_position().await;
+            self.pointer = from.map_err(|e| e.to_string())?;
+            // A short way takes less, or a drawing's many small moves add up.
+            let far =
+                (self.pointer).map_or(1., |(x, y)| (spot.0 - x).hypot(spot.1 - y) / GLIDE_WHOLE);
+            let travel = self.glide.mul_f64(far.sqrt().clamp(0.25, 1.));
+            self.point_in(spot, false, travel).await;
+            self.desktop.glide(true);
+            let there = self.glide_to(spot, travel).await;
+            self.desktop.glide(false);
+            there?;
+        }
         let event = InputEvent::Move {
             x: spot.0,
             y: spot.1,
@@ -2792,10 +2888,10 @@ impl<D: Desktop> Tools<D> {
                 if !pressed {
                     self.release_pointer().await;
                 }
-                settled?;
+                let unseen = unseen(settled?);
                 match self.hit.take() {
-                    Some(hit) => said(&format!("clicked {hit}")),
-                    None => said("clicked"),
+                    Some(hit) => said(&format!("clicked {hit}{unseen}")),
+                    None => said(&format!("clicked{unseen}")),
                 }
             }
             Call::Drag {
@@ -2844,8 +2940,8 @@ impl<D: Desktop> Tools<D> {
                     .settle(&before, &[near(from), near(to)], VerificationTime::now())
                     .await;
                 self.release_pointer().await;
-                settled?;
-                said("dragged")
+                let unseen = unseen(settled?);
+                said(&format!("dragged{unseen}"))
             }
             Call::TypeText {
                 text,
@@ -3002,6 +3098,10 @@ impl<D: Desktop> Tools<D> {
                 let query = query.map(|q| q.trim().to_lowercase());
                 let mut matches = 0;
                 for e in rows {
+                    // Without its number a control with no name cannot be chosen, but a field alone can.
+                    if self.live && e.name.trim().is_empty() && !TEXT.contains(&e.role) {
+                        continue;
+                    }
                     let limit = if let Some(q) = &query {
                         if !e.name.to_lowercase().contains(q) {
                             continue;
@@ -3012,7 +3112,11 @@ impl<D: Desktop> Tools<D> {
                     };
                     matches += 1;
                     let name: String = e.name.trim().chars().take(limit).collect();
-                    text.push_str(&format!("{} {} {name:?}\n", e.id, e.role));
+                    // A live model's next call counts them anew.
+                    if !self.live {
+                        text.push_str(&format!("{} ", e.id));
+                    }
+                    text.push_str(&format!("{} {name:?}\n", e.role));
                 }
                 if matches == 0 {
                     return said(
@@ -3102,11 +3206,25 @@ impl<D: Desktop> Tools<D> {
                 let all = tokio::time::timeout(LIST_WINDOWS_DEADLINE, self.current_windows())
                     .await
                     .map_err(|_| "window inventory timed out")??;
-                match highdive_desktop::open_windows::pick(&all, app.as_deref(), title.as_deref()) {
-                    Ok(w) => self.focus_window(None, w.clone()).await,
+                let pick = |all: &[Window]| {
+                    highdive_desktop::open_windows::pick(all, app.as_deref(), title.as_deref())
+                        .cloned()
+                };
+                match pick(&all) {
+                    Ok(w) => self.focus_window(None, w).await,
                     Err(why) => {
                         let focused = self.focused_window_id().await?;
+                        let front = all.iter().find(|w| focused == Some(w.id)).cloned();
                         let open = self.describe_windows(all, focused);
+                        // One of several is in front: that is what was asked, unless another is meant.
+                        if let Some(front) = front
+                            && pick(std::slice::from_ref(&front)).is_ok()
+                        {
+                            let (done, _) = self.focus_window(None, front).await?;
+                            return said(&format!(
+                                "{done}: it was in front already. For another of its windows, focus that one's handle.\n{open}"
+                            ));
+                        }
                         Err(format!("{why}\n{open}"))
                     }
                 }
@@ -3134,6 +3252,10 @@ impl<D: Desktop> Tools<D> {
                 success,
                 remaining,
             } => {
+                // Partly done is an end too, and the usual way out of work it could still do.
+                if (!success || remaining.is_some()) && self.goes_on() {
+                    return Err(UNFINISHED.into());
+                }
                 if let Some(gap) = remaining {
                     self.ended = Some(End::Partial(format!("{summary} {gap}")));
                     return said("partial result");

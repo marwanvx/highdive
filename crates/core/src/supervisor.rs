@@ -29,6 +29,7 @@ pub struct Supervisor(
     Arc<Mutex<Typed>>,
     Arc<Notify>,
     Arc<Mutex<Look>>,
+    Arc<Notify>,
 );
 
 /// The newest filtered view of the desktop, kept only while a live session asks for one.
@@ -222,6 +223,16 @@ impl Supervisor {
     /// A request is likely to follow: the text box opened or the talk key went down.
     pub fn expect(&self) {
         self.3.notify_one();
+    }
+
+    /// A live model's request is over: it listens again, or its session ended.
+    pub fn live_over(&self) {
+        self.5.notify_one();
+    }
+
+    /// Ready when a live model's request is over (see [`Supervisor::live_over`]).
+    pub async fn live_ended(&self) {
+        self.5.notified().await;
     }
 
     /// Stop only the running task (its client hung up); requests queued behind it still run.

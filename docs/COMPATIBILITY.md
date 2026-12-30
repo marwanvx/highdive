@@ -69,7 +69,7 @@ Time limits for accessibility, the GNOME extension, frames and `doctor` checks a
 
 Processors without AVX2 are tested only by emulating one in CI, not on a real old machine.
 
-## Live conversation
+## Live models
 
 Tested on Linux with local servers that imitate Google's and OpenAI's and with made-up audio devices: never against the real services, a real microphone or a real speaker, and not on Windows. Echo removal needs no AVX2.
 

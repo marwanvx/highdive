@@ -4,14 +4,14 @@
 // Residual risk: another process of the same user that claims the name first.
 // PointerTakeover is the one thing seen of the mouse: physical pointer input while the agent is using
 // the one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. The user's
-// pointer is never hidden or replaced (Highdive draws its own beside it); afterwards it goes back where
-// the user left it.
-// EscapePressed is the one thing seen of the keyboard: a fresh Escape press, observed on the stage
-// without consuming it and sent to that same owner only. No other key is read or reported.
+// pointer is never hidden or replaced (Highdive draws its own beside it), and stays where the agent left it.
+// EscapePressed is the one thing seen of the keyboard: a fresh Escape press, sent to that same owner only.
+// The focused app still gets the key. No other key is read or reported.
 // CommitText puts the agent's text into the focused text field, as the on-screen keyboard does.
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Cairo from 'gi://cairo';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -20,7 +20,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 // With this file's own query, so an update replaces these too (see extension.js).
 const query = import.meta.url.match(/\?.*/)?.[0] ?? '';
 const {bounds, clip, lifetime, paint, paintPointer, parse, place, DRAW_MS, GLIDE_MS, MAX_MS, POINTER_BOX, RING_MS} = await import(`./overlay.js${query}`);
-const {IFACE, PATH, TRUSTED_NAME, XML, atTarget, captured, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} = await import(`./windows.js${query}`);
+const {IFACE, PATH, TRUSTED_NAME, XML, covered, find, freshEscape, isTrusted, listing, physicalPointer, snapshot} = await import(`./windows.js${query}`);
 
 const DEBOUNCE_MS = 30;
 // An app reads one committed text at a time: a second one sent too soon replaces the first.
@@ -59,10 +59,31 @@ export default class HighdiveWindows {
         global.stage.connectObject('captured-event', (_stage, event) => {
             // Never consume the event or restore over the user's new position.
             if (this._pointer && physicalPointer(event, Clutter.EventType)) {
-                this._release(false);
+                this._release();
                 this._emit('PointerTakeover', null);
             }
-            return captured(event, Clutter, () => this._emit('EscapePressed', null));
+            return Clutter.EVENT_PROPAGATE;
+        }, this);
+        this._watchEscape();
+    }
+
+    // The stage sees no key that goes to a Wayland app (seen on GNOME 50). A shortcut is looked up for every
+    // key, and one that the filter turns down goes on to the app as if there were no shortcut.
+    _watchEscape() {
+        this._escape = global.display.grab_accelerator('Escape', Meta.KeyBindingFlags.NONE);
+        if (this._escape === Meta.KeyBindingAction.NONE) {
+            console.error('Highdive cannot see Escape: something else holds it');
+            return;
+        }
+        const name = Meta.external_binding_name_for_action(this._escape);
+        // The Shell's own filter runs first and would end the search.
+        Main.wm.allowKeybinding(name, Shell.ActionMode.ALL);
+        global.window_manager.connectObject('filter-keybinding', (_wm, binding) => {
+            if (binding.get_name() !== name)
+                return false;
+            if (freshEscape(Clutter.get_current_event(), Clutter))
+                this._emit('EscapePressed', null);
+            return true;
         }, this);
     }
 
@@ -70,8 +91,10 @@ export default class HighdiveWindows {
         this._clear();
         this._removeOwnPointer();
         this._release();
+        if (this._escape !== Meta.KeyBindingAction.NONE)
+            global.display.ungrab_accelerator(this._escape);
         Gio.bus_unwatch_name(this._daemon);
-        for (const obj of [global.display, global.backend.get_monitor_manager(), global.workspace_manager,
+        for (const obj of [global.display, global.window_manager, global.backend.get_monitor_manager(), global.workspace_manager,
             Main.overview, global.stage, ...this._windows])
             obj.disconnectObject(this);
         if (this._timer)
@@ -211,12 +234,10 @@ export default class HighdiveWindows {
         });
     }
 
-    // The agent is about to move the one seat pointer to (x, y). The first call of a use notes where the
-    // user's pointer is, before anything moves it. Nothing is drawn and the native pointer stays visible.
-    PointerAtAsync([x, y], invocation) {
+    // The agent is about to move the one seat pointer: until the release, the user's own hand on it is a takeover.
+    PointerAtAsync(_params, invocation) {
         this._trusted(invocation, () => {
-            const p = this._pointer ??= {original: global.get_pointer().slice(0, 2), timer: 0};
-            p.point = [x, y];
+            const p = this._pointer ??= {timer: 0};
             if (p.timer)
                 GLib.source_remove(p.timer);
             p.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MAX_MS, () => {
@@ -394,21 +415,13 @@ export default class HighdiveWindows {
         d.actor.destroy();
     }
 
-    // Put the user's pointer back, unless the user has moved it since the agent left it.
-    _release(restore = true) {
+    _release() {
         const p = this._pointer;
         if (!p)
             return;
         this._pointer = null;
         if (p.timer)
             GLib.source_remove(p.timer);
-        if (!restore || !atTarget(global.get_pointer(), p.point))
-            return;
-        try {
-            seat(global.stage, Clutter).warp_pointer(...p.original);
-        } catch (error) {
-            console.error('Highdive could not restore the pointer', error);
-        }
     }
 
     _trusted(invocation, run) {
@@ -428,6 +441,6 @@ export default class HighdiveWindows {
     }
 
     get Version() {
-        return 11;
+        return 12;
     }
 }

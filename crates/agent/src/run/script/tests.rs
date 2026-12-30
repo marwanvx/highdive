@@ -112,14 +112,18 @@ fn every_function_on_new_files_runs_without_asking() {
 }
 
 #[test]
-fn replace_and_trim_give_the_new_text_and_change_it_in_place() {
+fn replace_and_trim_give_the_new_text_and_leave_the_old() {
     let mut b = bench(true);
     b.put("a.txt", "  one two one\n");
     b.ok(r#"write("$D/b.txt", read("$D/a.txt").replace("one", "1").replace('t', 'T').trim());"#);
     assert_eq!(b.text("b.txt").unwrap(), "1 Two 1");
-    let said =
-        b.ok(r#"let s = " a-b "; s.replace("-", '+'); s.replace('a', "c"); s.trim(); print(s);"#);
-    assert_eq!(said, "c+b\n");
+    let said = b.ok(
+        r#"let s = " a-b "; print(s.replace("-", '+').replace('a', "c").trim_start() + "|" + s.trim_end() + "|" + s);"#,
+    );
+    assert_eq!(said, "c+b | a-b| a-b \n");
+    // What a rename needs: both names.
+    b.ok(r#"let n = "b.txt"; let to = n.replace("b", "c"); move("$D/" + n, "$D/" + to);"#);
+    assert_eq!(b.text("c.txt").unwrap(), "1 Two 1");
 }
 
 #[cfg(unix)]

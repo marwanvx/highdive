@@ -74,7 +74,7 @@ const bar = readFileSync(join(__dirname, "..", "Bar.qml"), "utf8").replaceAll("\
 
 function ball(shown, live, peak) {
     const level = Function("bar", "return " + bar.match(/\n        level: (.*)\n/)[1])({ phase: shown === "Live" ? "Idle" : shown, live, peak })
-    const state = { phase: shown, live, level, reduced: false, slow: false, working: false, lively: true, rest: 0,
+    const state = { phase: shown, live, voice: true, level, reduced: false, slow: false, working: false, lively: true, rest: 0,
         busy: true, clock: 0, w: 140, h: 44, d: 1, wantW: 140, wantH: 44, v: { w: 0, h: 0, d: 0 }, lift: 0, beam: 0,
         flash: 0, loud: { x: 0, y: 0, z: 0 } }
     state.pill = state
@@ -88,7 +88,7 @@ function ball(shown, live, peak) {
     return state.loud.x
 }
 
-test("the ball moves with the microphone in a live conversation", () => {
+test("the ball moves with the microphone in a talk with a live model", () => {
     for (const live of ["listening", "speaking", "working"]) assert.ok(ball("Live", live, 80) > 0.6, live)
     assert.equal(ball("Live", "connecting", 80) < 0.01, true)
     assert.ok(ball("Listening", "", 80) > 0.6)

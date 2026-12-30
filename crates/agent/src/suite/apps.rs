@@ -601,8 +601,7 @@ let from = []; let to = [];
 for n in list(d) {
     if n.starts_with("IMG_") {
         from.push(d + n);
-        n.replace("IMG_", "holiday-");
-        to.push(d + n);
+        to.push(d + n.replace("IMG_", "holiday-"));
     }
 }
 move(from, to);"#,

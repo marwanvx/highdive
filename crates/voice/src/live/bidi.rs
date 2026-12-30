@@ -181,6 +181,9 @@ impl Protocol for GeminiBidi {
             } => json!({"realtimeInput": {
                 "video": {"mimeType": "image/jpeg", "data": base64(jpeg)},
             }}),
+            Command::Show {
+                jpeg: None, text, ..
+            } if text.is_empty() => return Vec::new(),
             // Not a finished turn, so it is known and not answered.
             Command::Show {
                 text, silent: true, ..

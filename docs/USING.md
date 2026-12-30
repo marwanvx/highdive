@@ -14,7 +14,7 @@ While you talk the bar says **Listening**. While a task runs it names what it is
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
-While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. Yours stays yours: it is never hidden, and you can click through the orange one. There is only one real mouse pointer, so for a click or a scroll Highdive borrows it and puts it back at once.
+While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. You can click through it. There is only one real mouse pointer, so Highdive moves yours to each place it clicks and leaves it there. You can move it between steps.
 
 - Drag the bar to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
 - Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.
@@ -115,26 +115,23 @@ These spoken commands run locally when they are the whole sentence: stop, cancel
 
 Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) and `aplay` (package `alsa-utils`) are on your PATH and a voice is downloaded with `highdive setup voice download tts`. Otherwise they are only written on the screen. **Read replies aloud**, under Settings → Voice and microphone, says what is missing and can download the voice.
 
-### Live conversation
+### Live models
 
-Talk and be answered aloud, and let a model that can see watch your screen while you talk. It is off until you turn it on. It is new, so expect rough edges, and tell us what breaks.
+A live model hears you, answers aloud and can watch your screen while you talk. It does the whole job itself, like any other model: it clicks, types, draws, works with files and runs scripts, and the same risky actions wait for your click on **Allow**. Saying yes does not approve one.
 
-1. In Settings, open **Live conversation** and pick a model. Each says whether it can see your screen, and its maker and price.
-2. It uses your Google Gemini or OpenAI key, the same one as under **AI provider and key**. If none is saved, paste it there.
-3. Read what leaves your computer, beside the button: your voice for the whole conversation and, with **Let it see your screen** on, a picture of the window in front about once a second. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak or after something was done. The switch starts on for a model that can see; switch it off if you only want to talk. Off counts at once, also if you leave without pressing **Turn on**, and another model you pick stays off. It costs money for every minute and counts toward your daily spending limit. On its free plan Google allows only a few talks a day (connection checks and reconnections count too) and may use what you send to improve its products.
-4. Press **Turn on**. Highdive checks the connection with your key, then shows **Ready** or says why not and what to do. If the check fails, Live stays as it was.
+1. In Settings, open **Model** and pick one. With Google Gemini as your provider there are Gemini Live, Gemini 4 Live and Gemini Live Duplex; with OpenAI there is GPT-Live. It uses the key you already saved for that provider.
+2. Press the microphone button on the bar and talk, or press the talk key once (no need to hold it). You can talk over the model. Press the button again, or **Stop**, or Escape twice, to end.
+3. Or type, as always. Gemini Live and Gemini 4 Live take what you type too, with the microphone closed. With Gemini Live Duplex and GPT-Live, which take no typed text, the usual model of the same provider does it with the same key. GPT-Live hands that model everything you ask it to do, as it cannot use a computer itself.
 
-   GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) when you press **Turn on**, or else at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
+The page of the model says what it costs and what leaves your computer: your voice for the whole talk and, with **Let it see your screen** on, a picture of the window in front about once a second. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak, when you type and after something was done. The switch counts at once. Every minute costs money and counts toward your daily spending limit. On its free plan Google allows only a few talks a day (reconnections count too) and may use what you send to improve its products.
 
-To talk, press the microphone button on the bar, or the talk key once (no need to hold it). The bar says **Live** and whether it is listening, speaking or working, and **Sees screen** when pictures are sent. The bar's light moves with your voice; if the microphone gives no sound at all, the bar says so. You can talk over the model. Its words are on the screen too; to only read them, switch off **Read replies aloud** under Settings → Voice and microphone (from the next talk).
+The bar shows the model's name, whether it is listening, speaking or which step it is on, and **Sees screen** when pictures are sent. Its light moves with your voice; if the microphone gives no sound at all, the bar says so. The model's words are on the screen too; to only read them, switch off **Read replies aloud** under Settings → Voice and microphone (from the next talk).
 
-It sees the window in front and knows the names of the other open apps, so you can ask for one of those. If Settings is open, it is minimized when a talk with the screen starts. If the connection is lost, the bar says so and Highdive connects again by itself; what you say meanwhile is not heard. A live conversation needs a steady upload of about 50 KB a second.
+It sees the window in front and knows the names of the other open apps, so you can ask for one of those. If Settings is open, it is minimized when a talk with the screen starts. If the connection is lost, the bar says so and Highdive connects again by itself; what you say meanwhile is not heard. A talk needs a steady upload of about 50 KB a second. It ends by itself after two quiet minutes, and never starts by itself.
 
- The model does small things itself and hands longer work to your AI model. To stop, press the microphone button or **Stop**, or Escape twice. It also ends by itself, for example after two quiet minutes, and the bar says why. It never starts by itself. A risky action still waits for your click on **Allow**: saying yes does not approve it.
+GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
 
-It can click by the name of a control, or at a place on the picture it sees. Gemini Live Duplex takes one step at a time.
-
-On the same page, **Check connection** tries a model that is on again, and lets you replace a key it refuses. To go back to the normal way of talking, choose **Off**. A live model cannot do typed tasks, so it is not offered under **Model**.
+To go back, pick any other model.
 
 ## Custom instructions
 

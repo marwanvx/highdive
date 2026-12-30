@@ -9,9 +9,45 @@ const NAVIGATED: f64 = 0.2;
 /// Half the side of the box around an aimed point that must still look as it did.
 const AIM: f64 = 24.;
 
-/// Whether most of what is around any point this step aims at has been replaced.
-fn covered(call: &Call, seen: &Image, now: &Image) -> bool {
-    let points = match call {
+/// The box a drag stays in. A shape it paints there is no new view: the next one may touch it.
+pub(super) fn crossed(call: &Call) -> Option<Region> {
+    let Call::Drag { from, to, path, .. } = call else {
+        return None;
+    };
+    let points = || path.iter().flatten().chain([from, to]);
+    let least = |of: fn(&Point) -> f64| points().map(of).fold(f64::MAX, f64::min) - AIM;
+    let most = |of: fn(&Point) -> f64| points().map(of).fold(f64::MIN, f64::max) + AIM;
+    let (x, y) = (least(|p| p.x), least(|p| p.y));
+    Some(Region {
+        x,
+        y,
+        w: most(|p| p.x) - x,
+        h: most(|p| p.y) - y,
+    })
+}
+
+/// Whether a step can no longer aim on the view the model saw. After a large change, such as a filled
+/// canvas or a new page, a point still holds where something distinct looks just as it did.
+fn moved_on(call: &Call, drawn: &[Region], seen: &Image, now: &Image) -> bool {
+    // Only another drag goes on where one painted: a drop may also have opened a dialog there.
+    let drawn = match call {
+        Call::Drag { .. } => drawn,
+        _ => &[],
+    };
+    let points = points(call);
+    let holds = |p: &Point| {
+        let area = around(p);
+        matches!((seen.crop(&area), now.crop(&area)),
+            (Some(a), Some(b)) if !a.plain() && a.share_changed(&b) < 0.02)
+    };
+    covered(&points, drawn, seen, now)
+        || seen.share_changed_beside(now, drawn) > NAVIGATED
+            && (points.is_empty() || !points.iter().all(holds))
+}
+
+/// Where a step aims. None: at an element's number.
+fn points(call: &Call) -> Vec<Point> {
+    match call {
         Call::Click { at, .. } | Call::Move { at, .. } | Call::Scroll { at, .. } => {
             at.iter().copied().collect()
         }
@@ -21,14 +57,26 @@ fn covered(call: &Call, seen: &Image, now: &Image) -> bool {
             points
         }
         _ => vec![],
+    }
+}
+
+fn around(p: &Point) -> Region {
+    Region {
+        x: p.x - AIM,
+        y: p.y - AIM,
+        w: 2. * AIM,
+        h: 2. * AIM,
+    }
+}
+
+/// Whether most of what is around any of these points has been replaced, other than by what a
+/// drag painted.
+fn covered(points: &[Point], drawn: &[Region], seen: &Image, now: &Image) -> bool {
+    let painted = |p: &Point| {
+        (drawn.iter()).any(|r| p.x >= r.x && p.y >= r.y && p.x <= r.x + r.w && p.y <= r.y + r.h)
     };
-    points.into_iter().any(|p| {
-        let area = Region {
-            x: p.x - AIM,
-            y: p.y - AIM,
-            w: 2. * AIM,
-            h: 2. * AIM,
-        };
+    points.iter().filter(|p| !painted(p)).any(|p| {
+        let area = around(p);
         matches!((seen.crop(&area), now.crop(&area)), (Some(a), Some(b)) if a.share_changed(&b) > 0.5)
     })
 }
@@ -52,10 +100,12 @@ fn aims(call: &Call) -> bool {
 
 /// What the next step of a group or a script may still rely on.
 #[derive(Default)]
-pub(super) struct Footing {
+pub(crate) struct Footing {
     /// The view the model saw, to tell when its positions stop applying.
     pub(super) seen: Option<Image>,
     pub(super) stale: bool,
+    /// Where drags went since.
+    pub(super) drawn: Vec<Region>,
 }
 
 pub(super) const STOPPED: &str = "stopped or paused by the user";
@@ -97,9 +147,8 @@ impl<D: Desktop> Tools<D> {
                 self.late = Some(seen.clone());
             } else {
                 let now = self.settled().await;
-                footing.stale = now.is_none_or(|now| {
-                    seen.share_changed(&now) > NAVIGATED || covered(call, seen, &now)
-                });
+                let moved = now.is_none_or(|now| moved_on(call, &footing.drawn, seen, &now));
+                footing.stale = moved;
                 if self.supervisor.state() != State::Running {
                     return Err(STOPPED);
                 }
@@ -194,10 +243,11 @@ impl<D: Desktop> Tools<D> {
                 continue;
             }
             untouched = false;
+            footing.drawn.extend(crossed(call));
             match self
                 .between_steps(
                     handoff,
-                    footing.seen.as_ref(),
+                    Some(&footing),
                     steps[n..].iter().any(|(_, c)| aims(c)),
                 )
                 .await
@@ -275,7 +325,7 @@ impl<D: Desktop> Tools<D> {
     pub(crate) async fn between_steps(
         &mut self,
         handoff: bool,
-        seen: Option<&Image>,
+        footing: Option<&Footing>,
         aimed_later: bool,
     ) -> Result<bool, String> {
         // Nothing queued may follow a launch that never took focus: the model has not seen
@@ -307,9 +357,77 @@ impl<D: Desktop> Tools<D> {
         if !aimed_later {
             return Ok(false);
         }
-        Ok(match (seen, self.baseline().await) {
-            (Some(seen), Some(now)) => seen.share_changed(&now) > NAVIGATED,
-            _ => true,
-        })
+        // With one, `ready` compares them where the next step aims, once the screen is quiet.
+        Ok(footing.is_none_or(|f| f.seen.is_none()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The door goes into the wall that was painted before it; the toolbox beside them is untouched.
+    #[test]
+    fn a_painted_shape_is_no_new_view_but_a_dialog_is() {
+        let drag = |json: &str| {
+            step(&serde_json::from_str(json).unwrap())
+                .unwrap()
+                .1
+                .remove(0)
+                .1
+        };
+        let wall = drag(r#"{"op":"drag","at":{"x":100,"y":100},"to":{"x":250,"y":250}}"#);
+        let door = drag(r#"{"op":"drag","at":{"x":160,"y":180},"to":{"x":190,"y":250}}"#);
+        let seen = Image {
+            width: 300,
+            height: 300,
+            bgr: vec![255; 300 * 300 * 3],
+        };
+        let paint = |x: std::ops::Range<usize>, y: std::ops::Range<usize>| {
+            let mut now = seen.clone();
+            for y in y {
+                now.bgr[(y * 300 + x.start) * 3..(y * 300 + x.end) * 3].fill(0);
+            }
+            now
+        };
+        let mut footing = Footing::default();
+        let stale = |footing: &Footing, now: &Image| moved_on(&door, &footing.drawn, &seen, now);
+        let painted = paint(100..250, 100..250);
+        assert!(stale(&footing, &painted), "nothing of ours painted it");
+        footing.drawn.extend(crossed(&wall));
+        assert!(!stale(&footing, &painted));
+        assert!(stale(&footing, &paint(0..300, 0..300)), "another page");
+        let click = drag(r#"{"op":"click","at":{"x":175,"y":200}}"#);
+        assert!(
+            moved_on(&click, &footing.drawn, &seen, &painted),
+            "a drop may have opened a dialog there"
+        );
+    }
+
+    /// Filling a canvas changes most of the view and leaves its toolbox where it was.
+    #[test]
+    fn a_button_that_looks_the_same_is_still_there_after_a_large_change() {
+        let mut seen = Image {
+            width: 300,
+            height: 300,
+            bgr: vec![255; 300 * 300 * 3],
+        };
+        for y in 20..40 {
+            seen.bgr[(y * 300 + 20) * 3..(y * 300 + 40) * 3].fill(90);
+        }
+        let mut now = seen.clone();
+        now.bgr[100 * 300 * 3..].fill(0);
+        let click = |x: f64, y: f64| Call::Click {
+            at: Some(Point { x, y }),
+            element: None,
+            button: None,
+            keys: None,
+        };
+        assert!(!moved_on(&click(30., 30.), &[], &seen, &now));
+        assert!(
+            moved_on(&click(200., 40.), &[], &seen, &now),
+            "an empty spot tells nothing"
+        );
+        assert!(moved_on(&click(200., 200.), &[], &seen, &now));
     }
 }

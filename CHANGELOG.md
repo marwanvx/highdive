@@ -4,6 +4,35 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+- **Live models are normal models now.** Pick Gemini Live, Gemini 4 Live, Gemini Live Duplex or GPT-Live under **Model**; the separate Live conversation page is gone. One model listens, answers and does the whole job: it can drag and draw, copy and paste, work with files, run scripts and choose between windows, with the same questions before risky actions. It no longer hands work to another provider.
+- **The AI gives up less.** When it stops with work left that it can still do, Highdive asks it to go on. Before, one sentence such as "the sky is done" ended the whole task.
+- The AI is told when a click or a drag changed nothing on the screen, so it notices a miss.
+- When a name does not match any control, every model gets the names that are there.
+- Choosing a tool, filling an area and drawing go through in one go more often: a large change on the screen no longer stops the steps that aim at an unchanged button.
+- With Codex, the **Thinking** level you choose applies from the start of a conversation.
+- **Changed:** with a live model picked, what you type and long work go to its maker too, not to the provider you had before. Gemini Live and Gemini 4 Live answer typed requests themselves, with the microphone closed. GPT-Live cannot use a computer, so OpenAI's usual model does its work with the same key; that model and Google's also take what you type for GPT-Live and Gemini Live Duplex.
+- The bar shows the live model's name and the step it is on.
+- Live models follow your custom instructions and know your memories.
+- A live model no longer gets stuck when an app has two windows open. The AI is told how many windows each open app has.
+- A live model presses the keys of a calculator or another number pad by name, and is told why a step failed and what did not run.
+- When the connection is lost during a job, the live model goes on with the job in the new conversation.
+- On X11, the bar no longer hides a large part of the window from the AI. The AI saw a black box there and could not click in it.
+- Renaming files with a script works at the first try: changing a name no longer changes the old one too.
+- An app can be opened by the name its open window has, such as "gnome-text-editor".
+- Highdive no longer starts Codex in the background when a live model does the work.
+- **Changed:** the mouse pointer no longer jumps to each click and back. It travels to each place at your **Pointer speed** and stays there.
+- On GNOME Wayland, pressing Escape twice stops Highdive again. It was not heard while an app window was in front.
+- A live model waits for a long drawing to finish and then sees the result. After 10 seconds it was told "still running" and went on blind.
+- Gemini Live gets a sharper picture, so small buttons and colors are easier to hit.
+- With a slower **Pointer speed**, short moves take less time.
+- Live models work in silence and speak when the job is done, instead of telling every step.
+- A live model picks a tool or button by its name and no longer by a number on the picture, which often hit the wrong one.
+- Asking to open an app that is already open and in front no longer starts it again.
+- A drawing of several lines or shapes is no longer stopped halfway because the picture under it changed.
+- On Linux and Windows, a button whose name also holds its shortcut or tooltip is found by its name alone.
+
 ## [0.2.7] - 2026-12-30
 
 - Setup is shorter: one step on Windows and X11, two on GNOME Wayland. It shows the four most used AI providers first, **Get a key** opens the page where you make the key, and **Try it now** runs a first task. Voice moved out of the guide; it is in Settings.
@@ -183,7 +212,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.2.7...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/marwanvx/highdive/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/marwanvx/highdive/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/marwanvx/highdive/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/marwanvx/highdive/compare/v0.2.4...v0.2.5

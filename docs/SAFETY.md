@@ -115,9 +115,9 @@ Known gap: `script` can read, but not change, Highdive's files, including `memor
 
 Content that its owner marks as sensitive (as password managers do) is refused. Unmarked secrets cannot be recognised. An approved read sends up to 16 KiB of the text to your provider.
 
-## Live conversation
+## Live models
 
-A live model has four tools and nothing else: up to five on-screen steps (no clipboard; one step for Gemini Live Duplex), handing a task to the chosen AI, stop, and a look at the screen. Its steps pass the same policy as any task. A step aims by a control's name, or clicks, hovers or scrolls at a position on the last picture the model got. A position is refused if that picture is older than 20 seconds or another window is in front, and what is under it is judged as for any click. **A spoken or live "yes" never answers a question**: only a click or typing does. Whatever the microphone hears, from anyone in the room or a video, can ask the model for something; risky actions still ask, unless approvals are set to never. What the model sees and is told is data.
+A live model has the tools any model has, and its calls pass the same policy and ask the same questions. A step aims by a control's name or at a position on the last picture the model got. A position is refused if that picture is older than 20 seconds or another window is in front, and what is under it is judged as for any click. **A spoken or live "yes" never answers a question**: only a click or typing does. Whatever the microphone hears, from anyone in the room or a video, can ask the model for something; risky actions still ask, unless approvals are set to never. What the model sees and is told is data.
 
 ## Stop
 

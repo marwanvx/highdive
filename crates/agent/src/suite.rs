@@ -103,10 +103,10 @@ impl Drive for CodexDrive {
                 facts::system(),
                 facts::save_folders()
             ),
+            self.0,
         )
         .await
         .map_err(io::Error::other)?;
-        codex.set_thinking(self.0);
         crate::host::ask(&mut codex, &mut crate::host::Host::new(tools), request)
             .await
             .map_err(io::Error::other)

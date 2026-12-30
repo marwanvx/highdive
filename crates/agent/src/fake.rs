@@ -114,7 +114,7 @@ pub(crate) struct Shared {
     pub sets: Arc<Mutex<Vec<highdive_core::action::ElementOp>>>,
     /// Inputs delivered through accessibility, which never touch the pointer.
     pub operated: Arc<Mutex<Vec<InputEvent>>>,
-    /// The bridge's model of one use of the seat pointer: opened by the agent's first move, closed by a release.
+    /// The bridge's model of one use of the seat pointer: opened by the agent's first move, closed when the step is over.
     pub pointer_session: Arc<Mutex<bool>>,
     pub pointer_released: Arc<Mutex<u32>>,
     /// The user moves their own mouse during the next input of this kind (false: pointer events).

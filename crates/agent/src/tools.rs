@@ -396,6 +396,8 @@ impl std::error::Error for Reject {}
 
 /// The tool that runs several actions in order: the only way a model can act.
 pub(crate) const GROUP: &str = "do";
+/// In its description, about ending the task: a live model ends one by saying so.
+pub(crate) const FINISHES: &str = " done is the summary that ends the task if every step succeeds: give it when these steps finish the whole request and their result is predictable.";
 pub const MAX_STEPS: usize = 20;
 /// What the steps of one call may expand to (`type` is up to three, `key` repeats).
 const MAX_ACTIONS: usize = 60;
@@ -483,8 +485,12 @@ fn string() -> Value {
     json!({"type": "string"})
 }
 
+/// Left out for a live model, which gets neither.
+pub(crate) const NUMBERS: &str =
+    " Or its number from the latest elements result or drawn on the screenshot";
+
 fn element() -> Value {
-    json!({"type": "string", "description": "A control's name, as listed with the view or as you expect it to be called; the step waits for it to appear. Or its number from the latest elements result or drawn on the screenshot"})
+    json!({"type": "string", "description": format!("A control's name, as listed with the view or as you expect it to be called; the step waits for it to appear.{NUMBERS}")})
 }
 
 fn spec(name: &'static str, description: &'static str, schema: Value) -> ToolSpec {
@@ -588,7 +594,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
         ),
         spec(
             "script",
-            "Run a short Rhai program on this computer, for work over many files or items (rename, sort, total, search) or computing over text; not for one or two clicks. print() is the result. Closures cannot capture variables. \\n is a new line in \"...\" only, not in backticks. Paths are absolute or start with ~/. list(dir) (folders end in /), read(path), write(path, text), append(path, text), mkdir(path), copy(from, to), move(from, to), delete(path), info(path) (() if missing, else #{size, modified, dir}), tool(name, #{args}) runs another tool or a do op and returns its text. copy, move and delete also take arrays: one approval for all. Example: for n in list(\"~/x\") { if n.ends_with(\".log\") { print(n) } }",
+            "Run a short Rhai program on this computer, for work over many files or items (rename, sort, total, search) or computing over text; not for one or two clicks. print() is the result. Closures cannot capture variables. replace and trim return the new text and leave the old one. \\n is a new line in \"...\" only, not in backticks. Paths are absolute or start with ~/. list(dir) (names without the folder; folders end in /), read(path), write(path, text), append(path, text), mkdir(path), copy(from, to), move(from, to), delete(path), info(path) (() if missing, else #{size, modified, dir}), tool(name, #{args}) runs another tool or a do op and returns its text. copy, move and delete also take arrays: one approval for all. Example: for n in list(\"~/x\") { if n.ends_with(\".log\") { print(n) } }",
             object(
                 json!({"code": {"type": "string", "minLength": 1, "maxLength": MAX_SCRIPT}}),
                 &["code"],
@@ -648,6 +654,36 @@ fn bad(tool: &str, why: impl Into<String>) -> Reject {
     }
 }
 
+/// Turn every position in a live model's arguments, 0 to 1000 across a picture of this size, into
+/// its pixels.
+pub(crate) fn ungrid(args: &mut Value, (width, height): (u32, u32)) -> Result<(), String> {
+    match args {
+        Value::Array(all) => {
+            for part in all {
+                ungrid(part, (width, height))?;
+            }
+        }
+        Value::Object(map) => {
+            for (key, value) in map {
+                let length = match key.as_str() {
+                    "x" | "w" => width,
+                    "y" | "h" => height,
+                    _ => {
+                        ungrid(value, (width, height))?;
+                        continue;
+                    }
+                };
+                let at = value.as_f64().filter(|at| (0. ..=1000.).contains(at));
+                let at = at.ok_or("x and y go from 0 to 1000 across the picture")?;
+                let last = f64::from(length.saturating_sub(1));
+                *value = (at / 1000. * f64::from(length)).min(last).into();
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Exactly one way to aim, and finite non-negative numbers (JSON has no NaN, but huge values can overflow).
 fn check_aim(tool: &str, at: Option<Point>, element: &Option<String>) -> Result<(), Reject> {
     match (at, element) {
@@ -694,7 +730,10 @@ pub(crate) fn step(
         .as_ref()
         .and_then(Value::as_str)
         .and_then(|op| OPS.into_iter().find(|o| *o == op))
-        .ok_or_else(|| bad(GROUP, format!("each step needs \"op\", one of {OPS:?}")))?;
+        .ok_or_else(|| {
+            let given = op.as_ref().map_or("none".into(), Value::to_string);
+            bad(GROUP, format!("op is {given}, not one of {OPS:?}"))
+        })?;
     let wrong = |why: String| bad(GROUP, format!("{op}: {why}"));
     args.retain(|key, v| !(v.is_null() || key == "element" && v == ""));
     if !args.contains_key("at") && args.contains_key("x") && args.contains_key("y") {
@@ -734,11 +773,28 @@ pub(crate) fn step(
     let mut before = vec![];
     let mut enter = false;
     let mut times = 1;
+    // An app's name where a listed window's handle belongs.
+    if op == "focus"
+        && args
+            .get("handle")
+            .and_then(Value::as_str)
+            .is_some_and(|h| !h.starts_with("wh-"))
+    {
+        rename(&mut args, "handle", "app");
+    }
     let name = match op {
         "click" => "click",
         "hover" => "move",
         "drag" => {
             rename(&mut args, "at", "from");
+            // A whole curve in path starts at its first point.
+            if !args.contains_key("from")
+                && let Some(path) = args.get_mut("path").and_then(Value::as_array_mut)
+                && !path.is_empty()
+            {
+                let start = path.remove(0);
+                args.insert("from".into(), start);
+            }
             if !args.contains_key("to")
                 && let Some(end) = args
                     .get_mut("path")
@@ -780,6 +836,9 @@ pub(crate) fn step(
                 .remove("target")
                 .and_then(|v| v.as_str().map(|s| s.trim().to_owned()))
                 .ok_or_else(|| wrong("give a target".into()))?;
+            if let Some(more) = args.keys().next() {
+                return Err(wrong(format!("takes target only, not {more}")));
+            }
             let (name, field, value) = open_target(target);
             args.insert(field.into(), json!(value));
             name
@@ -787,6 +846,9 @@ pub(crate) fn step(
         "focus" if args.contains_key("handle") => "focus_window",
         "focus" => "switch_window",
         "wait" => {
+            if let Some(seconds) = args.remove("seconds").and_then(|s| s.as_f64()) {
+                args.entry("ms").or_insert(json!((seconds * 1000.) as u32));
+            }
             rename(&mut args, "ms", "timeout_ms");
             "wait_for_change"
         }
@@ -860,6 +922,13 @@ pub(crate) fn tidy(name: &str, args: &mut Value) {
             }
             if steps.is_object() {
                 *steps = json!([steps.take()]);
+            }
+            // The new view comes back anyway; refusing the whole call for asking cost a round.
+            if let Some(steps) = steps.as_array_mut().filter(|steps| steps.len() > 1)
+                && let Some(op) = steps.last().and_then(|step| step["op"].as_str())
+                && ["screenshot", "look"].contains(&op)
+            {
+                steps.pop();
             }
         }
     }

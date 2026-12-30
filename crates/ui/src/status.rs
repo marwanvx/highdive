@@ -89,10 +89,25 @@ mod ffi {
         fn level(self: Pin<&mut Status>, percent: u8);
         #[qsignal]
         fn speaking(self: Pin<&mut Status>, active: bool);
-        /// Live conversation: connecting, listening, speaking, working, waiting or ended.
+        /// A live model: connecting, listening, speaking, working, ready, waiting or ended.
         #[qsignal]
         #[cxx_name = "liveState"]
-        fn live_state(self: Pin<&mut Status>, state: QString, text: QString, screen: bool);
+        fn live_state(
+            self: Pin<&mut Status>,
+            state: QString,
+            text: QString,
+            hears: bool,
+            screen: bool,
+        );
+
+        /// A typed request is for the live model: hand it to the listener with `tell`.
+        #[qsignal]
+        #[cxx_name = "forLive"]
+        fn for_live(self: Pin<&mut Status>, text: QString);
+
+        /// Give the listener what the user typed; false when it does not run.
+        #[qinvokable]
+        fn tell(self: &Status, text: &QString) -> bool;
 
         #[qsignal]
         fn heard(self: Pin<&mut Status>, text: QString, done: bool);
@@ -391,10 +406,19 @@ impl ffi::Status {
     }
 
     fn microphone(&self, enabled: bool) -> bool {
-        let line: &[u8] = if enabled { b"open\n" } else { b"close\n" };
+        self.write(if enabled { "open" } else { "close" })
+    }
+
+    fn tell(&self, text: &ffi::QString) -> bool {
+        self.write(&serde_json::Value::from(text.to_string()).to_string())
+    }
+
+    fn write(&self, line: &str) -> bool {
         let mut slot = self.voice.lock().unwrap();
         let pipe = slot.as_mut().and_then(|child| child.stdin.as_mut());
-        pipe.is_some_and(|pipe| std::io::Write::write_all(pipe, line).is_ok())
+        pipe.is_some_and(|pipe| {
+            std::io::Write::write_all(pipe, format!("{line}\n").as_bytes()).is_ok()
+        })
     }
 
     fn type_key(&self) {
@@ -436,6 +460,8 @@ impl ffi::Status {
                 let message = end.text.clone();
                 let _ =
                     gui.queue(move |status| status.status(message.as_str().into(), "busy".into()));
+            } else if let Ok(highdive_core::Said::Live) = result {
+                let _ = gui.queue(move |status| status.for_live(text.as_str().into()));
             } else if let Ok(highdive_core::Said::Answered(false)) = result {
                 // A typed yes or no answers only the question that was open when the box opened.
                 let _ = gui.queue(|status| {
@@ -553,8 +579,14 @@ impl ffi::Status {
                     VoiceEvent::Live {
                         state,
                         text,
+                        hears,
                         screen,
-                    } => status.live_state(state.as_str().into(), text.as_str().into(), screen),
+                    } => status.live_state(
+                        state.as_str().into(),
+                        text.as_str().into(),
+                        hears,
+                        screen,
+                    ),
                     VoiceEvent::Listening => status.listening(true),
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),

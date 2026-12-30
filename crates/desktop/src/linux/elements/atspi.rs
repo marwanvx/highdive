@@ -475,9 +475,11 @@ async fn breadth_first(
 
 fn clean(name: &str) -> String {
     name.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| *c == '\n' || !c.is_control())
         .take(NAME_CHARS)
-        .collect()
+        .collect::<String>()
+        .trim_end_matches('\n')
+        .into()
 }
 
 async fn accessible_name(bus: &Connection, app: &str, path: &str) -> zbus::Result<String> {

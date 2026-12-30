@@ -57,6 +57,40 @@ async fn each_reply_is_reported_with_the_actions_it_asked_for() {
     assert_eq!(*seen.lock().unwrap(), [(4, 0), (2, 2), (1, 0)]);
 }
 
+/// A model that lists what is left could mostly still do it. Once it did nothing more, it means it.
+#[tokio::test]
+async fn a_failed_done_ends_the_task_only_when_nothing_was_done_since() {
+    let gives_up = |remaining: &str| {
+        let args = format!(r#"{{"summary":"half of it","success":false{remaining}}}"#);
+        vec![call(0, "done", &args)]
+    };
+    for (left, end) in [
+        (
+            "",
+            Outcome::Done {
+                summary: "half of it".into(),
+                success: false,
+            },
+        ),
+        (
+            r#","remaining":"the rest""#,
+            Outcome::Partial("half of it the rest".into()),
+        ),
+    ] {
+        let engine = Rounds::new(vec![
+            moves(1),
+            gives_up(left),
+            moves(1),
+            gives_up(left),
+            gives_up(left),
+        ]);
+        let seen = engine.seen.clone();
+        let outcome = Agent::new(engine, tools(true).0).run("go").await.unwrap();
+        assert_eq!(outcome, end);
+        assert_eq!(seen.lock().unwrap().len(), 5, "asked to go on twice");
+    }
+}
+
 struct Rounds {
     script: VecDeque<Vec<RawCall>>,
     endless: Option<Vec<RawCall>>,

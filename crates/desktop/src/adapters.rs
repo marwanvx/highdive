@@ -25,38 +25,25 @@ use std::time::{Duration, Instant};
 /// can count twice when it comes sooner than about 45 ms.
 const NOTICE: Duration = Duration::from_millis(15);
 const SCROLL_NOTICE: Duration = Duration::from_millis(100);
-/// How long it is given to take an input before the pointer goes back.
+/// How long it is given to take an input before the pointer may leave.
 pub const TAKEN: Duration = Duration::from_millis(30);
 /// How long a mouse button the user holds is waited for.
 const BUTTON_WAIT: Duration = Duration::from_secs(5);
 
-/// The real pointer while Highdive has it, on systems with only one: where the user had it, and
-/// where it was put.
+/// Where a step of ours has put the one real pointer.
 #[derive(Clone, Copy, Debug)]
-pub struct Loan {
-    home: (i32, i32),
+pub struct Aim {
     to: (i32, i32),
-    /// How far the user's hand moved while we had it.
-    hand: (i32, i32),
-    /// A click or a scroll went out, so it goes back even while the user moves it.
-    used: bool,
     /// Highdive's own button is down: the moves that follow are a drag.
     dragging: bool,
     moved: Instant,
 }
 
-impl Loan {
-    /// The loan as the pointer, now at `now`, is about to be moved to `to`. The user's place is the
-    /// one from before our first move, unless their hand has taken the pointer somewhere since.
-    pub fn moving(before: Option<Self>, now: (i32, i32), to: (i32, i32)) -> Self {
+impl Aim {
+    pub fn moving(before: Option<Self>, to: (i32, i32)) -> Self {
         Self {
-            home: before
-                .filter(|l| l.to == now || l.dragging)
-                .map_or(now, |l| l.home),
             to,
-            hand: (0, 0),
-            used: false,
-            dragging: before.is_some_and(|l| l.dragging),
+            dragging: before.is_some_and(|aim| aim.dragging),
             moved: Instant::now(),
         }
     }
@@ -65,10 +52,8 @@ impl Loan {
         self.to
     }
 
-    /// The hand took the pointer to `now` before the input: it is about to be moved back.
-    pub fn moved_again(&mut self, now: (i32, i32)) {
-        self.hand.0 += now.0 - self.to.0;
-        self.hand.1 += now.1 - self.to.1;
+    /// The hand took the pointer away before the input: it is about to be moved back.
+    pub fn moved_again(&mut self) {
         self.moved = Instant::now();
     }
 
@@ -78,10 +63,6 @@ impl Loan {
         wait.saturating_sub(self.moved.elapsed())
     }
 
-    pub fn used(&mut self) {
-        self.used = true;
-    }
-
     pub fn drag(&mut self) {
         self.dragging = true;
     }
@@ -89,19 +70,6 @@ impl Loan {
     /// Whether the input about to be sent belongs to a drag of ours, whose button is down.
     pub fn is_drag(&self) -> bool {
         self.dragging
-    }
-
-    /// Where the pointer, now at `now`, goes back to: the user's place plus what their hand moved.
-    /// None for a hover or a drag after which they moved it: it is theirs where it is.
-    pub fn back(&self, now: (i32, i32)) -> Option<(i32, i32)> {
-        if self.used {
-            Some((
-                self.home.0 + self.hand.0 + now.0 - self.to.0,
-                self.home.1 + self.hand.1 + now.1 - self.to.1,
-            ))
-        } else {
-            (now == self.to).then_some(self.home)
-        }
     }
 }
 
@@ -163,34 +131,6 @@ pub trait Input: Send {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_pointer_goes_back_where_the_user_had_it_plus_what_their_hand_moved() {
-        let mut loan = Loan::moving(None, (10, 10), (500, 300));
-        loan.used();
-        assert_eq!(loan.back((500, 300)), Some((10, 10)));
-        assert_eq!(
-            loan.back((503, 298)),
-            Some((13, 8)),
-            "moved after the click"
-        );
-        let mut loan = Loan::moving(None, (10, 10), (500, 300));
-        loan.moved_again((520, 310));
-        loan.used();
-        assert_eq!(loan.back((500, 300)), Some((30, 20)), "moved before it");
-    }
-
-    #[test]
-    fn a_hover_goes_back_only_while_the_user_leaves_it_there() {
-        let hover = Loan::moving(None, (10, 10), (500, 300));
-        assert_eq!(hover.back((500, 300)), Some((10, 10)));
-        assert_eq!(hover.back((501, 300)), None);
-        // The next move keeps the user's place, or takes their new one.
-        let next = Loan::moving(Some(hover), (500, 300), (600, 400));
-        assert_eq!(next.back((600, 400)), Some((10, 10)));
-        let next = Loan::moving(Some(hover), (40, 50), (600, 400));
-        assert_eq!(next.back((600, 400)), Some((40, 50)));
-    }
 
     #[tokio::test]
     async fn a_held_button_is_waited_for() {

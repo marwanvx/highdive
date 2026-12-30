@@ -42,6 +42,9 @@ pub const ANSWER_SHOWN: &str = "[Your words were shown to the user. The task sti
 pub const EMPTY_REPLY: &str =
     "[Your last reply was empty. Answer the user, take the next step, or call done.]";
 
+/// Follows an end in the middle of a task: words alone, or a done that says it failed.
+pub const UNFINISHED: &str = "[The task is still open. If anything the user asked for is missing or wrong and you can still work on it, go on with it now: a step that missed is no reason to stop. If all of it is done, or only the user can go on, call done with your answer.]";
+
 /// The registry side. `call` must pass the action-safety executor before any effect.
 pub trait ToolHost {
     fn progress(&mut self, _phase: crate::task::Phase) {}

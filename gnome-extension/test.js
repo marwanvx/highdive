@@ -1,6 +1,6 @@
 // Run: gjs -m gnome-extension/test.js
 import {MAX_LABEL, MAX_MS, POINTER_BOX, STROKE, at, bounds, clip, lifetime, paint, paintPointer, parse, place} from './overlay.js';
-import {XML, atTarget, captured, clientRect, covered, find, isTrusted, listing, physicalPointer, seat, snapshot} from './windows.js';
+import {XML, clientRect, covered, find, freshEscape, isTrusted, listing, physicalPointer, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
     if (JSON.stringify(a) !== JSON.stringify(b))
@@ -47,10 +47,6 @@ eq(clientRect(old(r(10, 20, 300, 200))), [10, 20, 300, 200], 'wayland window: th
 eq(clientRect(old(r(10, 20, 300, 200), {x11: true})), [11, 50, 298, 169], 'X11 window with a server frame');
 eq(clientRect(old(r(10, 20, 300, 200), {x11: true, decorated: true})), [10, 20, 300, 200], 'X11 client-decorated window: its shadow never counts');
 eq(clientRect(win(1, r(10, 20, 300, 200))), [11, 50, 298, 169], 'Shell 47 and later answer for themselves');
-// One seat on every Shell.
-const backend = {get_default_seat: () => 'seat'};
-eq(seat({context: {get_backend: () => backend}}, {}), 'seat', 'Shell 47 and later');
-eq(seat({}, {get_default_backend: () => backend}), 'seat', 'Shell 45 and 46');
 
 // Switching: Alt+Tab order across workspaces, and an id the Shell did not list is not found.
 const named = (id, cls, title) => ({get_id: () => id, get_wm_class: () => cls, get_title: () => title});
@@ -70,7 +66,7 @@ eq(isTrusted('', ''), false, 'empty sender');
 const C = {
     EventType: {KEY_PRESS: 1, KEY_RELEASE: 2, MOTION: 3},
     EventFlags: {FLAG_REPEATED: 4, FLAG_SYNTHETIC: 1},
-    KEY_Escape: 0xff1b, EVENT_PROPAGATE: false, EVENT_STOP: true,
+    KEY_Escape: 0xff1b,
 };
 const touched = [];
 const key = (type, symbol, flags = 0) => ({
@@ -78,12 +74,8 @@ const key = (type, symbol, flags = 0) => ({
     get_key_symbol: () => { touched.push(symbol); return symbol; },
     get_flags: () => flags,
 });
-const run = event => {
-    let reported = 0;
-    const out = captured(event, C, () => reported++);
-    eq(out, C.EVENT_PROPAGATE, 'the app still gets the event');
-    return reported;
-};
+const run = event => Number(freshEscape(event, C));
+eq(run(null), 0, 'no event');
 eq(run(key(1, 0xff1b)), 1, 'Escape press');
 eq(run(key(1, 0xff1b, 4)), 0, 'held Escape repeats');
 eq(run(key(1, 0xff1b, 1)), 0, 'synthesized Escape');
@@ -227,5 +219,4 @@ eq(physicalPointer(ev(E.SCROLL, '/dev/input/event3'), E), true, 'and the wheel')
 eq(physicalPointer(ev(E.MOTION, null), E), false, 'the agent\'s virtual device is not');
 eq(physicalPointer(ev(E.MOTION), E), false, 'no source device is not');
 eq(physicalPointer(ev(E.KEY_PRESS, '/dev/input/event0'), E), false, 'keys are not the pointer');
-eq([atTarget([100, 50], [100, 50]), atTarget([101, 49], [100, 50]), atTarget([103, 50], [100, 50])], [true, true, false], 'put back only when still where the agent left it');
 print('ok');

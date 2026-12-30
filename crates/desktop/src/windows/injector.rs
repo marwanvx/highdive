@@ -2,7 +2,7 @@
 //! paced so that none is lost, and afterwards a word about what could not be confirmed.
 use super::{KeyWatch, Win32, guard, hwnd, id, input};
 use crate::{
-    adapters::{HeldButton, Input, InputEvent, Loan, TAKEN, released},
+    adapters::{Aim, HeldButton, Input, InputEvent, TAKEN, released},
     capture::filter::Rect,
     keys,
     typing::{self, Arrival},
@@ -80,7 +80,7 @@ pub struct Injector {
     watch: KeyWatch,
     frame: Option<Frame>,
     /// The real pointer while a click, scroll, hover or drag of ours has it.
-    loan: Option<Loan>,
+    aim: Option<Aim>,
     note: Option<String>,
     read: Option<ReadBack>,
     holding: Arc<Mutex<Holding>>,
@@ -163,7 +163,7 @@ impl Injector {
             desktop,
             watch,
             frame: None,
-            loan: None,
+            aim: None,
             note: None,
             read: None,
             holding: Arc::default(),
@@ -209,20 +209,10 @@ impl Injector {
         }
     }
 
-    /// Put the pointer back where the user had it, as the last thing done with it. What cannot be
-    /// put back stays where it is: the input it was borrowed for is done either way.
+    /// A step is over. The pointer stays where it is.
     pub fn release_pointer(&mut self) {
         self.watch.hold_pointer(false);
-        if let Some(loan) = self.loan.take() {
-            if let Some(now) = cursor()
-                && let Some((x, y)) = loan.back((now.x, now.y))
-            {
-                let back = InputEvent::Move {
-                    x: x.into(),
-                    y: y.into(),
-                };
-                let _ = self.desktop.inject(back);
-            }
+        if self.aim.take().is_some() {
             self.forgive_motion();
         }
     }
@@ -239,18 +229,16 @@ impl Injector {
 
     /// Before a click or a scroll: the pointer is where it was sent, and the app has noticed it.
     async fn aim(&mut self, scroll: bool) -> io::Result<()> {
-        let Some(mut loan) = self.loan else {
+        let Some(mut aim) = self.aim else {
             return Ok(());
         };
-        loan.used();
-        self.loan = Some(loan);
-        tokio::time::sleep(loan.notice(scroll)).await;
+        tokio::time::sleep(aim.notice(scroll)).await;
         if let Some(now) = cursor().map(|at| (at.x, at.y))
-            && now != loan.target()
+            && now != aim.target()
         {
-            loan.moved_again(now);
-            self.loan = Some(loan);
-            let (x, y) = loan.target();
+            aim.moved_again();
+            self.aim = Some(aim);
+            let (x, y) = aim.target();
             self.desktop.inject(InputEvent::Move {
                 x: x.into(),
                 y: y.into(),
@@ -500,24 +488,20 @@ impl Input for Injector {
         self.note = None;
         // For this input only, also when it is refused: the next one may go to another field.
         let read = self.read.take();
-        // There is one pointer and it is the user's: a click or a scroll borrows it and gives it back.
         let pressed = matches!(
             event,
             InputEvent::Click(_) | InputEvent::DoubleClick(_) | InputEvent::Scroll { .. }
         );
-        let dragging = self.loan.is_some_and(|loan| loan.is_drag());
+        let dragging = self.aim.is_some_and(|aim| aim.is_drag());
         if pressed || matches!(event, InputEvent::Move { .. }) && !dragging {
             released(|| Ok(button_down())).await?;
         }
         if pressed {
             self.aim(matches!(event, InputEvent::Scroll { .. })).await?;
         }
-        // A hover lasts until the next step: keys end it once they are sent.
-        let keys = matches!(event, InputEvent::Chord(_) | InputEvent::Text(_));
         let sent = self.send(event, read).await;
-        if (pressed || keys) && self.loan.is_some() {
+        if pressed && self.aim.is_some() {
             tokio::time::sleep(TAKEN).await;
-            self.release_pointer();
         }
         sent
     }
@@ -529,15 +513,15 @@ impl Injector {
         event: InputEvent,
         read: Option<ReadBack>,
     ) -> io::Result<Option<HeldButton>> {
-        if self.loan.is_some_and(|loan| !loan.is_drag()) {
+        if self.aim.is_some_and(|aim| !aim.is_drag()) {
             self.forgive_motion();
         }
         self.check(&event)?;
         // Only a drag is stopped by the user's hand: its button is down.
         if matches!(event, InputEvent::Drag { .. }) {
             self.watch.hold_pointer(true);
-            if let Some(loan) = &mut self.loan {
-                loan.drag();
+            if let Some(aim) = &mut self.aim {
+                aim.drag();
             }
         }
         let held = match event {
@@ -553,12 +537,9 @@ impl Injector {
                 self.press_held(vec![guard::name(button).to_owned()], event)?
             }
             InputEvent::Move { x, y } => {
-                let before = cursor();
                 self.desktop.inject(event)?;
                 let to = (x.round() as i32, y.round() as i32);
-                if let Some(now) = before {
-                    self.loan = Some(Loan::moving(self.loan, (now.x, now.y), to));
-                }
+                self.aim = Some(Aim::moving(self.aim, to));
                 if cursor().is_none_or(|at| (at.x, at.y) != to) {
                     self.note = Some("not confirmed: the pointer is not where it was sent".into());
                 }

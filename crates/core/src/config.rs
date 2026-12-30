@@ -93,6 +93,27 @@ fn set(doc: &mut toml_edit::DocumentMut, key: &str, mut value: toml_edit::Value)
     doc[key] = toml_edit::value(value);
 }
 
+/// A live model is the model: its maker is the provider, whose key it uses and whose usual model does
+/// what a live one cannot. Older files can have another provider beside it, or a live one as `model`.
+fn follow_live(doc: &mut toml_edit::DocumentMut) -> io::Result<()> {
+    let text = |doc: &toml_edit::DocumentMut, key: &str| {
+        let value = doc.get(key).and_then(|i| i.as_str()).unwrap_or_default();
+        value.to_owned()
+    };
+    let model = crate::live::model(&text(doc, "model"));
+    if let Some(model) = model {
+        set(doc, "model", "".into());
+        if text(doc, "live_model").is_empty() {
+            set(doc, "live_model", model.id.into());
+        }
+    }
+    if let Some(live) = crate::live::model(&text(doc, "live_model")) {
+        switch_engine(doc, live.provider)?;
+        set(doc, "engine", live.provider.into());
+    }
+    Ok(())
+}
+
 /// Each provider keeps its own model, and each server of the user's its own address, so switching
 /// never sends one the other's model name or points a server's provider at another's.
 fn switch_engine(doc: &mut toml_edit::DocumentMut, new: &str) -> io::Result<()> {
@@ -237,7 +258,7 @@ pub(crate) struct Config {
     update_automatically: bool,
     /// Writes what happened, without any content, to a file in the state folder (see `debuglog`).
     debug_log: bool,
-    /// The model of live conversation (see `live::MODELS`); empty: off, the normal way to talk.
+    /// The live model that was chosen instead of `model` (see `live::MODELS`), or empty.
     live_model: String,
     /// Whether a live model that takes pictures also sees the focused window. Settings turns it on
     /// with such a model unless the user switches it off there.
@@ -318,6 +339,7 @@ impl Config {
     fn parse(text: &str) -> io::Result<Self> {
         let mut doc: toml_edit::DocumentMut = text.parse().map_err(io::Error::other)?;
         migrate(&mut doc);
+        follow_live(&mut doc)?;
         let config: Self = toml::from_str(&doc.to_string()).map_err(io::Error::other)?;
         if !WHISPER_SIZES.contains(&config.whisper_model.as_str())
             && !Path::new(&config.whisper_model).is_absolute()
@@ -538,11 +560,29 @@ fn write_values<'a>(
     Config::parse(&text)?; // An invalid user file must not be overwritten.
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(io::Error::other)?;
     migrate(&mut doc);
-    let values: Vec<_> = values.into_iter().collect();
+    follow_live(&mut doc)?;
+    let mut values: Vec<_> = values.into_iter().collect();
     if let Some(engine) = values.iter().rev().find(|(key, _)| *key == "engine")
         && let Some(engine) = engine.1.as_str()
     {
+        if doc.get("engine").and_then(|i| i.as_str()) != Some(engine) {
+            set(&mut doc, "live_model", "".into());
+        }
         switch_engine(&mut doc, engine)?;
+    }
+    // One choice of model: a live one is kept under its own name, with the screen, which every other
+    // model gets too.
+    if let Some(at) = values.iter().rposition(|(key, _)| *key == "model") {
+        let picked = values[at].1.as_str().unwrap_or_default().trim();
+        match crate::live::model(picked.trim_start_matches("models/")) {
+            Some(live) => {
+                values[at] = ("live_model", live.id.into());
+                if doc.get("live_model").is_none_or(|i| i.as_str() == Some("")) {
+                    values.push(("live_screen", true.into()));
+                }
+            }
+            None => values.push(("live_model", "".into())),
+        }
     }
     // Names only: a value can be the user's own words.
     let changed: Vec<_> = (values.iter().map(|(key, _)| crate::debuglog::Id::new(key))).collect();
@@ -696,7 +736,11 @@ fn settings_value(
         Some(p) if config.model.is_empty() => p.model,
         _ => &config.model,
     };
-    let levels = providers::thinking(&config.engine, model);
+    // A live model has no level to choose.
+    let levels = match config.live_model.as_str() {
+        "" => providers::thinking(&config.engine, model),
+        _ => &[],
+    };
     let mut shown = serde_json::json!(config);
     shown["codex_path"] = config.codex_path.clone().into();
     serde_json::json!({
@@ -709,6 +753,8 @@ fn settings_value(
             "provider": m.provider,
             "price": m.price,
             "screen": m.screen,
+            "reads": m.reads(),
+            "delegates": m.delegates(),
         })).collect::<Vec<_>>(),
         "max_request": crate::task::MAX_REQUEST_CHARS,
         "config": shown,
@@ -738,14 +784,6 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
         let current = known
             .get(key)
             .ok_or_else(|| io::Error::other(format!("no setting named {key}")))?;
-        // Refused here, not on reading: a file that has one saved still loads.
-        if key == "model" && crate::live::model(raw.trim().trim_start_matches("models/")).is_some()
-        {
-            return Err(io::Error::other(format!(
-                "{} is for live conversation, not for typed tasks. Turn it on in Settings, under Live conversation.",
-                raw.trim()
-            )));
-        }
         let bad = |what| io::Error::other(format!("{key} must be {what}"));
         values.push((
             key.as_str(),
@@ -765,7 +803,7 @@ fn change_settings_in(home: &Path, changes: &[(String, String)]) -> io::Result<(
     write_values(home, values).map(|_| ())
 }
 
-/// The live conversation the user turned on.
+/// The live model the user chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LiveSettings {
     pub model: &'static crate::live::Model,
@@ -969,26 +1007,56 @@ mod tests {
     }
 
     #[test]
-    fn a_live_model_is_not_saved_as_the_typed_model_and_a_saved_one_still_loads() {
+    fn a_live_model_is_chosen_like_any_other_and_its_maker_is_the_provider() {
         let home = tempfile::tempdir().unwrap();
-        let save = |v: &str| change_settings_in(home.path(), &[("model".into(), v.into())]);
+        let file = home.path().join("highdive/config.toml");
+        let save = |key: &str, v: &str| {
+            change_settings_in(home.path(), &[(key.into(), v.into())]).unwrap();
+        };
+        let now = || {
+            let c = load_from(home.path()).unwrap();
+            (c.engine, c.model, c.live_model, c.live_screen)
+        };
+        let is = |engine: &str, model: &str, live: &str, screen: bool| {
+            assert_eq!(now(), (engine.into(), model.into(), live.into(), screen));
+        };
+        save("engine", "gemini");
+        save("model", "gemini-x");
         for model in &crate::live::MODELS {
             for typed in [model.id.to_owned(), format!(" models/{} ", model.id)] {
-                let why = save(&typed).unwrap_err().to_string();
-                assert!(why.contains("Live conversation"), "{why}");
+                save("model", &typed);
+                assert_eq!(
+                    (now().0.as_str(), now().2.as_str()),
+                    (model.provider, model.id)
+                );
             }
         }
-        assert_eq!(load_from(home.path()).unwrap().model, "");
-        // As 0.2.3 could save it, or a hand.
+        // The screen stays off for the next live model once the user turned it off.
+        save("live_screen", "false");
+        save("model", "gemini-4-live");
+        is("gemini", "gemini-x", "gemini-4-live", false);
+        // Any other model, or another provider, ends it.
+        save("model", "");
+        is("gemini", "", "", false);
+        save("model", "gemini-4-live");
+        is("gemini", "", "gemini-4-live", true);
+        save("engine", "gemini");
+        is("gemini", "", "gemini-4-live", true);
+        save("engine", "codex");
+        assert_eq!((now().0.as_str(), now().2.as_str()), ("codex", ""));
+        // Files as older versions wrote them: another provider beside it, or a live one as `model`.
         fs::write(
-            home.path().join("highdive/config.toml"),
-            "engine = \"gemini\"\nmodel = \"gemini-live-1\"\n",
+            &file,
+            "engine = \"codex\"\nmodel = \"m\"\nlive_model = \"gemini-live-1\"\n",
         )
         .unwrap();
-        assert_eq!(load_from(home.path()).unwrap().model, "gemini-live-1");
-        change_settings_in(home.path(), &[("memory".into(), "true".into())]).unwrap();
-        save("").unwrap();
-        assert_eq!(load_from(home.path()).unwrap().model, "");
+        is("gemini", "", "gemini-live-1", false);
+        save("model", "");
+        is("gemini", "", "", false);
+        save("engine", "codex");
+        assert_eq!(now().1, "m", "the other provider keeps its model");
+        fs::write(&file, "engine = \"gemini\"\nmodel = \"gemini-live-1\"\n").unwrap();
+        is("gemini", "", "gemini-live-1", false);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use highdive_core::recording::Recording;
 use highdive_core::task::{Phase, Reply, TaskEvent};
 use highdive_core::{
     ProviderConsent, Thinking,
-    engine::{ANSWER_SHOWN, EMPTY_REPLY, EngineError, STEERED},
+    engine::{ANSWER_SHOWN, EMPTY_REPLY, EngineError, STEERED, UNFINISHED},
 };
 use highdive_desktop::coords::Limit;
 use serde_json::Value;
@@ -720,7 +720,7 @@ fn follows(text: &str) -> bool {
 
 /// Highdive's own words to the model, which are not the user's.
 fn follows_note(text: &str) -> bool {
-    text == ANSWER_SHOWN || text == EMPTY_REPLY
+    [ANSWER_SHOWN, EMPTY_REPLY, UNFINISHED].contains(&text)
 }
 
 fn res(r: ToolResult) -> io::Result<Res> {

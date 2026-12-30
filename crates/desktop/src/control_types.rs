@@ -79,9 +79,11 @@ pub fn role(control: i32, editable: bool) -> Option<&'static str> {
 
 pub fn clean(name: &str) -> String {
     name.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| *c == '\n' || !c.is_control())
         .take(NAME_CHARS)
-        .collect()
+        .collect::<String>()
+        .trim_end_matches('\n')
+        .into()
 }
 
 /// The selection as byte offsets of `text`, from what stands before it and what it holds. None when the pieces do

@@ -1,10 +1,14 @@
-//! Live conversation from the listener: the mic button starts and ends a session, the daily limit
+//! The listener for a live model: the mic button or a typed request starts a session, the daily limit
 //! pays for it, and the bar hears its states. `setup live-check` is the check before first use.
 use highdive_agent::spend::{Billing, Spend, Tokens};
 use highdive_core::{LiveSettings, VoiceEvent, live::Model};
 use highdive_voice::{
     Control, Result,
-    live::{self, devices, prompt, protocol, session::Session, socket, video},
+    live::{
+        self, devices, prompt, protocol,
+        session::{Session, Speaker},
+        socket, video,
+    },
 };
 use std::{
     sync::{
@@ -13,13 +17,15 @@ use std::{
         mpsc::channel,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 /// The whole start of a talk has this long, the keyring's question included.
 const START: Duration = Duration::from_secs(45);
-const TOO_LONG: &str =
-    "The live conversation did not start in time. Press the microphone to try again.";
+const TOO_LONG: &str = "The model did not answer in time. Try again.";
+/// A talk older than this is not told to the next session.
+const FORGETS: Duration = Duration::from_secs(30 * 60);
 
 /// The key for this model, saved in Settings or else from the environment, as for typed tasks. Asks to
 /// unlock the keyring, as this is something the user just started.
@@ -38,7 +44,7 @@ fn key(model: &Model) -> Result<String> {
     }
     stored.map_err(|_| "The keyring could not be read.")?;
     Err(format!(
-        "No {} key is saved. Paste it in Settings, under Live conversation.",
+        "No {} key is saved. Paste it in Settings, under AI provider and key.",
         model.maker
     )
     .into())
@@ -60,7 +66,7 @@ fn charge(
             };
             spend
                 .record(&billing, used)
-                .map_err(|_| "Spending could not be saved, so live conversation stopped.")?;
+                .map_err(|_| "Spending could not be saved, so the talk stopped.")?;
         }
         spend.admit(&billing).map_err(|why| why.to_string())
     }
@@ -85,7 +91,7 @@ pub fn check() -> Result<()> {
     }
     let mut charge = charge(Spend::from_config()?, model);
     charge(0)?;
-    let adapter = protocol(model, key(model)?, prompt::setup(model), None);
+    let adapter = protocol(model, key(model)?, setup(model)?, None);
     let cost = runtime()?
         .block_on(socket::check(adapter))
         .map_err(|why| why.sentence(model.maker))?;
@@ -95,9 +101,14 @@ pub fn check() -> Result<()> {
     Ok(())
 }
 
+fn setup(model: &Model) -> Result<live::Setup> {
+    let (about, tools) = highdive_agent::live::for_live_model(prompt::steps(model))?;
+    Ok(prompt::setup(model, &about, tools))
+}
+
 type Bus = Arc<Mutex<highdive_core::Feedback>>;
 
-fn tell(bus: &Bus, state: &str, text: &str, screen: bool) {
+fn tell(bus: &Bus, hears: bool, state: &str, text: &str, screen: bool) {
     // What the model said stays out of the journal.
     if !text.is_empty() && state != "said" {
         highdive_core::note!("live: {state}: {text}");
@@ -105,6 +116,7 @@ fn tell(bus: &Bus, state: &str, text: &str, screen: bool) {
     bus.lock().unwrap().send(VoiceEvent::Live {
         state: state.into(),
         text: text.into(),
+        hears,
         screen,
     });
 }
@@ -126,6 +138,8 @@ type Tell = Arc<dyn Fn(&str, &str, bool) + Send + Sync>;
 struct Talking<M> {
     mic: Arc<Mutex<Option<M>>>,
     over: Arc<AtomicBool>,
+    /// The bar hears no more of it.
+    late: Arc<AtomicBool>,
     thread: thread::JoinHandle<()>,
 }
 
@@ -171,6 +185,7 @@ fn begin<M: Send + 'static>(
     // A talk that was given up has nothing more to say, if it ever goes on.
     let late = Arc::new(AtomicBool::new(false));
     let (started, start) = channel();
+    let quiet = late.clone();
     let say: Tell = {
         let (tell, over, late) = (tell.clone(), over.clone(), late.clone());
         Arc::new(move |state, text, sees| {
@@ -190,7 +205,7 @@ fn begin<M: Send + 'static>(
     thread::spawn(move || {
         // Also given up if the talk's thread died without a word.
         if start.recv_timeout(limit).is_err() && !ended.swap(true, Ordering::SeqCst) {
-            late.store(true, Ordering::SeqCst);
+            quiet.store(true, Ordering::SeqCst);
             record("start_timeout");
             slot.lock().unwrap().take();
             tell("ended", TOO_LONG, false);
@@ -201,18 +216,53 @@ fn begin<M: Send + 'static>(
         over: over.clone(),
     };
     let thread = thread::spawn(move || talk(say, held));
-    Talking { mic, over, thread }
+    Talking {
+        mic,
+        over,
+        late,
+        thread,
+    }
+}
+
+/// Where the voice goes when the user types: its words are read.
+struct Mute;
+
+impl Speaker for Mute {
+    fn play(&mut self, _: &[i16], _: u32) {}
+    fn hold(&mut self, _: bool) {}
+    fn cut(&mut self) {}
+    fn playing(&self) -> bool {
+        false
+    }
+}
+
+/// What keeps a session going: the microphone, or for typed requests its silent stand-in.
+type Mic = Box<dyn std::any::Any + Send>;
+
+/// What every session of this listener shares.
+#[derive(Clone)]
+struct Shared {
+    bus: Bus,
+    /// The end of the talk so far.
+    talk: Arc<Mutex<String>>,
 }
 
 fn talk(
-    model: &'static Model,
-    screen: bool,
-    bus: &Bus,
+    LiveSettings { model, screen }: LiveSettings,
+    hears: bool,
+    typed: UnboundedReceiver<String>,
+    Shared { bus, talk }: Shared,
     say: &Tell,
-    held: &Held<devices::Mic>,
+    held: &Held<Mic>,
 ) -> Result<()> {
     // The microphone opens first, so that nothing said while connecting is lost.
-    let (mic, heard, speaker) = devices::open()?;
+    let (mic, heard, speaker): (Mic, _, Box<dyn Speaker>) = if hears {
+        let (mic, heard, speaker) = devices::open()?;
+        (Box::new(mic), heard, speaker)
+    } else {
+        let (mic, heard) = tokio::sync::mpsc::channel(1);
+        (Box::new(mic), heard, Box::new(Mute))
+    };
     if !held.keep(mic) {
         return Ok(());
     }
@@ -228,8 +278,9 @@ fn talk(
     if held.over() {
         return Ok(());
     }
+    let setup = setup(model)?;
     let level = {
-        let (bus, over) = (bus.clone(), held.over.clone());
+        let over = held.over.clone();
         move |percent| {
             if !over.load(Ordering::SeqCst) {
                 bus.lock().unwrap().send(VoiceEvent::Level { percent });
@@ -251,6 +302,9 @@ fn talk(
             screen,
             daemon,
             mic: heard,
+            hears,
+            typed,
+            talk,
             speaker,
             aloud,
             level: Box::new(level),
@@ -258,65 +312,105 @@ fn talk(
             status: Box::new(status),
             phrases: highdive_core::phrases(),
         };
-        let link = live::open(model, key, prompt::setup(model), screen, None);
+        let link = live::open(model, key, setup, screen, None);
         session.run(link).await;
     });
     Ok(())
 }
 
-fn start(bus: &Bus) -> Result<Talking<devices::Mic>> {
-    let Some(LiveSettings { model, screen }) = highdive_core::live_settings()? else {
-        return Err("Live conversation is off.".into());
+/// A session, whether its microphone is open, and where typed requests go.
+struct Current {
+    talking: Talking<Mic>,
+    hears: bool,
+    typed: UnboundedSender<String>,
+}
+
+fn start(shared: &Shared, hears: bool) -> Result<Current> {
+    let Some(settings) = highdive_core::live_settings()? else {
+        return Err("No live model is chosen.".into());
     };
     let tell: Tell = {
-        let bus = bus.clone();
-        Arc::new(move |state, text, sees| tell(&bus, state, text, sees))
+        let bus = shared.bus.clone();
+        Arc::new(move |state, text, sees| tell(&bus, hears, state, text, sees))
     };
-    let bus = bus.clone();
-    Ok(begin(tell, START, move |say, held| {
-        if let Err(why) = talk(model, screen, &bus, &say, &held) {
+    let shared = shared.clone();
+    let (typed, texts) = unbounded_channel();
+    let talking = begin(tell, START, move |say, held| {
+        if let Err(why) = talk(settings, hears, texts, shared, &say, &held) {
             say("ended", &why.to_string(), false);
         }
-    }))
+    });
+    Ok(Current {
+        talking,
+        hears,
+        typed,
+    })
+}
+
+enum Order {
+    Control(Control),
+    Type(String),
 }
 
 /// The listener while a live model is chosen. The mic button opens and closes a session; the talk
-/// key, pressed, does the same.
+/// key, pressed, does the same. A typed request joins the session, or starts one with no microphone.
 pub fn listen(bar: bool) -> Result<()> {
     let bus: Bus = Arc::new(Mutex::new(highdive_core::Feedback::default()));
     let hotkey = highdive_core::voice_settings()?.talk_hotkey;
-    let (tx, controls) = channel();
+    let (tx, orders) = channel();
+    let types = tx.clone();
     let refused = bus.clone();
+    let shared = Shared {
+        bus,
+        talk: Arc::default(),
+    };
     crate::commands::controls(
         move || crate::talk_keys(hotkey),
         bar.then(|| std::io::BufReader::new(std::io::stdin())),
-        move |message| tell(&refused, "ended", &message, false),
+        move |message| tell(&refused, false, "ended", &message, false),
         || std::process::exit(0),
         move |control| {
-            let _ = tx.send(control);
+            let _ = tx.send(Order::Control(control));
+        },
+        move |text| {
+            let _ = types.send(Order::Type(text));
         },
     );
-    let mut talking: Option<Talking<devices::Mic>> = None;
-    for control in controls {
-        let running = talking
-            .as_ref()
-            .is_some_and(|t| !t.over.load(Ordering::SeqCst) && !t.thread.is_finished());
-        let wanted = match control {
-            Control::Open(on) => on,
-            Control::Key(true) => !running,
-            Control::Key(false) | Control::Lost => continue,
+    let mut current: Option<Current> = None;
+    let mut used = Instant::now();
+    for order in orders {
+        let running = (current.as_ref()).is_some_and(|c| {
+            !c.talking.over.load(Ordering::SeqCst) && !c.talking.thread.is_finished()
+        });
+        let hears = running && current.as_ref().is_some_and(|c| c.hears);
+        let (wanted, text) = match order {
+            Order::Type(text) => (true, Some(text)),
+            Order::Control(Control::Open(on)) => (on, None),
+            Order::Control(Control::Key(true)) => (!hears, None),
+            Order::Control(Control::Key(false) | Control::Lost) => continue,
         };
+        if used.elapsed() > FORGETS && !running {
+            shared.talk.lock().unwrap().clear();
+        }
+        used = Instant::now();
         if !wanted {
             // A run still going is waited for by the old session's thread.
-            talking = None;
-        } else if !running {
-            talking = match start(&bus) {
+            current = None;
+        } else if !running || text.is_none() && !hears {
+            // One for typed requests gives way to the microphone, and must not end that in the bar.
+            if let Some(old) = current.take() {
+                old.talking.late.store(true, Ordering::SeqCst);
+            }
+            current = match start(&shared, text.is_none()) {
                 Ok(new) => Some(new),
                 Err(e) => {
-                    tell(&bus, "ended", &e.to_string(), false);
+                    tell(&shared.bus, false, "ended", &e.to_string(), false);
                     None
                 }
             };
+        }
+        if let (Some(text), Some(current)) = (text, &current) {
+            let _ = current.typed.send(text);
         }
     }
     Ok(())

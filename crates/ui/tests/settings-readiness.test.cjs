@@ -33,7 +33,6 @@ function setup(engine, modelState, overrides = {}) {
         needsModel: usesKey && (custom || engine === "openrouter"),
         capped: usesKey,
         chosen: engine !== "",
-        wrongModel: undefined,
         modelState,
         keyringKeySaved: true,
         keyStateKind: "saved",
@@ -121,8 +120,7 @@ test("replacing a saved key discards the previous account's model list", () => {
             activeModelRequest: "old-request", invalidateModels() { this.activeModelRequest = "" },
             syncModels() { this.atSync = [this.listedFor, this.activeModelRequest] },
         }
-        const livePage = { keyFor: () => null }
-        Function("page", "livePage", "return (" + handler + ")")(page, livePage)(request, "openai", true, why)
+        Function("page", "return (" + handler + ")")(page)(request, "openai", true, why)
         return page.atSync
     }
     assert.deepEqual(settle("save"), ["", ""])
@@ -219,8 +217,7 @@ test("speech key results never settle an agent request or refresh its model list
     const handler = settings.match(/onKeyState: (function\(request, provider, saved, why\) \{[\s\S]*?\n        \})/)[1]
     const page = { activeKeyRequest: "key-1", config: { engine: "openai" }, keyOp: "save" }
     const voice = { activeKeyRequest: "key-2", keyOp: "check", keyStateKind: "checking" }
-    const livePage = { keyFor: () => null }
-    const settle = Function("page", "voicePage", "livePage", "return (" + handler + ")")(page, voice, livePage)
+    const settle = Function("page", "voicePage", "return (" + handler + ")")(page, voice)
     settle("key-1", "deepgram", true, "")
     assert.equal(voice.keyStateKind, "checking")
     settle("key-2", "deepgram", true, "")
@@ -287,17 +284,17 @@ const qs = text => Object.assign(new String(text), { arg: value => qs(String(tex
 
 test("the home page's Model row says what to do first, or what is set", () => {
     const text = over => String(evaluate(settings, "readonly property string modelText:", {
-        chosen: true, setupComplete: true, config: { model: "", base_url: "" }, working: false, custom: false,
+        chosen: true, setupComplete: true, modelName: "", config: { model: "", base_url: "" }, working: false, custom: false,
         usesKey: true, needsKey: true, keyringKeySaved: true, environmentKeyInBar: false, needsModel: false, capped: true, qsTr: qs, ...over,
     }))
     assert.equal(text({ chosen: false }), "Choose a provider first")
     assert.equal(text({}), "Recommended")
-    assert.equal(text({ config: { model: "m-1", base_url: "" } }), "m-1")
+    assert.equal(text({ modelName: "Gemini 4 Live" }), "Gemini 4 Live")
     assert.equal(text({ setupComplete: false, keyringKeySaved: false }), "Needs a key")
 })
 
 test("the model page and the provider list go back the way they were opened", () => {
-    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", liveFrom: "", ...from })
+    const above = (of, from) => evaluate(settings, "function above(of)", { of, aiFrom: "", modelFrom: "", providersFrom: "", ...from })
     assert.equal(above("model", {}), "")
     assert.equal(above("model", { modelFrom: "ai" }), "ai")
     assert.equal(above("model", { modelFrom: "voice" }), "voice")
@@ -309,44 +306,16 @@ test("the model page and the provider list go back the way they were opened", ()
     assert.equal(above("keyboard", {}), "")
 })
 
-test("a live model saved for typed tasks is not ready and says where it belongs", () => {
-    const [ready, next] = setup("compatible", "ready", { wrongModel: { id: "manual" } })
-    assert.equal(ready, false)
-    assert.match(next, /manual is for live conversation/)
-})
-
-test("a key pasted for a live model is saved first and then turns it on, only if it was saved", () => {
-    const live = source("LiveSettings")
-    for (const [savingFirst, activeKeyRequest, keyStateKind, turned] of [
-        [true, "", "saved", 1], [true, "", "unavailable", 0], [true, "key-2", "saved", 0], [false, "", "saved", 0],
-    ]) {
-        let turns = 0
-        evaluate(live, "function keyAnswered()", { choice: { provider: "gemini" }, savingFirst,
-            keyOf: () => ({ activeKeyRequest, keyStateKind }), turnOn: () => ++turns })
-        assert.equal(turns, turned, `${savingFirst} ${activeKeyRequest} ${keyStateKind}`)
-    }
-})
-
-test("the screen switch starts on, unless the user switched it off or a model that can see is on without it", () => {
-    const expression = source("LiveSettings").match(/property bool screenDefault: ([\s\S]*?)\n    \/\/ /)[1]
-    const shown = (live_screen, current, screenRefused = false) =>
-        Function("cfg", "current", "screenRefused", "return " + expression)({ live_screen }, current, screenRefused)
-    assert.equal(shown(false, undefined), true)
-    assert.equal(shown(false, { screen: false }), true)
-    assert.equal(shown(false, { screen: true }), false)
-    assert.equal(shown(true, { screen: true }), true)
-    assert.equal(shown(false, undefined, true), false)
-})
-
 test("the home page says what Highdive does with sound", () => {
     const voice = source("VoiceSettings")
-    const does = (model, spoken, canSpeak = true, live = "") => String(evaluate(voice, "readonly property string does:",
-        { cfg: { voice_model: model, spoken_replies: spoken, live_model: live }, canSpeak, qsTr: qs }))
+    const does = (model, spoken, canSpeak = true, live) => String(evaluate(voice, "readonly property string does:",
+        { cfg: { voice_model: model, spoken_replies: spoken, }, controller: { live }, canSpeak, qsTr: qs }))
     assert.equal(does("tiny", true), "It listens, and reads its replies aloud")
     assert.equal(does("tiny", false), "It listens")
     assert.equal(does("", true), "It reads its replies aloud")
     assert.equal(does("", true, false), "Off")
-    assert.equal(does("", false, false, "gemini-live-1"), "Live conversation is on")
+    assert.equal(does("", false, false, {}), "The model hears you")
+    assert.equal(does("tiny", true, false, {}), "The model hears you and answers aloud")
 })
 
 test("Permissions says what is off, never that all is well while something is missing", () => {

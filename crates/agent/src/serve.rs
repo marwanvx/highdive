@@ -16,7 +16,8 @@ use highdive_core::{
     },
     engine::EngineError,
     task::{
-        Answer, EndKind, Ended, Job, JobKind, Jobs, MAX_LINE_TEXT, Phase, TaskEvent, clip, clip_to,
+        Answer, EndKind, Ended, Job, JobKind, Jobs, MAX_LINE_TEXT, MAX_RESULT, Phase, TaskEvent,
+        ToolCall, clip, clip_to,
     },
 };
 use std::{
@@ -101,8 +102,8 @@ pub(crate) const CANNOT_HEAR: &str = "Nothing was sent: this AI model cannot hea
 /// Something that runs one request after another and keeps its conversation between them.
 pub trait Session {
     fn ask(&mut self, request: &str) -> impl Future<Output = io::Result<Outcome>>;
-    /// Run `do` arguments with no model, as a live model's `act` asks.
-    fn replay(&mut self, _args: &str) -> impl Future<Output = io::Result<Outcome>> {
+    /// Run a live model's tool call.
+    fn replay(&mut self, _call: ToolCall) -> impl Future<Output = io::Result<Outcome>> {
         async { Err(io::Error::other("this session cannot act by itself")) }
     }
     /// Take a filtered view, which the desktop publishes while one is wanted.
@@ -135,6 +136,10 @@ pub trait Session {
     fn forgot(&mut self) -> bool {
         false
     }
+    /// A live model's request is over: Highdive's own pointer leaves the screen.
+    fn live_over(&mut self) -> impl Future<Output = ()> {
+        async {}
+    }
     /// A request is likely to follow soon: get ready without sending anything of the user's.
     fn warm(&self) {}
     /// No guard is needed for a session that does not send data to a provider.
@@ -162,8 +167,8 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
         self.run_admitted(request)
     }
 
-    fn replay(&mut self, args: &str) -> impl Future<Output = io::Result<Outcome>> {
-        crate::replay::replay(&mut self.tools, args)
+    fn replay(&mut self, call: ToolCall) -> impl Future<Output = io::Result<Outcome>> {
+        crate::replay::replay(&mut self.tools, call)
     }
 
     fn view(&mut self) -> impl Future<Output = io::Result<()>> {
@@ -182,6 +187,10 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
         self.engine.hear(recordings);
     }
 
+    async fn live_over(&mut self) {
+        self.tools.release_marks().await;
+    }
+
     async fn interrupted(&mut self) {
         self.tools.clear_overlay().await;
         // A round dropped mid-flight was still sent: count what it used before the session goes.
@@ -192,6 +201,8 @@ impl<E: Engine, D: Desktop> Session for Agent<E, D> {
 struct Active {
     events: tokio::sync::mpsc::UnboundedSender<TaskEvent>,
     answers: Arc<AsyncMutex<UnboundedReceiver<Answer>>>,
+    /// Results go to a live model, which gets them no other way: whole, also what was pasted.
+    live: bool,
 }
 
 /// Where the running task reports to. Tools made by [`Link::tools`] show their calls and ask the
@@ -239,6 +250,10 @@ impl Link {
         if let Some(active) = &*self.active.lock().unwrap() {
             let _ = active.events.send(event);
         }
+    }
+
+    fn live(&self) -> bool {
+        (self.active.lock().unwrap().as_ref()).is_some_and(|active| active.live)
     }
 
     fn finish(&self, outcome: io::Result<Outcome>) -> Ended {
@@ -351,7 +366,9 @@ impl Link {
                     None => TaskEvent::Call { text: clip(call) },
                     Some(r) => TaskEvent::Result {
                         ok: r.ok,
-                        text: if call == "clipboard_read" && r.ok {
+                        text: if observe.live() {
+                            r.text.chars().take(MAX_RESULT).collect()
+                        } else if call == "clipboard_read" && r.ok {
                             "read clipboard text".into()
                         } else {
                             clip(&r.text)
@@ -829,6 +846,12 @@ async fn serve_with_startup_sharing<S, F>(
                 }
                 continue;
             }
+            () = supervisor.live_ended() => {
+                if let Some(live) = &mut session {
+                    live.live_over().await;
+                }
+                continue;
+            }
         };
         let Some(Job {
             request,
@@ -854,6 +877,7 @@ async fn serve_with_startup_sharing<S, F>(
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
             answers: Arc::new(AsyncMutex::new(answers)),
+            live: matches!(kind, JobKind::Tool(_)),
         });
         let ready = prepare_session(
             session.take(),
@@ -906,11 +930,11 @@ async fn serve_with_startup_sharing<S, F>(
             *link.active.lock().unwrap() = None;
             continue;
         }
-        if let JobKind::Steps(args) = kind {
+        if let JobKind::Tool(call) = kind {
             let live = session.as_mut().expect("just made");
             let grace = live.wind_down();
             let (outcome, _) = {
-                let task = live.replay(&args);
+                let task = live.replay(call);
                 tokio::pin!(task);
                 tokio::select! {
                     biased;

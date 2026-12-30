@@ -255,6 +255,10 @@ fn sloppy_step_shapes_mean_what_they_say() {
         expanded(r#"{"op":"click","element":4}"#),
         expanded(r#"{"op":"click","element":"4"}"#)
     );
+    assert_eq!(
+        expanded(r#"{"op":"drag","path":[{"x":1,"y":2},{"x":3,"y":4},{"x":5,"y":6}]}"#),
+        expanded(r#"{"op":"drag","at":{"x":1,"y":2},"path":[{"x":3,"y":4}],"to":{"x":5,"y":6}}"#)
+    );
     for (chord, keys) in [
         ("ctrl+s", r#"["ctrl","s"]"#),
         ("ctrl++", r#"["ctrl","+"]"#),

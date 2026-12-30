@@ -1,4 +1,4 @@
-//! Live conversation: the microphone goes to a model that answers aloud. One adapter layer
+//! Live models: the microphone goes to a model that answers aloud. One adapter layer
 //! ([`Protocol`]) says each maker's words, [`socket`] carries them and [`session`] acts on them
 //! (see docs/architecture/voice.md).
 use highdive_core::debuglog::{self, Entry};
@@ -117,7 +117,7 @@ impl Failure {
     pub fn sentence(self, maker: &str) -> String {
         match self {
             Self::Key => format!(
-                "{maker} rejected the key. Paste a new one in Settings, under Live conversation."
+                "{maker} rejected the key. Paste a new one in Settings, under AI provider and key."
             ),
             Self::Credit => {
                 format!(
@@ -127,15 +127,13 @@ impl Failure {
             Self::Model => format!(
                 "This live model is not available to your {maker} account. Choose another one."
             ),
-            Self::Region => format!(
-                "{maker} does not offer live conversation in your country. Choose another company's model."
-            ),
+            Self::Region => {
+                format!("{maker} does not offer this model in your country. Choose another one.")
+            }
             Self::Limit => format!("{maker}'s usage limit is reached. Try again later."),
             Self::Busy => format!("{maker} is not available right now. Try again."),
             Self::Network => format!("No connection to {maker}. Check your network."),
-            Self::Slow => {
-                "Your internet connection is too slow for a live conversation right now.".into()
-            }
+            Self::Slow => "Your internet connection is too slow for a live model right now.".into(),
             Self::Silent => format!("{maker} stopped answering."),
             Self::Closed => format!("{maker} ended the session."),
             Self::Rejected => {

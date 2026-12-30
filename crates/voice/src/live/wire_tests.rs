@@ -41,6 +41,15 @@ macro_rules! fixture {
 
 pub(super) const KEY: &str = "made-up-key";
 
+/// With one tool that acts, as the agent's would come.
+fn setup(model: &highdive_core::live::Model) -> super::Setup {
+    let act = json!({
+        "type": "function", "name": "do", "description": "Act.",
+        "parameters": {"type": "object", "properties": {"steps": {"type": "array"}}},
+    });
+    prompt::setup(model, "", vec![act])
+}
+
 /// What the server does next.
 pub(super) enum Say {
     Text(String),
@@ -254,7 +263,7 @@ fn strict(sent: &Value, examples: &[&str], also: &[&str], required: &[&str]) {
 
 fn model(id: &str, base: &str) -> Box<dyn Protocol> {
     let model = highdive_core::live::model(id).unwrap();
-    protocol(model, KEY.into(), prompt::setup(model), Some(base))
+    protocol(model, KEY.into(), setup(model), Some(base))
 }
 
 async fn event(link: &mut Link) -> Event {
@@ -306,7 +315,8 @@ async fn gemini(id: &str) -> (Server, Link) {
     );
     assert_eq!(body["model"], id);
     assert_eq!(body["store"], false);
-    assert_eq!(body["tools"].as_array().unwrap().len(), 4);
+    // Ours, look and stop.
+    assert_eq!(body["tools"].as_array().unwrap().len(), 3);
     let Saw::Socket { path, headers } = server.next().await else {
         panic!("then the socket");
     };
@@ -386,6 +396,9 @@ async fn latency_of_our_part_of_each_way() {
         screen: false,
         daemon: path,
         mic: heard,
+        hears: true,
+        typed: mpsc::unbounded_channel().1,
+        talk: Arc::default(),
         speaker: Box::new(speaker.clone()),
         aloud: true,
         level: Box::new(|_| {}),
@@ -421,7 +434,7 @@ async fn latency_of_our_part_of_each_way() {
     let mut tool = Vec::new();
     for n in 0..40 {
         let call = json!({
-            "event_type": "function_call", "call_id": n.to_string(), "name": "act",
+            "event_type": "function_call", "call_id": n.to_string(), "name": "do",
             "arguments": {"steps": [{"op": "key", "keys": ["Down"]}]},
         });
         let began = std::time::Instant::now();
@@ -534,11 +547,33 @@ async fn gemini_live_from_start_to_close() {
             fixture!("gemini/client-input-text.json"),
             fixture!("gemini/client-input-image.json"),
         ],
-        &[],
+        &[".content.resolution"],
         &[".event_type", ".content.type", ".content.data"],
     );
     assert_eq!(still["content"][0]["text"], "The screen.");
     assert_eq!(still["content"][1]["type"], "image");
+    assert_eq!(still["content"][1]["resolution"], "ultra_high");
+    // A result waits for its picture, which goes first and is not to be answered on its own.
+    let call = Call {
+        id: "c9".into(),
+        name: "do".into(),
+        args: json!({}),
+    };
+    link.commands
+        .send(Command::Result {
+            call,
+            ok: true,
+            text: "clicked".into(),
+            shows: true,
+        })
+        .unwrap();
+    link.commands.send(show(false, "After it.")).unwrap();
+    let still = server.message().await;
+    assert_eq!(
+        (&still["mode"], &still["content"][0]["text"]),
+        (&json!("silent"), &json!("After it."))
+    );
+    assert_eq!(server.message().await["call_id"], "c9");
     link.commands.send(show(true, "")).unwrap();
     let still = server.message().await;
     // Google's SDK (InputDeliveryMode); no document example.
@@ -1192,7 +1227,7 @@ async fn gemini_4_over_a_line(
     let stalled = Arc::new(AtomicBool::new(false));
     let base = slow_line(address, rate, stalled.clone()).await;
     let model = highdive_core::live::model("gemini-4-live").unwrap();
-    let setup = prompt::setup(model);
+    let setup = setup(model);
     let link = open(protocol(model, KEY.into(), setup, Some(&base)));
     while !matches!(seen.recv().await.unwrap(), Saw::Message(_)) {}
     (link, seen, say, stalled)
@@ -1286,6 +1321,9 @@ async fn on_a_slow_line_the_voice_still_arrives_in_time_while_the_screen_is_shar
         screen: true,
         daemon,
         mic: heard,
+        hears: true,
+        typed: mpsc::unbounded_channel().1,
+        talk: Arc::default(),
         speaker: Box::new(Fake::default()),
         aloud: true,
         level: Box::new(|_| {}),

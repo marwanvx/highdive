@@ -361,11 +361,7 @@ async fn input_that_changes_nothing_is_ok_within_the_cap() {
             "{name}: {:?}",
             began.elapsed()
         );
-        assert!(
-            r.ok && !r.text.contains("no ") && !r.text.contains("verif"),
-            "{name}: {}",
-            r.text
-        );
+        assert!(r.ok && !r.text.contains("verif"), "{name}: {}", r.text);
         t.show_screen(&mut r).await;
         assert!(r.image.is_some(), "{name}: {}", r.text);
     }
@@ -638,13 +634,190 @@ fn operated(s: &Shared) -> Vec<InputEvent> {
     std::mem::take(&mut *s.operated.lock().unwrap())
 }
 
+/// A live model's `do`, from its arguments with the picture's number beside them.
+async fn live_do(t: &mut Tools<Fake>, args: &str) -> std::io::Result<crate::agent::Outcome> {
+    let mut args: serde_json::Value = serde_json::from_str(args).unwrap();
+    let view = args.as_object_mut().unwrap().remove("view");
+    live_call(t, "do", args, view.and_then(|v| v.as_u64())).await
+}
+
+async fn live_call(
+    t: &mut Tools<Fake>,
+    name: &str,
+    args: serde_json::Value,
+    view: Option<u64>,
+) -> std::io::Result<crate::agent::Outcome> {
+    let name = name.into();
+    crate::replay::run(t, highdive_core::task::ToolCall { name, args, view }).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_live_model_chooses_between_two_windows_of_one_app_over_two_calls() {
+    use crate::agent::Outcome;
+    let (mut t, s) = tools(true);
+    for id in [77, 78] {
+        s.windows.lock().unwrap().push(win(id, "discord", "Chat"));
+    }
+    let several = live_do(&mut t, r#"{"steps":[{"op":"focus","app":"discord"}]}"#).await;
+    let Outcome::Done {
+        success: false,
+        summary,
+    } = several.unwrap()
+    else {
+        panic!("one of them was picked");
+    };
+    let handle = (summary.split(|c: char| !c.is_ascii_alphanumeric() && c != '-'))
+        .rfind(|word| word.starts_with("wh-"))
+        .unwrap_or_else(|| panic!("no window to pick: {summary}"));
+    // It gets a picture after every step.
+    t.supervisor().want_view();
+    crate::replay::view(&mut t).await.unwrap();
+    let pick = format!(r#"{{"steps":[{{"op":"focus","handle":"{handle}"}}]}}"#);
+    let done = live_do(&mut t, &pick).await.unwrap();
+    assert!(
+        matches!(done, Outcome::Done { success: true, .. }),
+        "{done:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_in_front_is_not_opened_again_and_focus_takes_it_as_it_is() {
+    let (mut t, s) = tools(true);
+    *s.appears.lock().unwrap() = Some(win(2, "org.gnome.Calculator", "Calculator"));
+    let open = r#"{"steps":[{"op":"open","target":"calculator"}]}"#;
+    let first = live_do(&mut t, open).await.unwrap();
+    assert_eq!(opened(&s).len(), 1, "{first:?}");
+    // The model often thinks for longer than a launch takes.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let again = live_do(&mut t, open).await.unwrap();
+    assert!(
+        matches!(again, crate::agent::Outcome::Done { success: true, .. }),
+        "{again:?}"
+    );
+    assert!(opened(&s).is_empty(), "a second window");
+    // A second window of it, and its name where a handle belongs.
+    let other = win(3, "org.gnome.Calculator", "Calculator");
+    s.windows.lock().unwrap().push(other);
+    let r = t
+        .group(
+            "1",
+            &steps(r#"[{"op":"focus","handle":"org.gnome.Calculator"}]"#),
+        )
+        .await;
+    assert!(r.ok && r.text.contains("in front already"), "{}", r.text);
+    assert!(
+        r.text.contains("wh-"),
+        "how to choose the other: {}",
+        r.text
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_live_picture_has_no_numbers_and_a_number_presses_nothing() {
+    let (mut t, s) = tools(true);
+    operable(&s, true, false);
+    offer(&s, vec![reachable("button", "Save", 100)]);
+    *s.paint_marks.lock().unwrap() = true;
+    let supervisor = t.supervisor();
+    supervisor.want_view();
+    crate::replay::view(&mut t).await.unwrap();
+    let (_, jpeg) = supervisor.view().expect("a picture");
+    let last = t.last.as_ref().unwrap();
+    assert!(last.unmarked.is_some(), "the frame had numbers");
+    assert_eq!(*jpeg, last.ordinary().to_jpeg().unwrap());
+    (t.live, t.unwaited) = (true, true);
+    let r = run_async(&mut t, "click", r#"{"element":"1"}"#).await;
+    assert!(!r.ok && r.text.contains("Save"), "{}", r.text);
+    assert!(operated(&s).is_empty());
+}
+
+#[tokio::test]
+async fn an_app_with_several_windows_says_so_without_their_titles() {
+    let (mut t, s) = tools(true);
+    for (id, app, title) in [
+        (77, "notes", "Diary"),
+        (78, "notes", "Shop"),
+        (79, "mail", "Inbox"),
+    ] {
+        s.windows.lock().unwrap().push(win(id, app, title));
+    }
+    let mut request = String::new();
+    t.add_context(&mut request, false, std::time::SystemTime::now())
+        .await;
+    assert!(
+        request.contains("notes (2 windows)") && request.contains("mail"),
+        "{request}"
+    );
+    assert!(
+        !request.contains("Diary") && !request.contains("mail ("),
+        "{request}"
+    );
+}
+
+#[test]
+fn a_wrong_field_of_open_is_named_as_the_model_wrote_it() {
+    let step = serde_json::json!({"op": "open", "target": "notes.txt", "app": "editor"});
+    let error = crate::tools::step(step.as_object().unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("open: takes target only, not app"),
+        "{error}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_live_model_drags_on_its_picture_reads_controls_and_runs_a_script() {
+    use crate::agent::Outcome;
+    let (mut t, s) = tools(true);
+    let supervisor = t.supervisor();
+    let ok = |outcome: Outcome| match outcome {
+        Outcome::Done { success: true, .. } => {}
+        other => panic!("{other:?}"),
+    };
+    let stroke =
+        r#"[{"op":"drag","at":{"x":0,"y":0},"to":{"x":500,"y":500},"path":[{"x":250,"y":500}]}]"#;
+    let blind = live_do(&mut t, &format!(r#"{{"steps":{stroke}}}"#))
+        .await
+        .unwrap();
+    assert!(
+        matches!(&blind, Outcome::Done { success: false, summary } if summary.contains("call look first")),
+        "{blind:?}"
+    );
+    supervisor.want_view();
+    crate::replay::view(&mut t).await.unwrap();
+    let (number, _) = supervisor.view().unwrap();
+    ok(
+        live_do(&mut t, &format!(r#"{{"steps":{stroke},"view":{number}}}"#))
+            .await
+            .unwrap(),
+    );
+    assert!(
+        events(&s)
+            .iter()
+            .any(|e| matches!(e, InputEvent::Move { .. }))
+    );
+    let outside = stroke.replace("250", "1250");
+    let refused = live_do(&mut t, &format!(r#"{{"steps":{outside},"view":{number}}}"#)).await;
+    assert!(matches!(
+        refused.unwrap(),
+        Outcome::Done { success: false, .. }
+    ));
+    offer(&s, vec![named("button", "Save", 100)]);
+    ok(live_call(&mut t, "elements", serde_json::json!({}), None)
+        .await
+        .unwrap());
+    let sum = serde_json::json!({"code": "print(1 + 2)"});
+    ok(live_call(&mut t, "script", sum, None).await.unwrap());
+}
+
 #[tokio::test]
 async fn a_live_models_steps_ask_like_a_models_and_keep_the_do_schema() {
     use crate::agent::Outcome;
     let (mut t, s) = tools(false);
     offer(&s, vec![named("button", "Send", 100)]);
     let send = r#"{"steps":[{"op":"click","element":"Send"}]}"#;
-    let refused = crate::replay::steps(&mut t, send).await.unwrap();
+    let refused = live_do(&mut t, send).await.unwrap();
     assert!(
         matches!(&refused, Outcome::Done { success: false, summary } if summary.contains("not approved")),
         "{refused:?}"
@@ -653,7 +826,7 @@ async fn a_live_models_steps_ask_like_a_models_and_keep_the_do_schema() {
     assert!(!events(&s).iter().any(|e| matches!(e, InputEvent::Click(_))));
     // What the schema refuses runs nothing.
     let bad = r#"{"steps":[{"op":"click","element":"Send","handle":"x","bogus":1}]}"#;
-    let refused = crate::replay::steps(&mut t, bad).await.unwrap();
+    let refused = live_do(&mut t, bad).await.unwrap();
     assert!(matches!(refused, Outcome::Done { success: false, .. }));
     assert_eq!(*s.approvals.lock().unwrap(), 1);
 }
@@ -676,9 +849,10 @@ async fn a_live_models_position_is_on_the_picture_it_got_and_passes_the_same_che
         "{apps}"
     );
     let (number, _) = supervisor.view().unwrap();
-    let click =
-        |view: u64| format!(r#"{{"steps":[{{"op":"click","x":500,"y":1000}}],"view":{view}}}"#);
-    let done = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    let click = |view: u64| {
+        format!(r#"{{"steps":[{{"op":"click","at":{{"x":500,"y":1000}}}}],"view":{view}}}"#)
+    };
+    let done = live_do(&mut t, &click(number)).await.unwrap();
     assert!(
         matches!(done, Outcome::Done { success: true, .. }),
         "{done:?}"
@@ -710,21 +884,21 @@ async fn a_live_models_position_is_on_the_picture_it_got_and_passes_the_same_che
     };
     // What is under the point is judged as for any click.
     *s.context.lock().unwrap() = context("button", "Send");
-    let asked = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    let asked = live_do(&mut t, &click(number)).await.unwrap();
     refused(asked, "not approved");
     assert_eq!(*s.approvals.lock().unwrap(), 1);
     events(&s);
 
-    let gone = crate::replay::steps(&mut t, &click(999)).await.unwrap();
+    let gone = live_do(&mut t, &click(999)).await.unwrap();
     refused(gone, "too old");
     tokio::time::advance(std::time::Duration::from_secs(30)).await;
-    let old = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    let old = live_do(&mut t, &click(number)).await.unwrap();
     refused(old, "too old");
     supervisor.want_view();
     crate::replay::view(&mut t).await.unwrap();
     let (number, _) = supervisor.view().unwrap();
     *s.context.lock().unwrap() = highdive_core::action::Context::focused(77);
-    let other = crate::replay::steps(&mut t, &click(number)).await.unwrap();
+    let other = live_do(&mut t, &click(number)).await.unwrap();
     refused(other, "window changed");
     assert!(events(&s).is_empty(), "nothing was sent");
 }
@@ -737,7 +911,7 @@ async fn a_live_key_step_takes_no_screenshot_and_waits_for_nothing() {
     *s.capture_error.lock().unwrap() = true;
     let began = tokio::time::Instant::now();
     let steps = r#"{"steps":[{"op":"key","keys":["Down"]}]}"#;
-    let done = crate::replay::steps(&mut t, steps).await.unwrap();
+    let done = live_do(&mut t, steps).await.unwrap();
     assert!(
         matches!(done, Outcome::Done { success: true, .. }),
         "{done:?}"
@@ -1620,11 +1794,11 @@ fn our_pointer_is_gone_while_the_user_is_asked() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_slow_pointer_is_ours_alone_and_starts_at_the_users() {
+async fn a_slow_pointer_takes_the_real_one_along_from_where_the_user_had_it() {
     let (mut t, s) = tools(true);
     assert!(run_async(&mut t, "screenshot", "{}").await.ok);
     t.set_glide(Duration::from_millis(600));
-    *s.pointer.lock().unwrap() = Some((10., 20.));
+    *s.pointer.lock().unwrap() = Some((-600., 20.));
     assert!(
         run_async(&mut t, "move", r#"{"at":{"x":400,"y":200}}"#)
             .await
@@ -1634,8 +1808,21 @@ async fn a_slow_pointer_is_ours_alone_and_starts_at_the_users() {
     // First at the user's pointer, so it does not jump ahead, then the same 600 ms.
     assert_eq!(
         cues(&s),
-        ["point 10,20 0ms".into(), format!("point {x},{y} 600ms")]
+        ["point -600,20 0ms".into(), format!("point {x},{y} 600ms")]
     );
+    let way: Vec<f64> = (events(&s).iter())
+        .filter_map(|e| match e {
+            InputEvent::Move { x, .. } => Some(*x),
+            _ => None,
+        })
+        .collect();
+    assert!(way.len() > 20 && way[0] < -500., "it jumped: {way:?}");
+    assert!(way.is_sorted(), "it went back and forth: {way:?}");
+    // A short way takes a part of that time.
+    *s.pointer.lock().unwrap() = Some((f64::from(x) - 50., y.into()));
+    let near = r#"{"at":{"x":400,"y":200}}"#;
+    assert!(run_async(&mut t, "move", near).await.ok);
+    assert_eq!(cues(&s).last().unwrap(), &format!("point {x},{y} 150ms"));
 }
 
 #[test]
@@ -1658,7 +1845,33 @@ fn an_element_click_goes_through_accessibility_without_touching_the_pointer() {
     // A click that changes nothing is still a click that was sent.
     *s.inert.lock().unwrap() = true;
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
-    assert!(r.ok && r.text == "clicked button \"Save\"", "{}", r.text);
+    assert!(
+        r.ok && r.text == "clicked button \"Save\", with no visible change",
+        "{}",
+        r.text
+    );
+}
+
+/// A live model gets the controls without their numbers.
+#[tokio::test(start_paused = true)]
+async fn a_live_models_digit_is_the_key_of_that_name() {
+    let (mut t, s) = tools(true);
+    operable(&s, true, false);
+    let keys = [("7", 10), ("8", 60), ("1", 110)];
+    offer(
+        &s,
+        keys.map(|(key, x)| reachable("button", key, x)).to_vec(),
+    );
+    run_async(&mut t, "elements", "{}").await;
+    let r = run_async(&mut t, "click", r#"{"element":"1"}"#).await;
+    assert!(
+        !r.ok && r.text.contains("the name of another"),
+        "{}",
+        r.text
+    );
+    t.live = true;
+    let r = run_async(&mut t, "click", r#"{"element":"1"}"#).await;
+    assert!(r.ok && r.text == "clicked button \"1\"", "{}", r.text);
 }
 
 /// The model names a control that the step before it opens.
@@ -1906,7 +2119,7 @@ fn text_goes_through_accessibility_into_the_proven_field() {
 }
 
 #[test]
-fn pointer_actions_give_the_users_pointer_back_and_a_hover_waits_for_the_next_action() {
+fn each_action_ends_its_use_of_the_pointer_and_a_hover_waits_for_the_next_action() {
     let (mut t, s) = tools(true);
     run(&mut t, "screenshot", "{}");
     let released = || *s.pointer_released.lock().unwrap();
@@ -1930,7 +2143,7 @@ fn pointer_actions_give_the_users_pointer_back_and_a_hover_waits_for_the_next_ac
         .ok
     );
     assert_eq!(released(), 3);
-    // Typing into an element the pointer had to click gives it back before the text goes in.
+    // Typing into an element the pointer had to click is done with it before the text goes in.
     offer(&s, vec![named("textbox", "Search", 100)]);
     run(&mut t, "elements", "");
     assert!(run(&mut t, "type_text", r#"{"element":"1","text":"x"}"#).ok);
@@ -1938,7 +2151,7 @@ fn pointer_actions_give_the_users_pointer_back_and_a_hover_waits_for_the_next_ac
     assert!(run(&mut t, "move", r#"{"at":{"x":100,"y":60}}"#).ok);
     assert!(*s.pointer_session.lock().unwrap());
     assert!(run(&mut t, "done", r#"{"summary":"ok","success":true}"#).ok);
-    assert!(!*s.pointer_session.lock().unwrap(), "done gives it back");
+    assert!(!*s.pointer_session.lock().unwrap(), "done ends it");
 }
 
 #[test]
