@@ -466,11 +466,14 @@ fn hung_daemon(
     (dir, path, shared)
 }
 
+/// Beside other tests a shared machine can stall any one of them, so there this only tells a stop
+/// from a task that ran on. CI measures the budget itself with these tests alone.
 fn within_budget(took: Duration) {
-    assert!(
-        took < Duration::from_millis(highdive_bench::budgets::STOP_MS),
-        "{took:?}"
-    );
+    let limit = match std::env::var_os("HIGHDIVE_TEST_BUDGETS") {
+        Some(_) => highdive_bench::budgets::STOP_MS,
+        None => 5000,
+    };
+    assert!(took < Duration::from_millis(limit), "{took:?}");
 }
 
 /// Waits until the worker has made this many sessions, the last of which hangs.
@@ -1808,7 +1811,8 @@ async fn a_question_ends_a_wait_is_answered_and_the_task_finishes() {
     ]);
     let mut bar = subscribe(&path).await;
     let first = asking(&path, "play");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Sent before the task runs, it would be the next request instead.
+    statuses(&mut bar, "working").await;
     let asked = Instant::now();
     ask(&path, "what is your goal?", false).await;
     let seen = statuses(&mut bar, "done").await;

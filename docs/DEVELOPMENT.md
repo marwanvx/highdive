@@ -76,18 +76,19 @@ isolated() {
 
 ## X11 suites (run by CI)
 
-Each line is one suite. The `ui` tests need the bar binary built first.
+The first line builds for all the suites. Name the whole workspace in each one: with `-p`, Cargo picks other features and builds again.
 
 ```sh
-isolated cargo test --locked -p highdive-desktop --test x11 -- --ignored
-isolated cargo test --locked -p highdive-desktop --lib filter::x11 -- --ignored   # one test needs GTK 4
-isolated cargo test --locked -p highdive-agent --test x11 -- --ignored
-isolated cargo test --locked -p highdive-agent --test live -- --ignored --test-threads=1   # both tests use one window title
-isolated cargo test --locked -p highdive-agent --lib suite::wm -- --ignored
-cargo run --locked -p highdive-cli -- bench --apps --engine fake --strict   # makes its own sessions
-cargo build --locked -p highdive-ui
-isolated cargo test --locked -p highdive-agent --test ui -- --ignored
+cargo build --locked --workspace --bins --tests
+isolated cargo test --locked --workspace --test x11 -- --ignored
+isolated cargo test --locked --workspace --lib filter::x11 -- --ignored   # one test needs GTK 4
+isolated cargo test --locked --workspace --lib suite::wm -- --ignored
+isolated cargo test --locked --workspace --test live -- --ignored --test-threads=1   # both tests use one window title
+target/debug/highdive bench --apps --engine fake --strict   # makes its own sessions
+isolated crates/agent/tests/ui.sh   # the bar and Settings
 ```
+
+[ui.sh](../crates/agent/tests/ui.sh) runs one test on each of several private screens at once, as many as the machine has processors. `isolated env SCREENS=7` sets another number, and an argument picks tests by name.
 
 `HIGHDIVE_SHOTS=/absolute/folder` makes the `ui` tests save screenshots of the bar (add it after `isolated env`). If generated Qt bridge code is stale after a bridge change, run `cargo clean -p highdive-ui`.
 
@@ -99,7 +100,7 @@ The [Windows workflow](../.github/workflows/windows.yml) runs on Windows Server 
 
 - **Windows**: Clippy and `cargo test` without the bar, a run with German formats, the core, agent and CLI tests again as a standard user with a Unicode name ([windows-standard-user.ps1](../.github/windows-standard-user.ps1), which creates and removes a local account: CI only).
 - **Desktop**: capture, input, key watch, UI Automation and whole-task tests on the runner's own desktop, set to 1920x1080.
-- **Bar (Qt)**: builds the bar and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifact. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
+- **Bar**, on two machines (`looks` and `use`): builds the bar and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifacts. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
 
 While fixing one Windows test, put only its commands in [try.ps1](../.github/try.ps1) and push a `try/windows-*` branch: [windows-try.yml](../.github/workflows/windows-try.yml) runs just that.
 
@@ -126,6 +127,16 @@ A failed desktop test keeps a screenshot in CI; `HIGHDIVE_TYPING_RUNS=30` repeat
 ## Releases
 
 Run `node crates/core/src/providers/update.mjs` for the current models and prices and read its diff, above all the addresses it prints: people's keys go there. Set the version in the workspace [Cargo.toml](../Cargo.toml) and the app metadata, and move the `[Unreleased]` lines of the [changelog](../CHANGELOG.md) under it. That pull request builds and tries the packages. After merging it, push the tag `v<version>`: [release.yml](../.github/workflows/release.yml) publishes those same packages with the changelog lines and SHA-256 files, without building again. It refuses when no successful run had exactly the tagged files; then run Packages by hand on that commit.
+
+A tag publishes a **pre-release**. The updater and the README's download links skip it, so only people who fetch it from the [releases page](https://github.com/marwanvx/highdive/releases) get it. Use it for at least 24 hours on Linux and on Windows: install it over the public version, do a real task, talk to it, change a setting, and try everything the changelog names. Then make the same files public:
+
+```sh
+gh release edit v<version> --prerelease=false --latest
+```
+
+- A serious bug found in that time is fixed in a new version, which is a pre-release for 24 hours again. The one with the bug never becomes public.
+- Say in the release notes what nobody tried, such as a system or a provider.
+- Only a crash, lost data, a security problem or something important that used to work skips the 24 hours, and then the version holds that fix alone: branch from the public version's tag.
 
 ## The Windows package
 
@@ -243,8 +254,10 @@ A running daemon is reused even after you rebuild. Quit the bar and its daemon b
 CI checks the stage times against [budgets.rs](../crates/bench/src/budgets.rs); a median more than 20% over fails:
 
 ```sh
-cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
+cargo test --locked --lib replay_latency_budget -- --ignored --nocapture
 ```
+
+The tests of Stop only hold it to its budget with `HIGHDIVE_TEST_BUDGETS=1`, which CI sets where nothing runs beside them.
 
 ## What CI covers
 
@@ -252,7 +265,7 @@ cargo test --locked -p highdive-bench --lib -- --ignored --nocapture
 - **X11**: the X11 suites above.
 - **Sandy Bridge**: a release CLI under QEMU without AVX2 (start, `doctor`, whisper.cpp transcription of a file). Not a packaged install, microphone or desktop test.
 
-Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the build setup changed, to save a build cache for later pull requests. Only `main` saves caches.
+Merging does not repeat the checks: they run on `main` only when a dependency, the toolchain or the build setup changed, to save a build cache for later pull requests. Only `main` saves caches, without Highdive's own crates and under a name that a new version does not change ([cargo-cache](../.github/actions/cargo-cache/action.yml)): GitHub keeps 10 GB and drops the oldest.
 
 A pull request that changes only `docs/` or top-level Markdown skips the product checks, except when it changes `docs/PRIVACY.md`, which a test reads. Skipped is not passed. macOS is not built.
 

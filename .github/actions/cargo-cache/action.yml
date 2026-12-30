@@ -1,0 +1,50 @@
+name: Cargo cache
+description: Restores Cargo downloads and build output. Pair it with cargo-cache/save at the end of the job.
+
+inputs:
+  name:
+    description: Whose build output it is. Jobs that build the same share one.
+    required: true
+  files:
+    description: hashFiles() of what else changes the build output.
+    default: ""
+  also:
+    description: More paths to keep.
+    default: ""
+
+outputs:
+  key:
+    value: ${{ steps.key.outputs.key }}
+  hit:
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # Without our own version: a release changes no dependency, and a new copy of every cache pushes the
+    # others out of the 10 GB that GitHub keeps.
+    - id: key
+      shell: bash
+      env:
+        PREFIX: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.name }}-
+        FILES: ${{ inputs.files }}
+      run: |
+        hash=$({ sed '/^name = "highdive/,/^$/d' Cargo.lock
+          sed '/^version = /d; /^highdive-/d' Cargo.toml crates/*/Cargo.toml
+          cat rust-toolchain.toml; echo "$FILES"; } | sha256sum | cut -c1-16)
+        echo "key=$PREFIX$hash" >> "$GITHUB_OUTPUT"
+        # An older build saves most of the work after a dependency change. main starts afresh instead, so that
+        # what it saves holds nothing old.
+        if [[ $GITHUB_REF != refs/heads/main ]]; then echo "older=$PREFIX" >> "$GITHUB_OUTPUT"; fi
+
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git
+          target
+          ${{ inputs.also }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.older }}

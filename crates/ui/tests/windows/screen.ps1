@@ -5,7 +5,9 @@ param(
     [string]$Exe = "target\debug\highdive-ui.exe",
     # The daemon with a stand-in worker: cargo build -p highdive-core --example stand_in_daemon.
     [string]$Daemon = "target\debug\examples\stand_in_daemon.exe",
-    [string]$Shots = "shots"
+    [string]$Shots = "shots",
+    # "looks" for the pictures of every state, "use" for the rest, nothing for both: CI runs them side by side.
+    [ValidateSet("", "looks", "use")] [string]$Part = ""
 )
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
@@ -201,7 +203,7 @@ try {
         # The shaders, through Direct3D on the processor: what a machine with a graphics card draws.
         @{ name = "dark-gpu"; color = $dark; set = @{ QT_QUICK_BACKEND = "rhi" } }
     )
-    foreach ($look in $looks) {
+    foreach ($look in $(if ($Part -ne "use") { $looks })) {
         $app = Start-App $look.color
         # The bar draws itself the same on any desktop: over a light one, only what shows its edges.
         foreach ($state in $(if ($look.color -eq $dark) { $states } else { "idle", "approval", "reply", "text" })) {
@@ -222,6 +224,8 @@ try {
         }
         Stop-Process $app -Force; $app = $null
     }
+
+    if ($Part -eq "looks") { exit [int]($script:failed.Count -gt 0) }
 
     # ---- No white flash while it starts: on a dark desktop nothing near the bar turns white.
     $app = Start-App $dark
