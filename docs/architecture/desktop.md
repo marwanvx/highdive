@@ -106,9 +106,9 @@ On GNOME Wayland, frames also carry numbered boxes for the ids, drawn under the 
 | `Annotate`, `ClearAnnotations`, `Overlays` | drawings and where they are |
 | `Point`, `HidePointer`, `RemovePointer` | Highdive's own pointer; needs version 11 |
 | `Redraw` | one repaint, so that a still screen sends a frame |
-| `PointerAt`, `PointerRelease`, `PointerPosition`, `PointerTakeover` | pointer restore and takeover |
-| `EscapePressed` | double-Escape stop |
-| `Version` | the daemon needs 4 or later; pointer restore needs 7, `Redraw` 8 |
+| `PointerAt`, `PointerRelease`, `PointerPosition`, `PointerTakeover` | stopping a step when the user takes the mouse |
+| `EscapePressed` | double-Escape stop. The stage sees no key that goes to a Wayland app, so Escape is a shortcut that the Shell's filter turns down: it is reported, and the app still gets it. Older versions than 12 report it only while the Shell itself has the keyboard |
+| `Version` | the daemon needs 4 or later; takeover needs 7, `Redraw` 8 |
 
 It answers only the owner of the bus name `io.github.marwanvx.Highdive`, which the daemon claims without replacement, and sends signals only there. Any software running as the same user could claim that name, so this is not a wall against it. GNOME keeps an extension's code until the next login, so `extension.js` only loads the real code, `shell.js`, and loads it again under a new address when an update replaces the files. Broken code changes nothing: what ran keeps running. Only a change to `extension.js` itself, or a first installation, needs a login. [`test-update.sh`](../../gnome-extension/test-update.sh) checks this.
 
@@ -122,7 +122,7 @@ They draw themselves in half a second, or appear at once when the desktop asks f
 
 ## Highdive's pointer
 
-An orange arrow shows where the agent acts: accessibility actions and real clicks, drags and scrolls. It is a drawing, not a cursor. The user's pointer is never hidden, moved or replaced for it, and clicks go through it. It glides to the next spot (180 ms, or as long as `pointer_speed` says; the real pointer always jumps, except along a drag), rings on a click, and leaves when the task ends, stops, pauses or waits for the user. The action never waits for the animation. The model cannot draw it: it is not a shape, but a separate [`Cue`](../../crates/core/src/overlay.rs) that the executor gates as display.
+An orange arrow shows where the agent acts: accessibility actions and real clicks, drags and scrolls. It is a drawing, not a cursor. The user's pointer is never hidden for it, and clicks go through it. It glides to the next spot in 180 ms, or as long as `pointer_speed` says; the real pointer then travels with it, and with `instant` it jumps. It rings on a click, and leaves when the task ends, stops, pauses or waits for the user. The model cannot draw it: it is not a shape, but a separate [`Cue`](../../crates/core/src/overlay.rs) that the executor gates as display.
 
 It is hidden while a picture is grabbed for the model, for 50 ms and the grab itself, because a mask would black out the control just used. The frames that only detect change mask the area of its last move instead. A toggle changes exactly there, so when nothing else has moved 150 ms after an input, the pointer is hidden once and what lies under it is compared with the model's last view. That needs a view with no earlier input since: otherwise such a change waits the full time. Samples that a batch compares to decide whether to go on are taken with the pointer hidden.
 
@@ -133,10 +133,10 @@ The bar's overlay ([Overlay.qml](../../crates/ui/Overlay.qml)) draws it on X11 a
 
 ## Pointer and keys
 
-There is one real pointer, so you see Highdive move it. Actions done through accessibility do not touch it.
+There is one real pointer, so you see Highdive move it. Actions done through accessibility do not touch it. It stays where the last step left it, also after the task: jumping back and forth hid what was happening. For a live model a task ends, and the orange arrow leaves, when it listens again or its session ends (`Supervisor::live_over`).
 
-- **GNOME Wayland:** with extension 7 it goes back where you had it after the action, unless you moved it. Physical mouse input while the agent holds it stops the task.
-- **Windows and X11:** a click, double click or scroll borrows it ([adapters.rs](../../crates/desktop/src/adapters.rs)). Nothing starts while you hold a mouse button (after 5 s it fails). It moves to the target, waits 15 ms (100 ms before a scroll, which Chrome may otherwise count twice), checks it is still there, sends the input and 30 ms later is back where you had it, plus what your hand moved meanwhile, before the wait for the screen. A hover keeps it at the target until the next pointer or keyboard step or the end of the task, then it goes back unless you moved it. A drag needs it for as long as it lasts; on Windows, moving the mouse then stops the task. X11 has no takeover.
+- **GNOME Wayland:** this needs extension 7. Physical mouse input stops the task from the moment a click, scroll or drag is at its target until that step is over, not on the way there or between steps.
+- **Windows and X11:** nothing starts while you hold a mouse button (after 5 s it fails). The pointer moves to the target, waits 15 ms (100 ms before a scroll, which Chrome may otherwise count twice), goes back there if your hand moved it, sends the input and stays at least 30 ms. On Windows, moving the mouse during a drag stops the task. X11 has no takeover.
 
 Every step of an animated move passes the executor, and a drag takes at least 200 ms because applications need intermediate motion to see it.
 

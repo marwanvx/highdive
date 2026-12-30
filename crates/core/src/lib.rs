@@ -53,10 +53,10 @@ pub mod timeline;
 mod windows;
 #[cfg(any(target_os = "linux", windows))]
 pub use control::{
-    Channel, Feedback, InputContext, Page, Said, VoiceEvent, act_at, answer, answer_at, ask,
-    ask_at, composing, connect, context_at, control_path, halt_at, input_context, is_client, open,
-    pause, picture_at, publish, say_at, say_from, say_recording, say_recording_at, stop, subscribe,
-    task_at, timing,
+    Channel, Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at,
+    composing, connect, context_at, control_path, halt_at, input_context, is_client, open, pause,
+    picture_at, publish, say_at, say_from, say_recording, say_recording_at, stop, subscribe,
+    task_at, timing, tool_at,
 };
 #[cfg(windows)]
 pub use windows::{

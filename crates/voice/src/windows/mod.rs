@@ -58,6 +58,13 @@ pub(crate) fn ascii_file(model: &Path) -> Result<(PathBuf, String)> {
         let name = path.file_name()?.to_str().filter(|name| name.is_ascii())?;
         Some((path.parent()?.to_path_buf(), name.to_owned()))
     };
+    // The Store's package keeps its files where the program, started outside it, only finds them
+    // by their real path. In the long form (`\\?\`) that is no folder to start a program in.
+    let real = model.canonicalize().ok().and_then(|path| {
+        let path = path.to_str()?.strip_prefix(r"\\?\")?;
+        (!path.starts_with("UNC")).then(|| PathBuf::from(path))
+    });
+    let model = real.as_deref().unwrap_or(model);
     ascii(model)
         .or_else(|| ascii(&short_path(model)?))
         .ok_or_else(|| SpeechError::ModelPath.into())

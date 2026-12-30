@@ -26,6 +26,28 @@ use crate::linux::clock::local;
 use crate::windows::clock::local;
 
 /// "Tonight" and "next Friday" mean nothing to a model without it.
+/// An app with several windows says so: the one in the picture may not be the one that is meant.
+fn apps_line(open: impl Iterator<Item = String>) -> String {
+    let mut apps: Vec<(String, usize)> = vec![];
+    for app in open {
+        if let Some((_, windows)) = apps.iter_mut().find(|(known, _)| *known == app) {
+            *windows += 1;
+        } else if apps.len() < MAX_WINDOW_INVENTORY {
+            apps.push((app, 1));
+        }
+    }
+    if apps.is_empty() {
+        return String::new();
+    }
+    let named: Vec<_> = (apps.into_iter())
+        .map(|(app, windows)| match windows {
+            1 => app,
+            _ => format!("{app} ({windows} windows)"),
+        })
+        .collect();
+    format!("\nApps open now: {}.", named.join(", "))
+}
+
 fn date_line(t: &Local) -> String {
     const DAYS: [&str; 7] = [
         "Sunday",
@@ -171,20 +193,7 @@ impl<D: Desktop> Tools<D> {
         let Ok(Ok(windows)) = timeout(budget::scaled(READ), self.current_windows()).await else {
             return String::new();
         };
-        let mut apps: Vec<String> = vec![];
-        for app in windows
-            .iter()
-            .filter(|w| !w.app.is_empty())
-            .map(|w| safe_app_id(&w.app))
-        {
-            if !apps.contains(&app) && apps.len() < MAX_WINDOW_INVENTORY {
-                apps.push(app);
-            }
-        }
-        if apps.is_empty() {
-            return String::new();
-        }
-        format!("\nOpen apps: {}.", apps.join(", "))
+        apps_line((windows.iter().filter(|w| !w.app.is_empty())).map(|w| safe_app_id(&w.app)))
     }
 
     /// For a live model's pictures.

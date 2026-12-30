@@ -1189,9 +1189,9 @@ fn the_settings_page_saves_choices_by_keyboard_and_keeps_comments() {
     let has = |ui: &Ui, what: &str, line: &str| {
         until(what, || ui.config_text().contains(line).then_some(()));
     };
-    // The home page in order: Model, AI provider, Voice, Live conversation, Reply text. There: Night, Black (chosen), Sun and Paper,
+    // The home page in order: Model, AI provider, Voice, Reply text. There: Night, Black (chosen), Sun and Paper,
     // then the size. A look is one readable pair, saved together.
-    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
+    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN, TAB, TAB, TAB, TAB]);
     type_keys(&c, &text_keys(" "));
     has(&ui, "dark text", "subtitle_color = \"#161c26\"");
     has(&ui, "on white", "subtitle_background = \"#ffffff\"");
@@ -1368,13 +1368,12 @@ fn hold_to_talk_is_one_setting_on_two_pages() {
     let (_dir, mut ui) = bar_with_stub("voice_model = \"whisper\"\n", PAGES_STUB);
     let (c, root, _, _) = connect();
     let page = open_settings(&mut ui, &c, root);
-    // Keyboard shortcuts is the sixth row; Hold to talk comes first there.
-    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
+    // Keyboard shortcuts is the fifth row; Hold to talk comes first there.
+    type_keys(&c, &[TAB, TAB, TAB, TAB, TAB, RETURN, TAB, RETURN, F9]);
     saved(&ui, r#"talk_hotkey = "F9""#);
-    // Voice and microphone, three rows up: Off, On this computer, the speech model, Deepgram, Astra, then
+    // Voice and microphone, two rows up: Off, On this computer, the speech model, Deepgram, Astra, then
     // the same key, which can be recorded again here.
     type_keys(&c, &[ESCAPE]);
-    shift_tab(&c);
     shift_tab(&c);
     shift_tab(&c);
     type_keys(&c, &[RETURN]);
@@ -1407,10 +1406,10 @@ fn the_daily_spend_cap_is_entered_in_dollars_and_saved_in_cents() {
     let mut ui = Ui::start("engine = 'compatible'\nbase_url = 'https://highdive.invalid/v1'\n");
     let (c, root, _, _) = connect();
     open_settings(&mut ui, &c, root);
-    // The home page: its ten rows, "Ask before risky actions", then the switch of the limit, off on a new
+    // The home page: its nine rows, "Ask before risky actions", then the switch of the limit, off on a new
     // install, and its field. Tab out saves.
     pause(2000);
-    type_keys(&c, &[TAB; 12]);
+    type_keys(&c, &[TAB; 11]);
     type_keys(&c, &text_keys(" "));
     until("a limit, once turned on", || {
         ui.config_text()
@@ -1571,6 +1570,7 @@ fn the_bar_survives_clicks_keys_and_events_in_any_order() {
             "busy",
         ];
         let lives = [
+            "ready",
             "connecting",
             "listening",
             "speaking",
@@ -1602,6 +1602,7 @@ fn the_bar_survives_clicks_keys_and_events_in_any_order() {
                 5 => Some(VoiceEvent::Live {
                     state: lives[any(lives.len())].into(),
                     text,
+                    hears: any(2) == 0,
                     screen: any(2) == 0,
                 }),
                 6 => Some(match any(6) {
@@ -1706,6 +1707,7 @@ fn the_bar_survives_clicks_keys_and_events_in_any_order() {
         ui.send(&VoiceEvent::Live {
             state: "ended".into(),
             text: String::new(),
+            hears: false,
             screen: false,
         });
         ui.send(&VoiceEvent::Status {
@@ -2318,6 +2320,9 @@ touch "$XDG_RUNTIME_DIR/stopped"
     )
 }
 
+/// So that a Gemini model can be chosen with no keyring.
+const GEMINI_KEY: (&str, &str) = ("GEMINI_API_KEY", "not-a-key");
+
 /// The real bar beside a `highdive` that is `script`.
 fn bar_with_stub(config: &str, script: &str) -> (tempfile::TempDir, Ui) {
     bar_with_stub_seen(config, script, None)
@@ -2337,8 +2342,8 @@ fn bar_with_stub_seen(
     std::fs::write(&listener, script).unwrap();
     std::fs::set_permissions(listener, std::fs::Permissions::from_mode(0o700)).unwrap();
     let env: &[_] = match appearance {
-        Some(_) => &[("GSETTINGS_BACKEND", "keyfile")],
-        None => &[],
+        Some(_) => &[("GSETTINGS_BACKEND", "keyfile"), GEMINI_KEY],
+        None => &[GEMINI_KEY],
     };
     let ui = Ui::launch(Some(config), env, binary, appearance);
     (dir, ui)
@@ -2488,7 +2493,7 @@ esac
     let page = open_settings(&mut ui, &c, root);
     assert!(!called("update"), "a start asks nothing yet");
     // Past the rows of the home page to "Check for updates", which then is "Install".
-    type_keys(&c, &[TAB; 12]);
+    type_keys(&c, &[TAB; 11]);
     type_keys(&c, &text_keys(" "));
     until("the check", || called("update check").then_some(()));
     pause(500);
@@ -3699,163 +3704,87 @@ fn live_stub() -> String {
         "case \"$*\" in\n",
         r#"case "$*" in
 "listen --bar") while read -r line; do echo "$line" >> "$D/lines"; done ;;
-"setup live-check --json-progress")
-    if [ -e "$D/fail" ]; then echo "highdive: Google rejected the key. Paste a new one in Settings, under Live conversation." >&2; exit 1; fi ;;
+models*) printf 'gemini-a\ngemini-b\ngemini-4-live\n' ;;
 "#,
         1,
     )
 }
 
+/// A talk; "ready" is a session for typed requests, whose microphone is closed.
 fn live(ui: &mut Ui, state: &str, text: &str, screen: bool) {
     ui.send(&VoiceEvent::Live {
         state: state.into(),
         text: text.into(),
+        hears: state != "ready",
         screen,
     });
 }
 
 const LARGE_TEXT: &str = "[org/gnome/desktop/interface]\ntext-scaling-factor=1.5\n";
 
-/// From the home page: to the voice page, then to its last row, live conversation, and into its list.
-fn walk_live_settings(ui: &mut Ui, dir: &std::path::Path, prefix: &str) {
-    let (c, root, _, _) = connect();
-    let page = open_settings(ui, &c, root);
-    let shot = |name: &str| shoot_page(&c, root, page, &format!("{prefix}{name}"));
-    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
-    pause(900);
-    shift_tab(&c);
-    shot("1-voice-page");
-    type_keys(&c, &[RETURN]);
-    pause(900);
-    shot("2-models");
-    // Off, then Gemini Live.
-    type_keys(&c, &[TAB, TAB]);
-    type_keys(&c, &text_keys(" "));
-    shot("3-before-turning-on");
-    assert!(
-        !ui.config_text().contains("live_model"),
-        "a pick saves nothing"
-    );
-    // Around the top of the page to its last button.
-    shift_tab(&c);
-    shift_tab(&c);
-    shift_tab(&c);
-    shot("3-turn-on");
-    std::fs::write(dir.join("fail"), "").unwrap();
-    type_keys(&c, &text_keys(" "));
-    pause(1500);
-    shot("4-failed");
-    assert!(
-        !ui.config_text().contains("gemini-live-1"),
-        "a failed check changes nothing: {}",
-        ui.config_text()
-    );
-    std::fs::remove_file(dir.join("fail")).unwrap();
-    type_keys(&c, &text_keys(" "));
-    // A model that can see is turned on seeing.
-    saved(ui, r#"live_model = "gemini-live-1""#);
-    saved(ui, "live_screen = true");
-    pause(900);
-    // Back onto the list, then to the check and the screen switch below it.
-    shift_tab(&c);
-    shot("5-ready");
-    type_keys(&c, &[TAB, TAB]);
-    type_keys(&c, &text_keys(" "));
-    saved(ui, "live_screen = false");
-    shot("6-screen-off");
-    // A key refused later is replaced on the same page, and Live stays as it was.
-    let before = ui.config_text();
-    std::fs::write(dir.join("fail"), "").unwrap();
-    shift_tab(&c);
-    type_keys(&c, &text_keys(" "));
-    pause(1500);
-    shot("7-did-not-connect");
-    assert_eq!(ui.config_text(), before);
-}
-
-#[test]
-#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn live_conversation_is_checked_before_it_is_turned_on() {
-    let (_dir, mut ui) = bar_with_stub("voice_language = \"en\"\n", &live_stub());
-    let runtime = ui._runtime.path().to_owned();
-    walk_live_settings(&mut ui, &runtime, "settings-");
-}
-
-#[test]
-#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn live_conversation_settings_fit_large_text() {
-    let (_dir, mut ui) =
-        bar_with_stub_seen("voice_language = \"en\"\n", &live_stub(), Some(LARGE_TEXT));
-    let runtime = ui._runtime.path().to_owned();
-    walk_live_settings(&mut ui, &runtime, "large-settings-");
-}
-
-#[test]
-#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn live_conversation_is_turned_on_seeing_whatever_an_older_file_says() {
-    let (_dir, mut ui) = bar_with_stub(
-        "voice_language = \"en\"\nlive_screen = false\n",
-        &live_stub(),
-    );
+fn pick_live_model(prefix: &str, appearance: Option<&str>) {
+    let config = "engine = \"gemini\"\nvoice_language = \"en\"\n";
+    let (_dir, mut ui) = bar_with_stub_seen(config, &live_stub(), appearance);
     let (c, root, _, _) = connect();
     let page = open_settings(&mut ui, &c, root);
-    c.configure_window(page, &ConfigureWindowAux::new().width(400))
-        .unwrap();
-    c.flush().unwrap();
-    // The home page's own row, then Gemini Live and its "Turn on".
-    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN]);
-    pause(900);
-    type_keys(&c, &[TAB, TAB]);
-    type_keys(&c, &text_keys(" "));
-    pause(600);
+    let shot = |name: &str| {
+        pause(900);
+        shoot_page(&c, root, page, &format!("{prefix}{name}"));
+    };
+    shot("1-home");
+    type_keys(&c, &[TAB, RETURN]);
+    shot("2-models");
+    // Recommended (chosen), Gemini Live, Gemini 4 Live. The one the provider lists too is there once.
     shift_tab(&c);
     shift_tab(&c);
-    shift_tab(&c);
-    type_keys(&c, &text_keys(" "));
-    saved(&ui, r#"live_model = "gemini-live-1""#);
-    pause(900);
-    shoot_page(&c, root, page, "narrow-screen-on");
-    c.configure_window(page, &ConfigureWindowAux::new().width(900).height(720))
-        .unwrap();
-    c.flush().unwrap();
-    pause(600);
-    shoot_page(&c, root, page, "wide-screen-on");
+    type_keys(&c, &[DOWN, DOWN, RETURN]);
+    saved(&ui, r#"live_model = "gemini-4-live""#);
     saved(&ui, "live_screen = true");
+    shot("3-picked");
+    // Its page stays, with the switch above the list. Off counts at once.
+    shift_tab(&c);
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, "live_screen = false");
+    shot("4-screen-off");
+    type_keys(&c, &[ESCAPE]);
+    shot("5-home");
+    type_keys(&c, &[RETURN]);
+    pause(900);
+    // Any other model ends it.
+    shift_tab(&c);
+    shift_tab(&c);
+    type_keys(&c, &[UP, UP, RETURN]);
+    saved(&ui, r#"live_model = """#);
 }
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn a_live_model_saved_or_typed_as_the_typed_model_leads_to_live_conversation() {
+fn a_live_model_is_picked_in_the_model_list() {
+    pick_live_model("live-pick-", None);
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_live_model_is_picked_with_large_text() {
+    pick_live_model("live-pick-large-", Some(LARGE_TEXT));
+}
+
+#[test]
+#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
+fn a_typed_live_model_brings_its_maker() {
     // Enough models for the list to have its search field, which takes a typed id.
-    let stub = PAGES_STUB
-        .replace("gpt-beta\\n", "gpt-beta\\nb\\nc\\nd\\ne\\nf\\ng\\n")
-        .replace(
-            "*) exit 1",
-            "\"setup live-check --json-progress\") ;;\n*) exit 1",
-        );
-    let config = "engine = \"compatible\"\nbase_url = \"http://localhost:9/v1\"\nmodel = \"gemini-live-1\"\n";
+    let stub = PAGES_STUB.replace("gpt-beta\\n", "gpt-beta\\nb\\nc\\nd\\ne\\nf\\ng\\n");
+    let config = "engine = \"compatible\"\nbase_url = \"http://localhost:9/v1\"\nmodel = \"x\"\n";
     let (_dir, mut ui) = bar_with_stub(config, &stub);
     let (c, root, _, _) = connect();
-    let page = open_settings(&mut ui, &c, root);
+    open_settings(&mut ui, &c, root);
     pause(900);
-    let shot = |name: &str| shoot_page(&c, root, page, &format!("live-as-model-{name}"));
-    shot("home");
     type_keys(&c, &[TAB, RETURN]);
     pause(900);
-    shot("model");
-    // The notice's button, then the search field.
-    type_keys(&c, &[TAB, TAB]);
-    type_keys(&c, &text_keys("gpt-live-1.2"));
-    shot("typed");
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys("gemini-live-1"));
     type_keys(&c, &[RETURN]);
-    pause(900);
-    // Nothing is saved: the live page is open with that model picked, and its last stop turns it on.
-    shot("led-there");
-    assert_eq!(ui.config_text(), config);
-    shift_tab(&c);
-    type_keys(&c, &text_keys(" "));
-    saved(&ui, r#"live_model = "gpt-live-1.2""#);
-    assert!(ui.config_text().contains(r#"model = "gemini-live-1""#));
+    saved(&ui, r#"live_model = "gemini-live-1""#);
 }
 
 /// The ink of the settings page in a part of it: every row of pixels that is not the background there.
@@ -3898,19 +3827,10 @@ fn arrows(c: &RustConnection, root: Window, page: Window) -> Vec<(i16, i16)> {
         .collect()
 }
 
-/// How many lines of words a row has, around its arrow.
-fn lines(c: &RustConnection, root: Window, page: Window, middle: i16) -> usize {
-    let ink = inked(c, root, page, (68, 200), (middle - 27, middle + 28));
-    ink.iter()
-        .enumerate()
-        .filter(|&(i, &y)| i == 0 || y > ink[i - 1] + 1)
-        .count()
-}
-
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
 fn a_settings_rows_value_is_level_with_its_arrow() {
-    // The row of live conversation has a hint under its name and a value beside it.
+    // The voice row has a hint under its name and a value beside it.
     let (_dir, mut ui) = bar_with_stub(
         "voice_language = \"en\"\nlive_model = \"gemini-live-1\"\nlive_screen = true\n",
         &live_stub(),
@@ -3943,17 +3863,12 @@ fn a_settings_rows_value_is_level_with_its_arrow() {
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn settings_say_which_ai_is_used_when_and_that_live_is_running() {
+fn settings_say_that_the_live_model_is_running() {
     let on = "voice_language = \"en\"\nlive_model = \"gemini-live-1\"\nlive_screen = true\n";
     let (_dir, mut ui) = bar_with_stub(on, &live_stub());
     let (c, root, _, _) = connect();
     let page = open_settings(&mut ui, &c, root);
     pause(900);
-    let rows = arrows(&c, root, page);
-    // Model: its name and what it is for. Live conversation: its name and two lines of hint.
-    // At least: with another font a hint takes one line more.
-    assert!(lines(&c, root, page, rows[0].1) >= 2);
-    assert!(lines(&c, root, page, rows[3].1) >= 3);
     // The line under "Highdive", right of the dots.
     let header = || {
         pause(900);
@@ -3996,79 +3911,9 @@ fn settings_say_which_ai_is_used_when_and_that_live_is_running() {
     live(&mut ui, "ended", "", false);
     let none = ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT);
     c.change_window_attributes(root, &none).unwrap();
-    // With Live off, neither is said: the model does everything.
-    ui.set_config("voice_language = \"en\"\n");
-    ui.send(&VoiceEvent::Open {
-        page: Page::Settings,
-    });
-    pause(900);
-    assert_eq!(lines(&c, root, page, arrows(&c, root, page)[0].1), 1);
 }
 
-#[test]
-#[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn switching_the_screen_off_counts_at_once_and_is_kept() {
-    let (_dir, mut ui) = bar_with_stub(
-        "voice_language = \"en\"\nlive_model = \"gemini-live-1\"\nlive_screen = true\n",
-        &live_stub(),
-    );
-    let fail = ui._runtime.path().join("fail");
-    let (c, root, _, _) = connect();
-    let page = open_settings(&mut ui, &c, root);
-    let shot = |name: &str| shoot_page(&c, root, page, &format!("screen-switch-{name}"));
-    let keys = |keys: &[u32]| {
-        type_keys(&c, keys);
-        pause(600);
-    };
-    let space = || keys(&text_keys(" "));
-    // The home page's row of live conversation, then Gemini 4 Live, which is not on.
-    keys(&[TAB, TAB, TAB, TAB, RETURN]);
-    keys(&[TAB, TAB, TAB]);
-    space();
-    // Its screen switch, below the list.
-    keys(&[TAB, TAB, TAB]);
-    shot("1-before");
-    space();
-    saved(&ui, "live_screen = false");
-    shot("2-off");
-    assert!(ui.config_text().contains(r#"live_model = "gemini-live-1""#));
-    // Leaving the page and coming back, then "Off" and a model again: it does not come back on.
-    keys(&[ESCAPE]);
-    keys(&[RETURN]);
-    keys(&[TAB]);
-    space();
-    saved(&ui, r#"live_model = """#);
-    keys(&[TAB, TAB]);
-    space();
-    shot("3-picked-again");
-    // Its last button, "Turn on".
-    for _ in 0..4 {
-        shift_tab(&c);
-    }
-    space();
-    saved(&ui, r#"live_model = "gemini-4-live""#);
-    pause(900);
-    assert!(ui.config_text().contains("live_screen = false"));
-    // For the model that is on, a check that fails leaves the switch, which counts at once.
-    std::fs::write(&fail, "").unwrap();
-    keys(&[ESCAPE]);
-    keys(&[RETURN]);
-    keys(&[TAB, TAB, TAB, TAB, TAB, TAB]);
-    space();
-    pause(900);
-    shot("4-check-failed");
-    // Back over "Try again", the key's field and its help to the switch.
-    for _ in 0..4 {
-        shift_tab(&c);
-    }
-    space();
-    saved(&ui, "live_screen = true");
-    space();
-    saved(&ui, "live_screen = false");
-    shot("5-on-and-off");
-}
-
-/// Every state of a live conversation, as the bar draws it.
+/// Every state of a live model's session, as the bar draws it.
 fn show_live_states(ui: &mut Ui, prefix: &str) {
     let (c, root, _, _) = connect();
     let bar = until("the bar", || window(&c, root, "Highdive"));
@@ -4079,13 +3924,32 @@ fn show_live_states(ui: &mut Ui, prefix: &str) {
         let area = (0, 0, w as u16, (g.1 + g.3 as i16 + 150) as u16);
         shoot(&c, root, area, &format!("{prefix}{name}"));
     };
-    for state in ["connecting", "listening", "speaking", "working", "waiting"] {
+    for state in [
+        "connecting",
+        "listening",
+        "speaking",
+        "working",
+        "waiting",
+        "ready",
+    ] {
         live(ui, state, "", false);
         until("Stop beside every live state", || {
             stop_shown(&c, bar).then_some(())
         });
         shot(state);
     }
+    // A step it takes is named, and what came of it is left to its own words.
+    live(ui, "working", "", true);
+    ui.send(&VoiceEvent::Status {
+        state: "working".into(),
+        text: r#"open_app {"name":"Calculator"}"#.into(),
+    });
+    shot("step");
+    ui.send(&VoiceEvent::Status {
+        state: "failed".into(),
+        text: "no such app".into(),
+    });
+    shot("step-failed");
     live(ui, "listening", "", true);
     shot("sees-screen");
     // The model's words, while the state stays.
@@ -4113,7 +3977,7 @@ fn show_live_states(ui: &mut Ui, prefix: &str) {
     live(
         ui,
         "ended",
-        "Live conversation ended after two quiet minutes.",
+        "The talk ended after two quiet minutes.",
         false,
     );
     until("the bar to be idle", || {
@@ -4158,6 +4022,47 @@ fn the_bar_says_live_in_every_state_and_ends_it_at_once() {
         .unwrap();
     c.flush().unwrap();
     show_live_states(&mut ui, "bar-");
+}
+
+#[test]
+#[ignore = "opens a bar with a stub voice process, only inside dedicated xvfb-run"]
+fn a_typed_request_reaches_the_live_model_with_its_microphone_closed() {
+    let (_dir, mut ui) = bar_with_stub("live_model = \"gemini-4-live\"\n", &live_stub());
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(750);
+    let g = geometry(&c, bar);
+    click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
+    let input = until("the text box", || window(&c, root, "Highdive input"));
+    let g = geometry(&c, input);
+    click(&c, root, g.0 + 100, g.1 + 20);
+    type_keys(&c, &text_keys("open paint"));
+    type_keys(&c, &[RETURN]);
+    // The daemon says whose request it is.
+    loop {
+        let (mut stream, _) = accept(&ui.daemon, &mut ui.child);
+        let mut line = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        if line.contains("open paint") {
+            stream.write_all(b"{\"live\":true}\n").unwrap();
+            break;
+        }
+        stream.write_all(b"{}\n").unwrap();
+    }
+    let lines = ui._runtime.path().join("lines");
+    until("the request in the listener", || {
+        (std::fs::read_to_string(&lines).unwrap_or_default() == "\"open paint\"\n").then_some(())
+    });
+    live(&mut ui, "ready", "", false);
+    pause(900);
+    // The button opens the microphone; it does not close what never listened.
+    click_tool(&c, root, bar, MIC - 34 + DROP);
+    until("the microphone to open", || {
+        (std::fs::read_to_string(&lines).unwrap_or_default() == "\"open paint\"\nopen\n")
+            .then_some(())
+    });
 }
 
 #[test]

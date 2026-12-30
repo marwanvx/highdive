@@ -50,6 +50,8 @@ pub struct Gemini {
     spent: u64,
     before: u64,
     closing: bool,
+    /// Results whose picture is on its way.
+    held: Vec<String>,
 }
 
 impl Gemini {
@@ -64,6 +66,7 @@ impl Gemini {
             spent: 0,
             before: 0,
             closing: false,
+            held: Vec::new(),
         }
     }
 
@@ -246,23 +249,50 @@ impl Protocol for Gemini {
                     content.push(json!({"type": "text", "text": text}));
                 }
                 if let Some(jpeg) = jpeg {
-                    let image = base64(jpeg);
-                    content
-                        .push(json!({"type": "image", "mime_type": "image/jpeg", "data": image}));
+                    content.push(json!({
+                        "type": "image",
+                        "mime_type": "image/jpeg",
+                        "data": base64(jpeg),
+                        // What Google advises for using a computer: twice the detail of the default.
+                        "resolution": "ultra_high",
+                    }));
+                }
+                if content.is_empty() {
+                    return std::mem::take(&mut self.held);
                 }
                 let mut input = json!({"event_type": "input", "content": content});
+                // It answers every message that is not silent. After the result and again after its
+                // picture it did the next step twice, so the picture goes first and unanswered.
+                if !self.held.is_empty() && !*silent {
+                    input["mode"] = "silent".into();
+                    let mut both = vec![input.to_string()];
+                    both.append(&mut self.held);
+                    return both;
+                }
                 if *silent {
                     input["mode"] = "silent".into();
                 }
                 input
             }
-            Command::Result { call, ok, text, .. } => json!({
-                "event_type": "function_result",
-                "call_id": call.id,
-                "name": call.name,
-                "is_error": !ok,
-                "result": {"output": text},
-            }),
+            Command::Result {
+                call,
+                ok,
+                text,
+                shows,
+            } => {
+                let result = json!({
+                    "event_type": "function_result",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "is_error": !ok,
+                    "result": {"output": text},
+                });
+                if *shows {
+                    self.held.push(result.to_string());
+                    return Vec::new();
+                }
+                result
+            }
             // Duplex takes no text mid-session, and what a silent update does is not documented.
             Command::News {
                 text, speak: true, ..
@@ -299,6 +329,7 @@ impl Protocol for Gemini {
 
     fn restart(&mut self) -> bool {
         self.interaction.clear();
+        self.held.clear();
         self.users.clear();
         self.before = self.spent;
         !self.closing

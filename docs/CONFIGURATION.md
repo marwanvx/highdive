@@ -11,7 +11,7 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 | Key | Default | Values and effect |
 |---|---|---|
 | `engine` | `""` | A [provider](#providers). Empty sends nothing. |
-| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. Settings does not take a model of [live conversation](#voice) here. |
+| `model` | `""` | Model ID. Empty uses the provider's default, if it has one. A [live model](#voice) written here is moved to `live_model`. |
 | `base_url` | `""` | Your own server, or your Databricks workspace. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
 | `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
 | `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, `/usr/local/bin`, then the copy inside the ChatGPT app (on Windows, the folders of npm, Codex's installer and the Codex app instead). |
@@ -59,7 +59,7 @@ What a daily limit covers:
 | `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `update_automatically` | `true` | Look for a new release once a day and download it. You choose when to install it. A copy built from source never updates itself. |
-| `pointer_speed` | `"instant"` | How long Highdive's arrow takes to travel: `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). The real pointer always goes straight to its target, so no action is slower. |
+| `pointer_speed` | `"instant"` | How long the pointer takes to travel to each click at most: `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). A short way takes less. The mouse pointer travels with Highdive's arrow, so each click waits that long; with `instant` it goes straight to its target. |
 | `debug_log` | `false` | Write what happened, without any content, to a file in the state folder. See [Privacy](PRIVACY.md#debug-log). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
@@ -74,14 +74,14 @@ What a daily limit covers:
 | `gguf_model` | `""` | Absolute path of the `.gguf` speech model that `voice_model = "gguf"` runs. |
 | `voice_activation` | `"hands-free"` | No effect. `hands-free` or `push-to-talk` are accepted so that older files load. |
 | `talk_hotkey` | `"Super+Alt+Space"` | Hold to talk; always available beside the microphone button. |
-| `spoken_replies` | `true` | Speak replies when a voice is installed. In a live conversation: play the model's voice, which needs no installed one. |
+| `spoken_replies` | `true` | Speak replies when a voice is installed. With a live model: play its own voice, which needs no installed one. |
 
-Live conversation:
+Live models:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2` or `gemini-live-duplex-1`. It uses the Gemini or OpenAI key saved for that provider, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
-| `live_screen` | `false` | `true` shows a model that can see the focused window while talking. **Turn on** in Settings sets it to `true` unless you switch it off there; switching it off is saved at once. For GPT-Live, Highdive downloads Cisco's [video library](USING.md#live-conversation) by itself. |
+| `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2` or `gemini-live-duplex-1`. Settings sets it when you pick a live model under **Model**. While it is set, its maker is the provider, whatever `engine` says: it uses the key saved for Gemini or OpenAI, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
+| `live_screen` | `false` | `true` shows a model that can see the focused window while talking. Picking a live model in Settings sets it to `true`; the switch there changes it. For GPT-Live, Highdive downloads Cisco's [video library](USING.md#live-models) by itself. |
 
 `highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.
 

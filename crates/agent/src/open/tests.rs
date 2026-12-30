@@ -160,6 +160,10 @@ mod entries {
         assert!(
             matches!(app("firefox", &apps()).unwrap(), Open::App { name, .. } if name == "Firefox Web Browser")
         );
+        // An open window is listed by its program.
+        assert!(
+            matches!(app("gnome-text-editor", &apps()).unwrap(), Open::App { name, .. } if name == "Text Editor")
+        );
         // Neither an uninstalled local name nor a bare domain is permission to open a website.
         for missing in ["missingeditor", "org.example.MissingEditor", "youtube.com"] {
             assert_eq!(

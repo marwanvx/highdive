@@ -136,7 +136,12 @@ impl Cloud {
 
     fn client(&self, screen: Result<OpenH264API, String>) -> Link {
         let model = highdive_core::live::model("gpt-live-1.2").unwrap();
-        let gpt = GptLive::new(model.id, KEY.into(), prompt::setup(model), Some(&self.base));
+        let gpt = GptLive::new(
+            model.id,
+            KEY.into(),
+            prompt::setup(model, "", Vec::new()),
+            Some(&self.base),
+        );
         rtc::open(gpt, move || screen)
     }
 
@@ -503,7 +508,7 @@ async fn a_slow_download_of_the_library_does_not_hold_up_the_talk() {
     let gpt = GptLive::new(
         model.id,
         KEY.into(),
-        prompt::setup(model),
+        prompt::setup(model, "", Vec::new()),
         Some(&cloud.base),
     );
     let (arrived, download) = std::sync::mpsc::channel::<()>();

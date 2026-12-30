@@ -1,6 +1,6 @@
 //! Local X11 root pixels and Linux evdev keycodes. Dispatch only through the executor.
 use crate::{
-    adapters::{Button, Capture, Input, InputEvent, Loan, TAKEN, released},
+    adapters::{Aim, Button, Capture, Input, InputEvent, TAKEN, released},
     coords::{Layout, Rect, Stream},
     keymap::{Active, Keymap, Step},
     text::type_text,
@@ -26,7 +26,7 @@ pub struct X11 {
     conn: std::sync::Arc<RustConnection>,
     root: Window,
     layout: Layout,
-    loan: Option<Loan>,
+    aim: Option<Aim>,
 }
 
 pub struct Frame {
@@ -89,7 +89,7 @@ impl X11 {
             conn: conn.into(),
             root,
             layout: Layout::default(),
-            loan: None,
+            aim: None,
         })
     }
 
@@ -111,15 +111,9 @@ impl X11 {
         self.send(MOTION_NOTIFY_EVENT, 0, within(x), within(y))
     }
 
-    /// Put the pointer back where the user had it, as the last thing done with it. What cannot be
-    /// put back stays where it is: the input it was borrowed for is done either way.
+    /// A step is over. The pointer stays where it is.
     pub fn release_pointer(&mut self) {
-        if let Some(loan) = self.loan.take()
-            && let Ok((now, _)) = self.pointer()
-            && let Some(back) = loan.back(now)
-        {
-            let _ = self.motion(back);
-        }
+        self.aim = None;
     }
 
     fn geometry(&self) -> io::Result<GetGeometryReply> {
@@ -285,7 +279,13 @@ impl X11 {
 
     pub fn model_scene(&self, generation: u64) -> io::Result<crate::capture::filter::Scene> {
         use crate::capture::filter::x11::{clip_masks, snapshot};
-        let mut scene = snapshot(self.conn.as_ref(), generation, self.own_windows()?)?;
+        let own = self.own()?;
+        let used = own.iter().map(|[_, used]| *used).collect();
+        let mut scene = snapshot(self.conn.as_ref(), generation, used)?;
+        // They are among the windows above too, there with the part that shows what is behind them.
+        scene
+            .occluders
+            .retain(|r| !own.iter().any(|[whole, _]| whole == r));
         clip_masks(scene.focused, &mut scene.overlays);
         clip_masks(scene.focused, &mut scene.occluders);
         Ok(scene)
@@ -626,38 +626,32 @@ impl Input for X11 {
         let highdive_core::action::Effect::Input(event) = authorized.into_action().effect else {
             return Err(ErrorKind::InvalidInput.into());
         };
-        // There is one pointer and it is the user's: a click or a scroll borrows it and gives it back.
         let pressed = matches!(
             event,
             InputEvent::Click(_) | InputEvent::DoubleClick(_) | InputEvent::Scroll { .. }
         );
-        let starts = matches!(event, InputEvent::Move { .. })
-            && !self.loan.is_some_and(|loan| loan.is_drag());
+        let starts =
+            matches!(event, InputEvent::Move { .. }) && !self.aim.is_some_and(|aim| aim.is_drag());
         if pressed || starts {
             released(|| self.pointer().map(|(_, held)| held)).await?;
         }
-        if pressed && let Some(mut loan) = self.loan {
-            loan.used();
-            self.loan = Some(loan);
-            tokio::time::sleep(loan.notice(matches!(event, InputEvent::Scroll { .. }))).await;
+        if pressed && let Some(mut aim) = self.aim {
+            tokio::time::sleep(aim.notice(matches!(event, InputEvent::Scroll { .. }))).await;
             let (now, _) = self.pointer()?;
-            if now != loan.target() {
-                loan.moved_again(now);
-                self.loan = Some(loan);
-                self.motion(loan.target())?;
+            if now != aim.target() {
+                aim.moved_again();
+                self.aim = Some(aim);
+                self.motion(aim.target())?;
             }
         }
         if matches!(event, InputEvent::Drag { .. })
-            && let Some(loan) = &mut self.loan
+            && let Some(aim) = &mut self.aim
         {
-            loan.drag();
+            aim.drag();
         }
-        // A hover lasts until the next step: keys end it once they are sent.
-        let keys = matches!(event, InputEvent::Chord(_) | InputEvent::Text(_));
         let sent = self.inject(event);
-        if (pressed || keys) && self.loan.is_some() {
+        if pressed && self.aim.is_some() {
             tokio::time::sleep(TAKEN).await;
-            self.release_pointer();
         }
         sent
     }
@@ -670,9 +664,7 @@ impl X11 {
             InputEvent::Move { x, y } => {
                 let g = self.geometry()?;
                 let (x, y) = (coordinate(x, g.width)?, coordinate(y, g.height)?);
-                if let Ok((now, _)) = self.pointer() {
-                    self.loan = Some(Loan::moving(self.loan, now, (x.into(), y.into())));
-                }
+                self.aim = Some(Aim::moving(self.aim, (x.into(), y.into())));
                 self.send(MOTION_NOTIFY_EVENT, 0, x, y)?;
             }
             InputEvent::Click(b) | InputEvent::DoubleClick(b) => {

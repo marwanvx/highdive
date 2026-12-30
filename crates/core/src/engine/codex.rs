@@ -246,8 +246,10 @@ impl Codex<ChildStdout, ChildStdin> {
         consent: &Consent,
         tools: &[ToolSpec],
         instructions: &str,
+        thinking: crate::Thinking,
     ) -> Result<Self, EngineError> {
-        let codex = Self::launch(consent).await?;
+        let mut codex = Self::launch(consent).await?;
+        codex.thinking = thinking;
         codex
             .start(tools, instructions, consent.model.as_deref())
             .await
@@ -518,7 +520,8 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
     ) -> Result<(), EngineError> {
         let model = pick(models, chosen).ok_or_else(|| protocol("no model with image input"))?;
         let effort = if offers_low_vision(models, model) {
-            json!({"model_reasoning_effort":"low"})
+            // The same as its turns ask for: a thread opened at another one thought less than asked.
+            json!({"model_reasoning_effort": self.thinking.name()})
         } else {
             json!({})
         };

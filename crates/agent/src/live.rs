@@ -6,10 +6,11 @@ use crate::{
         Engine,
         keyed::{self, Key, Keyed, Models},
     },
-    host::{Host, ask, instructions, tool_specs_offering},
+    host::{Host, ask, instructions, personal, tool_specs_offering},
     run::{Tools, facts, memory::Remembering},
     serve::{After, Link, Past, Session, Sharing, worker_with_startup_sharing},
     spend::Spend,
+    tools::{FINISHES, GROUP, NUMBERS},
 };
 use highdive_core::engine::{
     EngineError, NO_PROVIDER,
@@ -17,7 +18,8 @@ use highdive_core::engine::{
 };
 use highdive_core::providers::{PROVIDERS, Provider};
 use highdive_core::recording::Recording;
-use highdive_core::{ProviderConsent, RequestSettings, memory::Store};
+use highdive_core::{ProviderConsent, RequestSettings, memory::Store, task::ToolCall};
+use serde_json::{Value, json};
 use std::{io, sync::Arc};
 use tokio::{
     process::{ChildStdin, ChildStdout},
@@ -72,6 +74,48 @@ impl About {
     }
 }
 
+/// What the user told Highdive about themselves and this computer, and the tools, for a live model that
+/// gives at most `steps` steps in one `do`. The rest of the catalogue is for a task with an end.
+pub fn for_live_model(steps: usize) -> Result<(String, Vec<Value>), String> {
+    let settings = highdive_core::personal_settings().map_err(|e| e.to_string())?;
+    let memories = if settings.memory {
+        let store = Store::user().map_err(|e| e.to_string())?;
+        Remembering::new(store, memory_on).known.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let about = [
+        personal(&settings.custom_instructions, &memories),
+        facts::system(),
+        facts::save_folders(),
+    ]
+    .concat();
+    Ok((about, live_tools(steps, settings.memory)))
+}
+
+fn live_tools(steps: usize, memory: bool) -> Vec<Value> {
+    let wanted = ["do", "script", "elements", "read_text", "memory"];
+    (tool_specs_offering(memory).into_iter())
+        .filter(|tool| wanted.contains(&tool.name.as_str()))
+        .map(|mut tool| {
+            if tool.name == GROUP {
+                tool.description = tool.description.replace(FINISHES, "");
+                tool.input_schema["properties"]["steps"]["maxItems"] = steps.into();
+                if let Some(all) = tool.input_schema["properties"].as_object_mut() {
+                    all.remove("done");
+                }
+            }
+            let all = json!({
+                "type": "function",
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.input_schema,
+            });
+            serde_json::from_str(&all.to_string().replace(NUMBERS, "")).unwrap_or(all)
+        })
+        .collect()
+}
+
 /// Whether a conversation started with `custom` still matches the settings: a change applies from
 /// the next request, which then starts a new conversation.
 fn about_current(custom: &str, memory_current: impl FnOnce(bool) -> bool) -> bool {
@@ -109,8 +153,8 @@ impl<D: Desktop> CodexSession<D> {
 }
 
 impl<D: Desktop> Session for CodexSession<D> {
-    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
-        crate::replay::replay(self.host.tools(), args).await
+    async fn replay(&mut self, call: ToolCall) -> io::Result<Outcome> {
+        crate::replay::replay(self.host.tools(), call).await
     }
 
     async fn view(&mut self) -> io::Result<()> {
@@ -146,6 +190,10 @@ impl<D: Desktop> Session for CodexSession<D> {
 
     fn hear(&mut self, recordings: Vec<Recording>) {
         self.codex.hear(recordings);
+    }
+
+    async fn live_over(&mut self) {
+        self.host.tools().release_marks().await;
     }
 
     async fn interrupted(&mut self) {
@@ -200,8 +248,8 @@ impl<D: Desktop> KeySession<D> {
 }
 
 impl<D: Desktop> Session for KeySession<D> {
-    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
-        crate::replay::replay(&mut self.agent.tools, args).await
+    async fn replay(&mut self, call: ToolCall) -> io::Result<Outcome> {
+        crate::replay::replay(&mut self.agent.tools, call).await
     }
 
     async fn view(&mut self) -> io::Result<()> {
@@ -238,6 +286,10 @@ impl<D: Desktop> Session for KeySession<D> {
 
     fn sharing(&self) -> Option<Sharing> {
         self.agent.engine.sharing.clone()
+    }
+
+    async fn live_over(&mut self) {
+        self.agent.tools.release_marks().await;
     }
 
     async fn interrupted(&mut self) {
@@ -318,10 +370,10 @@ enum One<D> {
 }
 
 impl<D: Desktop> Session for One<D> {
-    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
+    async fn replay(&mut self, call: ToolCall) -> io::Result<Outcome> {
         match self {
-            Self::Codex(s) => s.replay(args).await,
-            Self::Key(s) => s.replay(args).await,
+            Self::Codex(s) => s.replay(call).await,
+            Self::Key(s) => s.replay(call).await,
         }
     }
 
@@ -381,6 +433,13 @@ impl<D: Desktop> Session for One<D> {
         }
     }
 
+    async fn live_over(&mut self) {
+        match self {
+            Self::Codex(s) => s.live_over().await,
+            Self::Key(s) => s.live_over().await,
+        }
+    }
+
     async fn interrupted(&mut self) {
         match self {
             Self::Codex(s) => s.interrupted().await,
@@ -435,10 +494,10 @@ enum Live {
 
 #[cfg(target_os = "linux")]
 impl Session for Live {
-    async fn replay(&mut self, args: &str) -> io::Result<Outcome> {
+    async fn replay(&mut self, call: ToolCall) -> io::Result<Outcome> {
         match self {
-            Self::X11(s) => s.replay(args).await,
-            Self::Portal(s, health) => health.during(s.replay(args)).await,
+            Self::X11(s) => s.replay(call).await,
+            Self::Portal(s, health) => health.during(s.replay(call)).await,
         }
     }
 
@@ -496,6 +555,13 @@ impl Session for Live {
         match self {
             Self::X11(s) => s.sharing(),
             Self::Portal(s, _) => s.sharing(),
+        }
+    }
+
+    async fn live_over(&mut self) {
+        match self {
+            Self::X11(s) => s.live_over().await,
+            Self::Portal(s, _) => s.live_over().await,
         }
     }
 
@@ -599,6 +665,11 @@ fn keyed_config(name: &str) -> Result<(&'static Provider, ProviderConsent), Stri
         ));
     }
     Ok((provider, consent))
+}
+
+/// A new Codex thread starts with the effort its turns will ask for.
+fn thinking() -> highdive_core::Thinking {
+    highdive_core::request_settings().map_or_else(|_| Default::default(), |now| now.thinking)
 }
 
 fn keyed_sharing(consent: &ProviderConsent) -> Sharing {
@@ -747,7 +818,7 @@ async fn on_desktop(
                 ready.map(|()| desktop).map_err(|e| e.to_string())
             },
             async {
-                Codex::spawn(&consent, &specs, &about.instructions)
+                Codex::spawn(&consent, &specs, &about.instructions, thinking())
                     .await
                     .map_err(|e| e.to_string())
             },
@@ -757,7 +828,7 @@ async fn on_desktop(
         let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
         return Ok(Live::Portal(One::Codex(Box::new(session)), health));
     }
-    let codex = Codex::spawn(&consent, &specs, &about.instructions)
+    let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
         .await
         .map_err(|e| e.to_string())?;
     let tools = link.tools(x11(&link)?);
@@ -775,7 +846,7 @@ async fn on_desktop(
 ) -> Result<Live, String> {
     let desktop = crate::windows::desktop::connect(&link)?;
     let specs = tool_specs_offering(about.memory.is_some());
-    let codex = Codex::spawn(&consent, &specs, &about.instructions)
+    let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
         .await
         .map_err(|e| e.to_string())?;
     let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
@@ -824,6 +895,19 @@ pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_live_model_gets_the_tools_that_act_without_the_words_on_ending_a_task() {
+        let tools = super::live_tools(1, true);
+        let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["elements", "read_text", "script", "do", "memory"]);
+        let act = tools.iter().find(|t| t["name"] == "do").unwrap();
+        assert!(!act["description"].as_str().unwrap().contains("done is"));
+        assert!(act["parameters"]["properties"]["done"].is_null());
+        assert_eq!(act["parameters"]["properties"]["steps"]["maxItems"], 1);
+        assert!(!format!("{tools:?}").contains("its number"));
+        assert_eq!(super::live_tools(20, false).len(), 4);
+    }
+
     use super::*;
     use crate::{
         engine::{Input, RawCall},

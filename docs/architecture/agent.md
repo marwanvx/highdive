@@ -20,13 +20,15 @@ The schemas are closed: unknown tools and fields are rejected.
 
 The `do` steps are `click`, `hover`, `drag`, `type`, `key`, `scroll`, `set`, `open`, `focus`, `wait`, `check`, `copy`, `paste_read`, `media`, `volume`, `show` and `note`. All share one flat object, because providers handle unions badly. A call holds up to 20 steps that expand to at most 60 actions (`type` with `at` and `enter` is three). All are validated before any runs. Of a longer call the first 20 steps run, and the model is shown the result and what is left.
 
-An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last until the next request, window switch or launch. System window ids are not sent to the model.
+An `open` step that matches no app lists apps that declare the word as a role or file type. A `focus` step that matches no window, or several, lists the open ones with handles. Handles are opaque and last until the next request, window switch or launch. The calls of a [live model](voice.md#live-models) are requests of their own, but keep them. System window ids are not sent to the model.
 
 ## The loop
 
 The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them through the executor and decides when to attach a new view. A keyed engine's reply can hold up to 8 calls, each run as soon as its arguments are complete. Codex delivers one call at a time, and the calls of one reply follow the same rules.
 
-[A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, a change of over a fifth of the view, or a large change around the target), later steps that aim at a position are skipped.
+[A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, a new window, or a large change around the target), later steps that aim at a position are skipped. After a change of over a fifth of the view, a position still counts only where something distinct looks exactly as it did, such as a tool beside a canvas that was just filled. What a drag painted stops no other drag, but it does stop a click there: a drop may have opened a dialog.
+
+A click or drag that changed nothing visible says so, because a miss would read like a hit.
 
 Steps aim at a control by its accessible name, by its number or by a point. A view comes with the names that are new in it; the first request carries the names in its picture. A named step waits up to 2 s for a control named in full, or as the view showed it cut short. It is taken at once, except in the 500 ms after an input, which may still be opening a dialog: then the control just aimed at waits ("Delete" twice means the dialog's; typing does not wait for it), and so does part of a name, which counts on whole words (scripts without letter case match anywhere). A number no control was shown under is read as a name. A name that fits several controls is refused with their full forms and numbers, at once when they share the whole name, except that typing prefers the text box. Names hold no position, so they survive a moved view.
 
@@ -43,6 +45,8 @@ A `do` call may carry `done`, the summary that ends the task with no further vie
 ### What success means
 
 A call fails when its input was not sent or was refused (policy, approval, Stop, focus, unknown element, adapter or launch error), when Stop interrupts it or a window switch cannot be verified, or when a selection, number or chosen value reads back wrong. A text that reads back differently is a plain fact on a successful result. A plain text reply ends the request as `done` does.
+
+Models often stop halfway: with words alone, or with a `done` that lists what is left. If the task did something since it was last asked, such an end is answered once with `UNFINISHED` ([engine.rs](../../crates/core/src/engine.rs)), at most five times in a task; a model that then does nothing more means it. An answer that needed no action ends at once. Measured with gpt-6-luna at low effort on the task that failed most (`web-download`): 3 of 5 passed, against 0 of 5 before.
 
 A batch that sent input, opened something or took a screenshot ends with a fresh view; reading elements or text and styling subtitles do not. Keyed engines keep only the newest picture, until a newer one arrives, and shorten older results, which is why the `note` step exists.
 

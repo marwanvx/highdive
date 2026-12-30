@@ -75,9 +75,9 @@ impl Model {
         self.id.contains("duplex")
     }
 
-    /// Steps it may give one `act`.
-    pub fn steps(&self) -> usize {
-        if self.duplex() { 1 } else { 5 }
+    /// Whether what the user types can be sent to it. Else the maker's usual model does it.
+    pub fn reads(&self) -> bool {
+        !self.duplex() && !self.delegates()
     }
 
     /// Whether it hands work over instead of calling the tools.

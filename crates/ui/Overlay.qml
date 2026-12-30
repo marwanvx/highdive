@@ -191,8 +191,7 @@ Item {
         }
     }
 
-    // Highdive's own pointer: it shows where the agent acts and never touches the system's. It stays there
-    // while the borrowed real pointer goes back to the user. Its tip is exactly at the spot; the body leans out to the right of a system arrow.
+    // Highdive's own pointer: it shows where the agent acts and never touches the system's. Its tip is exactly at the spot; the body leans out to the right of a system arrow.
     // Without a compositor the daemon sends no pointer: this window's clear parts would be black.
     // shortcut: the drawings' window still is there; shape it to the ink if someone runs such a desktop.
     Window {

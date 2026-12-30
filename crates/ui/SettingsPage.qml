@@ -28,18 +28,17 @@ Window {
     property string view: ""
     readonly property var titles: ({
         ai: qsTr("AI provider and key"), providers: qsTr("Choose a provider"), voice: qsTr("Voice and microphone"),
-        languages: qsTr("Spoken language"), live: qsTr("Live conversation"), model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Reply text"),
+        languages: qsTr("Spoken language"), model: qsTr("Model"), speech: qsTr("Speech model"), replies: qsTr("Reply text"),
         keyboard: qsTr("Keyboard shortcuts"), pointer: qsTr("Highdive's pointer"), permissions: qsTr("Permissions"),
         instructions: qsTr("Custom instructions"), memory: qsTr("Memory")
     })
-    // A live conversation is running: the bar says so.
+    // A live model's session is running: the bar says so.
     property bool talking: false
 
     // The pages with two ways in go back the way they came. A row to return to is kept by the page it opened.
     property string aiFrom: ""
     property string modelFrom: ""
     property string providersFrom: ""
-    property string liveFrom: ""
     property var openers: ({})
 
     // The first-start guide: the step shown, or "" outside it. A step reuses the settings pages.
@@ -50,7 +49,7 @@ Window {
     // Only GNOME Wayland has something to allow. X11 and Windows have no such step.
     readonly property var guideSteps: controlsPage.gnomeWayland ? ["ai", "permissions"] : ["ai"]
     readonly property int guideAt: guideSteps.indexOf(guide)
-    readonly property bool guideDeeper: ["model", "live"].includes(view) || (view === "providers" && providersFrom === "model")
+    readonly property bool guideDeeper: view === "model" || (view === "providers" && providersFrom === "model")
     // Whether this step needs nothing more, so that going on skips nothing.
     readonly property bool stepDone: guide === "ai" ? setupComplete : controlsPage.ready
     readonly property bool lastStep: guideAt === guideSteps.length - 1
@@ -92,7 +91,6 @@ Window {
             if (to === "ai") aiFrom = from
             if (to === "model") modelFrom = from
             if (to === "providers") providersFrom = from
-            if (to === "live") liveFrom = from
             openers[to] = opener
         }
         if (step !== undefined) guide = step
@@ -106,7 +104,7 @@ Window {
         if (!reduced && from !== to) { slide.from = deeper ? 28 : -28; arrive.restart() }
     }
     function above(of) {
-        return ({ languages: "voice", speech: "voice", live: liveFrom, ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
+        return ({ languages: "voice", speech: "voice", ai: aiFrom, model: modelFrom, providers: providersFrom })[of] || ""
     }
     function back() {
         if (view === "") visible = false
@@ -186,14 +184,9 @@ Window {
     property var liveModels: []
     property var deepgramMark: null
     function markOf(engine) { return (providers.find(p => p.id === engine) || {}).mark || null }
-    // The live model of this id, if it is one: it answers only in live conversation.
-    function liveModel(id) { return liveModels.find(m => m.id === String(id).replace(/^models\//, "")) }
-    // Saved as the model for typed tasks by an older version or by hand.
-    readonly property var wrongModel: liveModel(config.model)
-    function setUpLive(id) {
-        go("live")
-        livePage.pick(id)
-    }
+    // The chosen model, if it is a live one, which listens and answers aloud.
+    readonly property var live: liveModels.find(m => m.id === config.live_model)
+    readonly property string modelName: live ? live.name : config.model
     readonly property var provider: providers.find(p => p.id === config.engine) || ({})
     // The user's own server needs an address and may need no key.
     readonly property bool custom: provider.custom === true
@@ -215,7 +208,7 @@ Window {
         if (!chosen) return false
         if (custom && config.base_url.trim() === "") return false
         if (needsKey && !keyringKeySaved) return false
-        if (needsModel && config.model.trim() === "" || wrongModel) return false
+        if (needsModel && config.model.trim() === "") return false
         if (capped && config.daily_spend_cap_cents === 0) return false
         return usesKey || modelState === "ready"
     }
@@ -233,8 +226,6 @@ Window {
             if (keyStateKind === "missing")
                 return qsTr("Paste your key to connect.")
         }
-        if (wrongModel)
-            return qsTr("%1 is for live conversation, not for typed tasks. Choose another model.").arg(config.model)
         if (needsModel && config.model.trim() === "")
             return qsTr("Choose a model that can see pictures and use tools.")
         if (capped && config.daily_spend_cap_cents === 0)
@@ -255,14 +246,13 @@ Window {
     // The same in a word or two, beside the model on the home page.
     readonly property string modelText: {
         if (!chosen) return qsTr("Choose a provider first")
-        if (setupComplete) return config.model !== "" ? config.model : qsTr("Recommended")
+        if (setupComplete) return modelName !== "" ? modelName : qsTr("Recommended")
         if (working) return qsTr("Checking…")
         if (custom && config.base_url.trim() === "") return qsTr("Needs an address")
         if (needsKey && !keyringKeySaved && !environmentKeyInBar) return qsTr("Needs a key")
-        if (wrongModel) return qsTr("Choose another model")
         if (needsModel && config.model.trim() === "") return qsTr("Choose a model")
         if (capped && config.daily_spend_cap_cents === 0) return qsTr("Daily limit is $0")
-        if (usesKey) return config.model !== "" ? config.model : qsTr("Recommended")
+        if (usesKey) return modelName !== "" ? modelName : qsTr("Recommended")
         return qsTr("Not connected")
     }
 
@@ -285,7 +275,7 @@ Window {
         : justSaved ? qsTr("Saved")
         : modelsLoading ? qsTr("Checking models")
         : working ? qsTr("Checking the key")
-        : talking && livePage.current ? qsTr("Live is running: %1").arg(livePage.current.name)
+        : talking && live ? qsTr("%1 is running").arg(live.name)
         : !setupComplete ? qsTr("Needs setup")
         : voicePage.missing !== "" ? qsTr("Voice is not ready yet") : qsTr("Ready")
     readonly property color moodColor: problem !== "" ? "#ff8f8a"
@@ -360,7 +350,7 @@ Window {
         // Asked for again while it is open, it stays where the user is.
         const afresh = !visible || !!section
         if (section) guide = ""
-        if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = liveFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
+        if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
         // In the middle, where the logo was: Windows and GNOME would leave a new window in a corner or at a side.
         if (!visible) {
             // On X11 the available height is that of all the screens together.
@@ -588,20 +578,13 @@ Window {
     Preferences {
         id: prefs
         onKeyState: function(request, provider, saved, why) {
-            const live = livePage.keyFor(request)
-            const target = provider === "deepgram" ? voicePage : live || page
+            const target = provider === "deepgram" ? voicePage : page
             if (request !== target.activeKeyRequest || (target === page && provider !== page.config.engine)) return
             const changed = target.keyOp === "save" || target.keyOp === "remove"
             target.activeKeyRequest = ""
             target.keyOp = ""
             target.keyStateKind = why !== "" ? "unavailable" : saved ? "saved" : "missing"
             target.keyProblem = why
-            if (live) livePage.keyAnswered()
-            // The AI's own key was saved from the live page.
-            if (live && changed && provider === page.config.engine) {
-                page.keyCheckedFor = ""
-                page.syncKeyState()
-            }
             if (target !== page) return
             if (why === "" && changed) {
                 page.invalidateModels()
@@ -811,9 +794,8 @@ Window {
                             id: modelRow
                             glyph: "spark"
                             title: qsTr("Model")
-                            hint: livePage.current ? qsTr("For typed tasks and longer work") : ""
                             value: page.modelText
-                                + (page.setupComplete && page.hears(page.config.engine, page.config.model) ? qsTr(" · Audio") : "")
+                                + (page.setupComplete && !page.live && page.hears(page.config.engine, page.config.model) ? qsTr(" · Audio") : "")
                             wanting: !page.setupComplete && !page.working
                             onOpened: page.go(page.chosen ? "model" : "providers")
                         }
@@ -840,14 +822,6 @@ Window {
                             hint: voicePage.does
                             wanting: voicePage.missing !== ""
                             onOpened: page.go("voice")
-                        }
-                        NavRow {
-                            glyph: "spark"
-                            mark: livePage.current ? page.markOf(livePage.current.provider) : null
-                            title: qsTr("Live conversation")
-                            value: livePage.current ? livePage.current.name : qsTr("Off")
-                            hint: livePage.does
-                            onOpened: page.go("live")
                         }
                         NavRow {
                             glyph: "bubble"
@@ -916,14 +890,14 @@ Window {
                             onToggled: page.apply({ approvals: asks ? "never" : "dangerous" })
                         }
                         SwitchRow {
-                            visible: page.capped || page.config.live_model !== ""
+                            visible: page.capped
                             title: qsTr("Limit daily spending")
                             hint: checked ? "" : qsTr("Off: Highdive never stops you. Your provider bills what you use.")
                             checked: page.config.daily_spend_cap_cents >= 0
                             onToggled: page.apply({ daily_spend_cap_cents: checked ? "-1" : "500" })
                         }
                         SettingRow {
-                            visible: (page.capped || page.config.live_model !== "") && page.config.daily_spend_cap_cents >= 0
+                            visible: page.capped && page.config.daily_spend_cap_cents >= 0
                             title: qsTr("Daily limit")
                             hint: page.config.daily_spend_cap_cents === 0 ? qsTr("$0 blocks every request.")
                                 : page.provider.counted ? qsTr("Highdive stops for the day at this amount.")
@@ -986,11 +960,6 @@ Window {
                 }
                 VoiceSettings {
                     id: voicePage
-                    width: parent.width
-                    controller: page
-                }
-                LiveSettings {
-                    id: livePage
                     width: parent.width
                     controller: page
                 }

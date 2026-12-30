@@ -1,7 +1,7 @@
-//! The door a live model uses: `do` steps with no model, a task whose words are data, and the
-//! filtered view. It can ask and be told, and nothing else: it never answers an approval.
-use super::{Request, VoiceBus, ipc, read_line};
-use crate::task::{Ended, Job, JobKind, TaskEvent};
+//! The door a live model uses: tool calls with no model of ours, a task whose words are data, and
+//! the filtered view. It can ask and be told, and nothing else: it never answers an approval.
+use super::{Request, VoiceBus, ipc, read_bounded_line, read_line};
+use crate::task::{Ended, Job, JobKind, TaskEvent, ToolCall};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -15,57 +15,23 @@ use tokio::{
     time::timeout,
 };
 
-/// What the bar and the task line call an `act`.
+/// What the bar and the task line call a live model's step.
 pub(super) const ACT: &str = "Live action";
 pub(super) const BUSY_ACT: &str = "{\"event\":\"end\",\"kind\":\"failed\",\"text\":\"A task is running: stop it or wait for it.\",\"success\":false}\n";
-/// "One to a few": a longer plan is a task for the chosen AI.
-const MAX_STEPS: usize = 5;
-/// No step that reads or writes the clipboard, draws or takes notes.
-const OPS: [&str; 11] = [
-    "click", "hover", "type", "key", "scroll", "set", "open", "focus", "wait", "media", "volume",
-];
+/// What a live model may call. The rest of the catalogue plans, asks or ends a task, which it does
+/// in its own words.
+const TOOLS: [&str; 5] = ["do", "script", "elements", "read_text", "memory"];
 const MAX_PICTURE: usize = 4 << 20;
+/// A result may be a page of text, all of it escaped.
+const MAX_ANSWER: u64 = 64 << 10;
 
-const AIMING: &str =
-    "aim by a control's name, or give x and y from 0 to 1000 on a click, hover or scroll";
-
-/// The `do` arguments for these steps. The worker checks them against the `do` schema as it does a
-/// model's; this only narrows what a live model may send. `view` is the picture that x and y are on.
-pub(super) fn check(steps: &[Value], view: Option<u64>) -> Result<String, String> {
-    if !(1..=MAX_STEPS).contains(&steps.len()) {
-        return Err(format!("1 to {MAX_STEPS} steps"));
+/// The worker checks the arguments against the tool's schema as it does any model's. `view` is the
+/// picture that positions are on.
+pub(super) fn check(name: String, args: Value, view: Option<u64>) -> Result<ToolCall, String> {
+    if !TOOLS.contains(&name.as_str()) {
+        return Err("There is no such tool.".into());
     }
-    for step in steps {
-        let step = step.as_object().ok_or("each step is an object")?;
-        let op = step.get("op").and_then(Value::as_str).unwrap_or_default();
-        if !OPS.contains(&op) {
-            return Err(format!("each step needs op, one of {OPS:?}"));
-        }
-        // "path" is also a file to open.
-        if ["at", "from", "to", "path"]
-            .iter()
-            .any(|key| step.contains_key(*key) && !(op == "open" && *key == "path"))
-        {
-            return Err(AIMING.into());
-        }
-        if step.contains_key("x") || step.contains_key("y") {
-            let inside = |key| {
-                let at = step.get(key).and_then(Value::as_f64);
-                at.is_some_and(|at| (0. ..=1000.).contains(&at))
-            };
-            if !matches!(op, "click" | "hover" | "scroll")
-                || !inside("x")
-                || !inside("y")
-                || step.contains_key("element")
-            {
-                return Err(AIMING.into());
-            }
-            if view.is_none() {
-                return Err("you have no picture of the screen yet: call look first".into());
-            }
-        }
-    }
-    Ok(serde_json::json!({ "steps": steps, "view": view }).to_string())
+    Ok(ToolCall { name, args, view })
 }
 
 pub(super) fn refused(why: &str) -> String {
@@ -186,7 +152,8 @@ async fn run_at(
     stream.write_all(&line).await?;
     let mut reader = BufReader::new(stream);
     loop {
-        let event: TaskEvent = serde_json::from_slice(&read_line(&mut reader).await?)?;
+        let event: TaskEvent =
+            serde_json::from_slice(&read_bounded_line(&mut reader, MAX_ANSWER).await?)?;
         on_event(&event);
         if let TaskEvent::End(ended) = event {
             return Ok(ended);
@@ -194,17 +161,18 @@ async fn run_at(
     }
 }
 
-/// Run `do` steps with no model. `view` is the number of the picture the model last got.
-pub async fn act_at(
+/// Run one tool call with no model. `view` is the number of the picture the model last got.
+pub async fn tool_at(
     path: &Path,
-    steps: Vec<Value>,
+    name: String,
+    args: Value,
     view: Option<u64>,
     on_event: impl FnMut(&TaskEvent),
 ) -> io::Result<Ended> {
-    run_at(path, Request::Do { steps, view }, on_event).await
+    run_at(path, Request::Tool { name, args, view }, on_event).await
 }
 
-/// Hand a request to the chosen provider, or add it to the running task.
+/// Hand a request to the provider's usual model, or add it to the running task.
 pub async fn task_at(
     path: &Path,
     request: &str,

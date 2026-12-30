@@ -56,20 +56,11 @@ export const XML = `<node><interface name="${IFACE}">
 </interface></node>`;
 
 /**
- * The stage's captured-event handler. It looks at the event type, then at the key, and reports only
- * a fresh press of Escape (no key repeat, nothing the Shell synthesized): no other key, text or
- * timing ever leaves it. It never consumes an event, so the focused app still gets every key.
- * `C` holds the Clutter constants, so the logic runs without the Shell.
+ * A fresh press of Escape: no release, no key repeat, nothing the Shell synthesized. The key is looked at only
+ * in a key press. `C` holds the Clutter constants, so this runs without the Shell.
  */
-export function captured(event, C, report) {
-    if (event.type() === C.EventType.KEY_PRESS && event.get_key_symbol() === C.KEY_Escape &&
-        !(event.get_flags() & (C.EventFlags.FLAG_REPEATED | C.EventFlags.FLAG_SYNTHETIC)))
-        report();
-    return C.EVENT_PROPAGATE;
-}
-
-/** Whether the pointer is still where the agent left it (within a pixel): only then is it the user's to put back. */
-export const atTarget = ([x, y], [tx, ty]) => Math.abs(x - tx) <= 1 && Math.abs(y - ty) <= 1;
+export const freshEscape = (event, C) => event?.type() === C.EventType.KEY_PRESS && event.get_key_symbol() === C.KEY_Escape &&
+    !(event.get_flags() & (C.EventFlags.FLAG_REPEATED | C.EventFlags.FLAG_SYNTHETIC));
 
 /**
  * Motion, a button or the wheel from a physical device. EIS virtual devices have no device node, so
@@ -77,12 +68,6 @@ export const atTarget = ([x, y], [tx, ty]) => Math.abs(x - tx) <= 1 && Math.abs(
  */
 export const physicalPointer = (event, E) => [E.MOTION, E.BUTTON_PRESS, E.SCROLL].includes(event.type()) &&
     !!event.get_source_device()?.get_device_node();
-
-/**
- * The one seat. `stage.context` exists from Shell 47; Shell 45 and 46 reach the same backend through
- * `Clutter.get_default_backend()`. `C` is the Clutter module, so this runs without the Shell.
- */
-export const seat = (stage, C) => (stage.context?.get_backend() ?? C.get_default_backend()).get_default_seat();
 
 /** Only the process that owns TRUSTED_NAME right now may call. */
 export const isTrusted = (sender, owner) => !!sender && sender === owner;

@@ -31,7 +31,7 @@ const ALLOWED: &[&str] = &[
     "crates/voice/Cargo.toml",
     "crates/agent/src/engine/keyed/http.rs",
     "crates/agent/Cargo.toml",
-    // Opt-in live conversation: audio and, if chosen, masked screen pictures to Google or OpenAI
+    // A live model, if picked: audio and, if chosen, masked screen pictures to Google or OpenAI
     // at fixed hosts, no redirects. Every field sent is checked against the makers' examples in
     // wire_tests.rs, which serves them on 127.0.0.1.
     "crates/voice/src/live/socket.rs",

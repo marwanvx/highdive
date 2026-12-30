@@ -374,7 +374,9 @@ pub trait Desktop: Send {
     ) -> impl Future<Output = Outcome> + Send {
         async { Outcome::NotSent(io::ErrorKind::Unsupported.into()) }
     }
-    /// The agent is done using the pointer: give it back to the user where the backend can.
+    /// The moves until this is off only lead to where a step acts.
+    fn glide(&mut self, _on: bool) {}
+    /// A step is over: the pointer stays where it is, and the user may move it.
     fn release_pointer(&mut self) -> impl Future<Output = ()> + Send {
         async {}
     }

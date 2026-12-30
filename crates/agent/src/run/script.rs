@@ -240,6 +240,7 @@ impl<D: Desktop> Tools<D> {
             let policy = call.policy();
             let handoff = policy == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
+            let drawn = super::group::crossed(&call);
             self.quiet = true;
             let result = self.run(id, call).await;
             self.quiet = false;
@@ -251,8 +252,9 @@ impl<D: Desktop> Tools<D> {
             if policy.effect() {
                 shared.did(format!("ran {name}"));
             }
+            footing.drawn.extend(drawn);
             let changed = self
-                .between_steps(handoff, footing.seen.as_ref(), true)
+                .between_steps(handoff, Some(footing), true)
                 .await
                 .map_err(|why| format!("{name} ran, then {why}"))?;
             footing.stale |= changed || scrolls;
@@ -373,41 +375,36 @@ fn interpret(code: &str, host: Host) {
 }
 
 /// Rhai's own `replace` and `trim` change the text and return nothing. Models know them from other
-/// languages, so `write(path, read(path).replace(a, b))` failed. These do both.
+/// languages, where they give the new text and leave the old one: `let to = n.replace(a, b);
+/// move(n, to)` needs both. The tool's description says so.
 fn returning_text(engine: &mut Engine) {
-    fn replace(text: &mut ImmutableString, from: &str, to: &str) -> ImmutableString {
+    type Text = ImmutableString;
+    fn replace(text: &Text, from: &str, to: &str) -> Text {
         // An empty `from` would match between all letters; Rhai's leaves the text alone too.
-        if !from.is_empty() {
-            *text = text.replace(from, to).into();
+        if from.is_empty() {
+            return text.clone();
         }
-        text.clone()
+        text.replace(from, to).into()
     }
-    engine.register_fn("replace", replace);
-    engine.register_fn(
-        "replace",
-        |text: &mut ImmutableString, from: char, to: &str| {
-            replace(text, from.encode_utf8(&mut [0; 4]), to)
-        },
-    );
-    engine.register_fn(
-        "replace",
-        |text: &mut ImmutableString, from: &str, to: char| {
-            replace(text, from, to.encode_utf8(&mut [0; 4]))
-        },
-    );
-    engine.register_fn(
-        "replace",
-        |text: &mut ImmutableString, from: char, to: char| {
-            replace(
-                text,
-                from.encode_utf8(&mut [0; 4]),
-                to.encode_utf8(&mut [0; 4]),
-            )
-        },
-    );
-    engine.register_fn("trim", |text: &mut ImmutableString| -> ImmutableString {
-        *text = text.trim().into();
-        text.clone()
+    engine.register_fn("replace", |text: &mut Text, from: &str, to: &str| {
+        replace(text, from, to)
+    });
+    engine.register_fn("replace", |text: &mut Text, from: char, to: &str| {
+        replace(text, from.encode_utf8(&mut [0; 4]), to)
+    });
+    engine.register_fn("replace", |text: &mut Text, from: &str, to: char| {
+        replace(text, from, to.encode_utf8(&mut [0; 4]))
+    });
+    engine.register_fn("replace", |text: &mut Text, from: char, to: char| {
+        let (from, to) = (String::from(from), String::from(to));
+        replace(text, &from, &to)
+    });
+    engine.register_fn("trim", |text: &mut Text| -> Text { text.trim().into() });
+    engine.register_fn("trim_start", |text: &mut Text| -> Text {
+        text.trim_start().into()
+    });
+    engine.register_fn("trim_end", |text: &mut Text| -> Text {
+        text.trim_end().into()
     });
 }
 

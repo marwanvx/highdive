@@ -27,10 +27,10 @@ async fn bounded<T, F: Future<Output = T>>(work: impl FnMut() -> F) -> Option<T>
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
 /// The version this Highdive ships, in `gnome-extension/metadata.json`.
-pub const SHIPPED_VERSION: u32 = 11;
+pub const SHIPPED_VERSION: u32 = 12;
 /// The first bridge that puts the user's pointer back after the agent used it and reports the
 /// user's own motion during that time. Bridge 6 hid the native pointer instead; it is never used.
-pub const POINTER_RESTORE_VERSION: u32 = 7;
+pub const POINTER_WATCH_VERSION: u32 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BridgeError {
@@ -277,8 +277,8 @@ impl Shell {
         self.checked_version().await.map(drop)
     }
 
-    pub fn restores_pointer(&self) -> bool {
-        self.2 >= POINTER_RESTORE_VERSION
+    pub fn watches_pointer(&self) -> bool {
+        self.2 >= POINTER_WATCH_VERSION
     }
 
     async fn checked_version(&self) -> Result<u32, BridgeError> {
@@ -545,8 +545,8 @@ impl Shell {
         sent.map(drop).map_err(overlay_error)
     }
 
-    /// The agent's input moves the one seat pointer to (x, y). The first call of a use notes where
-    /// the user's pointer was, and from then on the user's own motion is a takeover. Needs bridge 7.
+    /// The agent's input moves the one seat pointer to (x, y). From then on the user's own
+    /// motion is a takeover. Needs bridge 7.
     pub async fn pointer_at(&self, x: i32, y: i32) -> io::Result<()> {
         let body = (x, y);
         let sent = self
@@ -555,8 +555,8 @@ impl Shell {
         sent.await.map(drop).map_err(overlay_error)
     }
 
-    /// The agent is done with the pointer: put it back where the user left it, when it is still
-    /// where the agent left it, and stop watching for takeover.
+    /// The agent is done with the pointer: stop watching for takeover. It stays where it is (a
+    /// bridge before 12 puts it back where the user had it).
     pub async fn release_pointer(&self) -> io::Result<()> {
         let sent = self
             .0
@@ -1346,7 +1346,7 @@ mod tests {
             Cue::Gone,
         ];
         // The extension of the last release stays loaded until the next login.
-        let old = Shell(connection.clone(), None, SHIPPED_VERSION - 1);
+        let old = Shell(connection.clone(), None, POINTER_CUE_VERSION - 1);
         let new = Shell(connection, None, SHIPPED_VERSION);
         for cue in cues {
             old.show_pointer(cue).await.unwrap();
@@ -1369,7 +1369,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::Unsupported);
         assert!(err.to_string().contains("log out and in"), "{err}");
         // Below bridge 7 the pointer is not tracked, and nothing may call for it.
-        assert!(!shell.restores_pointer());
+        assert!(!shell.watches_pointer());
         let err = shell.pointer_at(1, 2).await.unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Unsupported);
     }
@@ -1378,13 +1378,13 @@ mod tests {
     /// actors nothing takes down: three markers in a row must be one, and gone after a second.
     #[tokio::test]
     #[ignore = "requires a nested GNOME Shell with the extension"]
-    async fn nested_shell_draws_replaces_clears_and_restores_the_pointer() {
+    async fn nested_shell_draws_replaces_and_clears_without_touching_the_pointer() {
         use highdive_core::overlay::Shape;
         let shell = Shell::connect_ready().await.unwrap();
-        assert!(shell.restores_pointer());
+        assert!(shell.watches_pointer());
         let original = shell.pointer_position().await.unwrap();
         assert!(original.0 >= 0. && original.1 >= 0.);
-        // A pointer use draws nothing, and releasing it puts the user's pointer back.
+        // A pointer use draws nothing.
         shell.pointer_at(80, 120).await.unwrap();
         assert!(shell.overlays().await.unwrap().is_empty());
         shell.release_pointer().await.unwrap();

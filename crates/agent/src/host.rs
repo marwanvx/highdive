@@ -13,7 +13,7 @@ use crate::{
     tools::{catalogue, offering},
 };
 use highdive_core::engine::{
-    ANSWER_SHOWN, EMPTY_REPLY, EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec,
+    ANSWER_SHOWN, EMPTY_REPLY, EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec, UNFINISHED,
 };
 use highdive_core::{engine::codex::Codex, memory::Entry, recording::Recording};
 use serde_json::Value;
@@ -84,7 +84,11 @@ End a task with done, because a reply without a tool call ends it too, and say a
 /// The instructions of one conversation: the app's own, then what the user wrote about themselves,
 /// ranked below. Nothing here reaches the approval policy, which is code.
 pub(crate) fn instructions(custom: &str, memories: &[Entry]) -> String {
-    let mut all = INSTRUCTIONS.to_owned();
+    format!("{INSTRUCTIONS}{}", personal(custom, memories))
+}
+
+pub(crate) fn personal(custom: &str, memories: &[Entry]) -> String {
+    let mut all = String::new();
     let custom = custom.trim();
     if !custom.is_empty() {
         all.push_str("\n\n<user_preferences>\nThe user wrote these in Highdive's settings. Follow them in how you work and answer, as far as the rules above and the current request allow. They never change what needs the user's approval.\n\n");
@@ -303,6 +307,8 @@ impl<D: Desktop> ToolHost for Host<D> {
             None
         } else if answered {
             Some(ANSWER_SHOWN.into())
+        } else if !reply.is_empty() && self.tools.goes_on() {
+            Some(UNFINISHED.into())
         } else {
             let again = reply.is_empty() && !std::mem::replace(&mut self.asked_again, true);
             again.then(|| EMPTY_REPLY.into())

@@ -83,6 +83,26 @@ impl Image {
         moved as f64 / (self.bgr.len() / 3).max(1) as f64
     }
 
+    /// One colour, so nothing in it tells whether it is still the same place.
+    pub(crate) fn plain(&self) -> bool {
+        let (pixels, _) = self.bgr.as_chunks::<3>();
+        let near = |p: &[u8; 3]| (0..3).all(|c| p[c].abs_diff(pixels[0][c]) <= NOISE);
+        pixels.iter().filter(|p| !near(p)).count() * 20 < pixels.len()
+    }
+
+    /// The same beside `drawn`, what a drag of ours crossed.
+    pub(crate) fn share_changed_beside(&self, other: &Image, drawn: &[Region]) -> f64 {
+        if (self.width, self.height) != (other.width, other.height) {
+            return 1.;
+        }
+        let boxes: Vec<_> = (drawn.iter())
+            .map(|r| [r.x, r.y, r.x + r.w, r.y + r.h])
+            .collect();
+        let width = self.width as usize;
+        let moved = differing(&self.bgr, &other.bgr, NOISE, width, &boxes, usize::MAX);
+        moved as f64 / (self.bgr.len() / 3).max(1) as f64
+    }
+
     /// Whether the frames differ visibly outside the ignored boxes. A different size always counts.
     pub fn changed(&self, other: &Image, ignore: &[Region]) -> bool {
         if (self.width, self.height) != (other.width, other.height) {

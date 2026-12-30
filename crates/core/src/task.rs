@@ -246,13 +246,25 @@ pub struct Answer {
     pub yes: bool,
 }
 
+/// A live model's tool call, by its catalogue name. `view` numbers the picture that positions in it,
+/// 0 to 1000 each way, are on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolCall {
+    pub name: String,
+    pub args: serde_json::Value,
+    pub view: Option<u64>,
+}
+
+/// The longest result a live model gets, in characters.
+pub const MAX_RESULT: usize = 8000;
+
 /// What the worker is to do with a [`Job`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobKind {
     /// Run the request on the chosen provider.
     Ask,
-    /// Run these `do` arguments with no model.
-    Steps(String),
+    /// Run a live model's tool call, with no model of ours.
+    Tool(ToolCall),
     /// Take a filtered view of the desktop for [`Supervisor::view`].
     View,
 }

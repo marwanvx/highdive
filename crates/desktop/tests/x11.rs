@@ -5,7 +5,11 @@ use highdive_desktop::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::{Event, randr, xproto::*},
+    protocol::{
+        Event, randr,
+        shape::{ConnectionExt as _, SK, SO},
+        xproto::*,
+    },
     wrapper::ConnectionExt as _,
 };
 
@@ -74,7 +78,6 @@ async fn window_events_and_pixels() {
     for event in [
         Move { x: 60.7, y: 52. },
         Click(Button::Left),
-        // Each click and scroll gives the pointer back, so the next one brings it again.
         Move { x: 60.7, y: 52. },
         DoubleClick(Button::Right),
         Chord(vec![29, 30]),
@@ -357,6 +360,43 @@ async fn own_windows_found_inside_a_window_manager_frame() {
         "the whole frame is masked: {found:?}"
     );
     assert!(!hit(405, 305), "another app's frame is not: {found:?}");
+    // Of the bar over another app's window only the part in use is hidden: the rest of its window
+    // shows that app.
+    let app = window(root, (0, 0, 640, 480));
+    let bar = window(root, (100, 40, 380, 300));
+    title(bar, "Highdive");
+    let part = Rectangle {
+        x: 80,
+        y: 10,
+        width: 200,
+        height: 40,
+    };
+    c.shape_rectangles(
+        SO::SET,
+        SK::INPUT,
+        ClipOrdering::UNSORTED,
+        bar,
+        0,
+        0,
+        &[part],
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    c.set_input_focus(InputFocus::PARENT, app, x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    let scene = retry(X11::connect).model_scene(1).unwrap();
+    assert!(scene.occluders.is_empty(), "{:?}", scene.occluders);
+    assert!(
+        (scene.overlays.iter()).any(|r| (r.x, r.y, r.width, r.height) == (180, 50, 200, 40)),
+        "{:?}",
+        scene.overlays
+    );
+    for id in [app, bar] {
+        c.destroy_window(id).unwrap().check().unwrap();
+    }
     c.change_property32(
         PropMode::REPLACE,
         root,

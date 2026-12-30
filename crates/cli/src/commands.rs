@@ -96,7 +96,7 @@ impl Daemon for Socket {
 fn ended(said: std::io::Result<Said>) -> Option<Ended> {
     match said {
         Ok(Said::Ended(end)) => Some(end),
-        Ok(Said::Halted(_) | Said::Answered(_)) => None,
+        Ok(Said::Halted(_) | Said::Answered(_) | Said::Live) => None,
         Err(e) if gone(&e) => None,
         Err(e) => {
             highdive_core::note!("could not reach the agent: {e}");
@@ -225,13 +225,14 @@ impl Feedback {
 
 /// Both ways to talk feed one stream. The key is bound beside the button: the desktop may ask the
 /// user first or refuse, and the button must work either way. With no button to wait for (a terminal),
-/// the mic is on from the start.
+/// the mic is on from the start. A line that is a JSON string is text the user typed.
 pub(crate) fn controls(
     bind: impl FnOnce() -> Result<Option<Receiver<Option<bool>>>> + Send + 'static,
     button: Option<impl BufRead + Send + 'static>,
     refused: impl FnOnce(String) + Send + 'static,
     gone: impl FnOnce() + Send + 'static,
     send: impl Fn(Control) + Clone + Send + 'static,
+    types: impl Fn(String) + Send + 'static,
 ) {
     match button {
         Some(button) => {
@@ -241,7 +242,11 @@ pub(crate) fn controls(
                     match line.as_str() {
                         "open" => send(Control::Open(true)),
                         "close" => send(Control::Open(false)),
-                        _ => {}
+                        _ => {
+                            if let Ok(text) = serde_json::from_str(&line) {
+                                types(text);
+                            }
+                        }
                     }
                 }
                 gone();
@@ -381,6 +386,8 @@ pub fn run(path: Option<&Path>, bar: bool) -> Result<()> {
                 },
                 || std::process::exit(0),
                 send,
+                // Only a live model gets typed text from here.
+                |_| {},
             );
             // The feedback socket accepts audio events only. A shortcut diagnostic sent
             // as a task status would close it and discard the first speech events.
@@ -461,6 +468,7 @@ mod tests {
             move |why| says.send(why).unwrap(),
             move || end.send(()).unwrap(),
             move |control| tx.send(control).unwrap(),
+            |_| {},
         );
         ended.recv_timeout(Duration::from_secs(3)).unwrap();
         // Both senders end with their threads.

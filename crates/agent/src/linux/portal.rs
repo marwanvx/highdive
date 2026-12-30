@@ -92,11 +92,12 @@ pub trait SceneSource: Send + Sync + 'static {
     fn show_pointer(&self, _cue: Cue) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
-    /// The agent's input is about to move the pointer to this point. A source that can put the
-    /// user's pointer back notes where it was and watches for the user's own motion.
+    /// The agent's input is about to move the pointer to this point. A source that can watches for
+    /// the user's own motion from now on.
     fn pointer_at(&self, _x: f64, _y: f64) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
+    /// The step is over: the user's motion counts no more.
     fn release_pointer(&self) -> impl Future<Output = io::Result<()>> + Send {
         async { Ok(()) }
     }
@@ -122,6 +123,8 @@ pub struct PortalDesktop<S> {
     focus_handoff: bool,
     values: Values,
     pointer: Trail,
+    /// On the way to where a step acts: the user's hand does no harm yet.
+    gliding: bool,
     pub(crate) limit: Option<Limit>,
     /// The granted session must outlive the streams and the input device.
     _session: Option<PortalSession>,
@@ -240,6 +243,7 @@ impl<S: SceneSource> PortalDesktop<S> {
             focus_handoff: false,
             values: Values::default(),
             pointer: Trail::default(),
+            gliding: false,
             limit: None,
             _session: None,
             escape: None,
@@ -289,7 +293,7 @@ impl SceneSource for Gnome {
     }
 
     async fn pointer_position(&self) -> io::Result<Option<(f64, f64)>> {
-        if self.shell.restores_pointer() {
+        if self.shell.watches_pointer() {
             return self.shell.pointer_position().await.map(Some);
         }
         Ok(highdive_desktop::x11::pointer_position())
@@ -350,7 +354,7 @@ impl SceneSource for Gnome {
 
     async fn pointer_at(&self, x: f64, y: f64) -> io::Result<()> {
         // An older bridge cannot track the pointer: the input still goes, untracked.
-        if !self.shell.restores_pointer() {
+        if !self.shell.watches_pointer() {
             return Ok(());
         }
         self.shell
@@ -359,7 +363,7 @@ impl SceneSource for Gnome {
     }
 
     async fn release_pointer(&self) -> io::Result<()> {
-        if !self.shell.restores_pointer() {
+        if !self.shell.watches_pointer() {
             return Ok(());
         }
         // Cleanup must not keep a stopped task waiting on an unresponsive Shell.
@@ -441,13 +445,13 @@ impl PortalDesktop<Gnome> {
         let mut desktop = Self::new(
             outputs,
             Gnome {
-                _takeover: if shell.restores_pointer() {
+                _takeover: if shell.watches_pointer() {
                     Some(AbortOnDrop(
                         shell.watch_pointer(link.supervisor.clone()).await?,
                     ))
                 } else {
                     highdive_core::note!(
-                        "highdive: the active GNOME bridge cannot put your pointer back after pointer actions or report your own mouse movement during them. Sign out and back in to load extension 7."
+                        "highdive: the active GNOME bridge cannot report your own mouse movement during pointer actions. Sign out and back in to load extension 7."
                     );
                     None
                 },
@@ -852,8 +856,12 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
     }
 
     async fn release_pointer(&mut self) {
-        // Nothing the user needs back if the bridge is gone.
+        // Nothing to end if the bridge is gone.
         let _ = self.scenes.release_pointer().await;
+    }
+
+    fn glide(&mut self, on: bool) {
+        self.gliding = on;
     }
 
     async fn dispatch(
@@ -861,8 +869,10 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         authorized: Authorized,
     ) -> io::Result<Option<highdive_desktop::adapters::HeldButton>> {
         self.check_available()?;
-        // The seat has one pointer, the user's: tell the bridge first, so it knows where they left it.
-        if let Effect::Input(InputEvent::Move { x, y }) = authorized.action().effect {
+        // The seat has one pointer, the user's: tell the bridge that we are about to use it.
+        if let Effect::Input(InputEvent::Move { x, y }) = authorized.action().effect
+            && !self.gliding
+        {
             self.scenes.pointer_at(x, y).await?;
         }
         self.input.dispatch(authorized).await

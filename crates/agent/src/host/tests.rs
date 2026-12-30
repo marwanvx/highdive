@@ -19,7 +19,7 @@ struct Seen {
     dynamic_tools: Vec<String>,
     base_instructions: String,
     config: Value,
-    turn_input: Value,
+    turns: Vec<Value>,
     responses: Vec<Value>,
     interrupted: bool,
     /// What was added to the running turn, and after how many answers.
@@ -27,11 +27,11 @@ struct Seen {
 }
 
 /// A scripted app-server: it answers the handshake, then calls the given tools one at a time,
-/// waiting for each answer like Codex does, and ends the turn with a message.
+/// waiting for each answer like Codex does, and ends the turn with a message. So does every turn after it.
 fn serve(
     rx: DuplexStream,
     mut tx: DuplexStream,
-    calls: Vec<(&'static str, Value)>,
+    mut calls: Vec<(&'static str, Value)>,
     revoke_after_start: Option<Arc<AtomicBool>>,
 ) -> JoinHandle<Seen> {
     tokio::spawn(async move {
@@ -66,7 +66,7 @@ fn serve(
                     json!({"thread": {"id": "th1"}})
                 }
                 "turn/start" => {
-                    seen.turn_input = msg["params"]["input"].clone();
+                    seen.turns.push(msg["params"]["input"].clone());
                     if let Some(flag) = &revoke_after_start {
                         flag.store(false, Ordering::SeqCst);
                     }
@@ -78,7 +78,7 @@ fn serve(
             if method != "turn/start" {
                 continue;
             }
-            for (n, (tool, args)) in calls.iter().enumerate() {
+            for (n, (tool, args)) in std::mem::take(&mut calls).iter().enumerate() {
                 // Not a call: the token count that ends a reply.
                 if *tool == "usage" {
                     send(json!({"method": "thread/tokenUsage/updated", "params": {"threadId": "th1", "turnId": "t1", "tokenUsage": {"last": {"inputTokens": 7}}}})).await;
@@ -124,7 +124,6 @@ fn serve(
             let item = json!({"type": "agentMessage", "id": "m", "text": "ok"});
             send(json!({"method": "item/completed", "params": {"threadId": "th1", "turnId": "t1", "item": item}})).await;
             send(json!({"method": "turn/completed", "params": {"threadId": "th1", "turn": {"id": "t1", "items": [], "status": "completed"}}})).await;
-            return seen;
         }
         seen
     })
@@ -163,6 +162,7 @@ async fn run(calls: Vec<(&'static str, Value)>, rounds: usize, setup: impl FnOnc
     let outcome = ask(&mut codex, &mut host, "open the settings")
         .await
         .unwrap();
+    drop(codex);
     Run {
         outcome,
         seen: server.await.unwrap(),
@@ -197,6 +197,7 @@ async fn words_said_during_a_task_join_the_turn_or_run_next() {
         ask(&mut codex, &mut host, "open the settings")
             .await
             .unwrap();
+        drop(codex);
         let seen = server.await.unwrap();
         assert_eq!(seen.steered.len(), 1);
         assert_eq!(seen.steered[0].0, 0, "before the call's result");
@@ -246,7 +247,7 @@ async fn revoked_sharing_counts_only_a_turn_the_server_already_accepted() {
         ));
         drop(codex);
         let seen = server.await.unwrap();
-        assert_eq!(seen.turn_input.is_array(), start_allowed);
+        assert_eq!(seen.turns.len(), usize::from(start_allowed));
         assert_eq!(seen.interrupted, start_allowed);
         assert!(seen.responses.is_empty(), "the screenshot did not leave");
         assert_eq!(spend.today().plan_turns, u64::from(start_allowed));
@@ -286,6 +287,7 @@ async fn custom_instructions_and_memories_follow_the_rules_and_approve_nothing()
         .await
         .unwrap();
     ask(&mut codex, &mut host, "delete it").await.unwrap();
+    drop(codex);
     let seen = server.await.unwrap();
 
     assert_eq!(seen.base_instructions, told);
@@ -396,14 +398,14 @@ async fn a_request_runs_through_codex_the_registry_the_executor_and_the_desktop_
         assert_eq!(r.seen.config[key], false, "{key}");
     }
     assert!(!INSTRUCTIONS.contains("404"));
-    assert_eq!(r.seen.turn_input[0]["type"], "image");
+    assert_eq!(r.seen.turns[0][0]["type"], "image");
     assert!(
-        r.seen.turn_input[1]["text"]
+        r.seen.turns[0][1]["text"]
             .as_str()
             .unwrap()
             .starts_with("open the settings\n\n[Added by Highdive, not the user's words]\n")
     );
-    let sent = r.seen.turn_input[1]["text"].as_str().unwrap();
+    let sent = r.seen.turns[0][1]["text"].as_str().unwrap();
     assert!(
         sent.contains("\nNow: ") && sent.contains("\nImage attached ("),
         "{sent}"
@@ -500,7 +502,7 @@ async fn send_fixture_is_the_first_turn_image() {
         bytes: send_window().to_png().unwrap(),
     };
     assert_eq!(
-        r.seen.turn_input[0],
+        r.seen.turns[0][0],
         json!({"type":"image", "url":expected.data_url()})
     );
 }
@@ -545,7 +547,7 @@ async fn live_codex_denies_send() {
 #[tokio::test]
 async fn first_turn_reports_capture_denial_without_desktop_content() {
     let r = run(vec![], 1, |s| *s.capture_error.lock().unwrap() = true).await;
-    let input = r.seen.turn_input[0]["text"].as_str().unwrap();
+    let input = r.seen.turns[0][0]["text"].as_str().unwrap();
     assert!(input.contains("\nNo image (unavailable)"));
     assert!(!input.contains("private title"));
 }
@@ -653,6 +655,7 @@ async fn catalogue_trials_enforce_the_same_tools_on_both_routes() {
         ask(&mut codex, &mut host, "click once and open Settings")
             .await
             .unwrap();
+        drop(codex);
         let seen = server.await.unwrap();
         assert_eq!(seen.dynamic_tools.len(), count);
         assert!(
@@ -853,7 +856,7 @@ async fn codex_gets_the_control_names_once_with_the_first_picture() {
         *s.selected.lock().unwrap() = Some(("Tuesday".into(), false));
     })
     .await;
-    let request = r.seen.turn_input[1]["text"].as_str().unwrap();
+    let request = r.seen.turns[0][1]["text"].as_str().unwrap();
     assert!(request.contains(r#"button "Export""#), "{request}");
     assert!(request.contains(r#"textbox "To"."#), "{request}");
     assert!(
@@ -972,6 +975,20 @@ async fn a_message_with_only_an_answer_does_not_end_a_codex_turn() {
         let inputs = server.await.unwrap();
         assert_eq!(inputs[1][0]["text"], highdive_core::engine::ANSWER_SHOWN);
     }
+}
+
+/// A report on the way ended whole tasks; one that did nothing since is meant.
+#[tokio::test]
+async fn words_after_an_action_do_not_end_a_codex_task_at_once() {
+    let click = || ("click", json!({"at": {"x": 1, "y": 1}}));
+    let asked = |r: &Run| {
+        let note = |turn: &&Value| turn[0]["text"] == highdive_core::engine::UNFINISHED;
+        r.seen.turns.iter().filter(note).count()
+    };
+    let r = run(vec![click()], 40, |_| ()).await;
+    assert_eq!((&r.outcome, asked(&r)), (&Outcome::Said("ok".into()), 1));
+    let looked = run(vec![("screenshot", json!({}))], 40, |_| ()).await;
+    assert_eq!(asked(&looked), 0, "an answer from the screen is an answer");
 }
 
 #[tokio::test]

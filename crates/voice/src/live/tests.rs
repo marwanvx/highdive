@@ -56,6 +56,8 @@ type Statuses = Arc<Mutex<Vec<(String, String, bool)>>>;
 
 struct Rig {
     mic: mpsc::Sender<Result<Vec<f32>, String>>,
+    typed: mpsc::UnboundedSender<String>,
+    talk: Arc<Mutex<String>>,
     events: mpsc::Sender<Event>,
     audio: mpsc::Receiver<Vec<i16>>,
     commands: mpsc::UnboundedReceiver<Command>,
@@ -75,6 +77,8 @@ struct Opts {
     model: &'static str,
     budget: u64,
     aloud: bool,
+    hears: bool,
+    talk: &'static str,
 }
 
 impl Default for Opts {
@@ -88,6 +92,8 @@ impl Default for Opts {
             model: "gemini-live-1",
             budget: u64::MAX,
             aloud: true,
+            hears: true,
+            talk: "",
         }
     }
 }
@@ -105,11 +111,16 @@ fn start(opts: Opts) -> Rig {
     let spent = Arc::new(Mutex::new(0));
     let total = spent.clone();
     let budget = opts.budget;
+    let (typed, texts) = mpsc::unbounded_channel();
+    let talk = Arc::new(Mutex::new(opts.talk.to_owned()));
     let session = Session {
         model: highdive_core::live::model(opts.model).unwrap(),
         screen: opts.screen,
         daemon: opts.daemon,
         mic: heard,
+        hears: opts.hears,
+        typed: texts,
+        talk: talk.clone(),
         speaker: Box::new(speaker.clone()),
         aloud: opts.aloud,
         level: Box::new(move |percent| levels.lock().unwrap().push(percent)),
@@ -143,6 +154,8 @@ fn start(opts: Opts) -> Rig {
     };
     Rig {
         mic,
+        typed,
+        talk,
         events,
         audio: audio_out,
         commands: commands_out,
@@ -226,7 +239,7 @@ pub(super) fn daemon_showing(
         runtime.block_on(async move {
             while let Some(mut job) = jobs.next().await {
                 if job.kind == JobKind::View {
-                    supervisor.name_apps("\nOpen apps: Discord.".into());
+                    supervisor.name_apps("\nApps open now: Discord.".into());
                     supervisor.viewed(screen.clone());
                     let _ = job.events.send(TaskEvent::End(Ended {
                         kind: EndKind::Done,
@@ -236,7 +249,10 @@ pub(super) fn daemon_showing(
                     continue;
                 }
                 let words = match &job.kind {
-                    JobKind::Steps(args) => args.clone(),
+                    JobKind::Tool(call) => {
+                        serde_json::json!({"name": call.name, "args": call.args, "view": call.view})
+                            .to_string()
+                    }
                     _ => job.request.clone(),
                 };
                 seen.lock().unwrap().push(words.clone());
@@ -253,6 +269,9 @@ pub(super) fn daemon_showing(
                         () = supervisor.stopped() => ok = false,
                         () = sleep(Duration::from_millis(400)) => ok = false,
                     }
+                }
+                if words.contains("slow") {
+                    sleep(Duration::from_secs(11)).await;
                 }
                 if words.contains("forever") {
                     supervisor.stopped().await;
@@ -366,7 +385,7 @@ async fn the_first_words_go_out_before_the_session_is_ready_and_ungated() {
     let chunk = rig.audio.recv().await.unwrap();
     assert_eq!(chunk.len(), 320);
     assert_eq!(began.elapsed(), Duration::ZERO);
-    assert_eq!(rig.end().await, "Live conversation ended.");
+    assert_eq!(rig.end().await, "The talk ended.");
 }
 
 #[tokio::test(start_paused = true)]
@@ -529,6 +548,32 @@ async fn a_lost_connection_is_told_and_is_not_an_unanswered_question() {
     rig.end().await;
 }
 
+#[tokio::test]
+async fn work_cut_off_by_a_lost_connection_goes_on_in_the_new_one() {
+    let (_dir, path, _seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.call("script", json!({"code": "first"})).await;
+    assert!(rig.result().await.0);
+    rig.send(Event::Away(Failure::Closed)).await;
+    rig.send(Event::Anew).await;
+    rig.send(Event::Ready).await;
+    loop {
+        if let Command::Show {
+            text,
+            silent: false,
+            ..
+        } = rig.told().await
+        {
+            break assert!(text.contains("finish it"), "{text}");
+        }
+    }
+    rig.end().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn half_an_hour_is_billed_once_a_second_and_queues_do_not_grow() {
     let mut rig = start(Opts::default());
@@ -659,11 +704,11 @@ async fn act_is_done_and_answered_and_a_risky_step_waits_for_a_click() {
     });
     rig.send(Event::Ready).await;
     let began = std::time::Instant::now();
-    rig.call("act", json!({"steps":[{"op":"key","keys":["Down"]}]}))
+    rig.call("do", json!({"steps":[{"op":"key","keys":["Down"]}]}))
         .await;
     assert_eq!(rig.result().await, (true, "1 key: pressed".into()));
     println!("act to result through the door: {:?}", began.elapsed());
-    rig.call("act", json!({"steps":[{"op":"click","element":"Send"}]}))
+    rig.call("do", json!({"steps":[{"op":"click","element":"Send"}]}))
         .await;
     let (ok, text) = rig.result().await;
     assert!(
@@ -672,11 +717,7 @@ async fn act_is_done_and_answered_and_a_risky_step_waits_for_a_click() {
     );
     // Nothing the model or the session says answers it: it ends unapproved.
     assert!(rig.news().await.starts_with("Not done"));
-    // What the door refuses reaches no worker.
     let before = seen.lock().unwrap().len();
-    rig.call("act", json!({"steps":[{"op":"click","x":1,"y":2}]}))
-        .await;
-    assert!(!rig.result().await.0);
     rig.call("approve", json!({})).await;
     assert_eq!(rig.result().await, (false, "There is no such tool.".into()));
     assert_eq!(seen.lock().unwrap().len(), before);
@@ -710,12 +751,15 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
     rig.mic.send(Ok(speech())).await.unwrap();
     let silent = Command::Show {
         jpeg: Some(b"jpeg".to_vec()),
-        text: "Open apps: Discord.".into(),
+        text: "Apps open now: Discord.".into(),
         silent: true,
     };
     assert_eq!(rig.past_video().await, silent);
-    rig.call("act", json!({"steps":[{"op":"click","x":500,"y":250}]}))
-        .await;
+    rig.call(
+        "do",
+        json!({"steps":[{"op":"click","at":{"x":500,"y":250}}]}),
+    )
+    .await;
     match rig.past_video().await {
         Command::Result {
             ok: true,
@@ -726,10 +770,13 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
         other => panic!("first the plain result: {other:?}"),
     }
     // Before the screen after it has arrived, the same click is not made again.
-    rig.call("act", json!({"steps":[{"op":"click","x":500,"y":250}]}))
-        .await;
+    rig.call(
+        "do",
+        json!({"steps":[{"op":"click","at":{"x":500,"y":250}}]}),
+    )
+    .await;
     match rig.past_video().await {
-        Command::Result { ok, text, .. } => assert!(!ok && text.contains("already made"), "{text}"),
+        Command::Result { ok, text, .. } => assert!(!ok && text.starts_with("Not sent."), "{text}"),
         other => panic!("{other:?}"),
     }
     match rig.past_video().await {
@@ -739,7 +786,7 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
             silent: false,
         } => {
             assert!(text.starts_with("The screen after that step."), "{text}");
-            assert!(text.ends_with("Open apps: Discord."), "{text}");
+            assert!(text.ends_with("Apps open now: Discord."), "{text}");
         }
         other => panic!("then the screen: {other:?}"),
     }
@@ -769,6 +816,40 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
 }
 
 #[tokio::test]
+async fn a_long_step_is_waited_for_and_a_second_one_needs_the_new_picture() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        screen: true,
+        stills: true,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    rig.call("do", json!({"steps":[{"op":"type","text":"slow"}]}))
+        .await;
+    rig.call("do", json!({"steps":[{"op":"key","keys":["Down"]}]}))
+        .await;
+    let result = async |rig: &mut Rig| match rig.past_video().await {
+        Command::Result {
+            ok,
+            text,
+            shows: true,
+            ..
+        } => (ok, text),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(result(&mut rig).await, (true, "1 key: pressed".into()));
+    let (ok, text) = result(&mut rig).await;
+    assert!(!ok && text.starts_with("Not sent."), "{text}");
+    assert!(matches!(
+        rig.past_video().await,
+        Command::Show { jpeg: Some(_), .. }
+    ));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    rig.end().await;
+}
+
+#[tokio::test]
 async fn a_click_is_not_made_twice_on_one_picture() {
     let (_dir, path, seen) = daemon();
     let mut rig = start(Opts {
@@ -776,16 +857,13 @@ async fn a_click_is_not_made_twice_on_one_picture() {
         ..Opts::default()
     });
     rig.send(Event::Ready).await;
-    let click = json!({"steps":[{"op":"click","x":500,"y":250}]});
-    // Without a picture there is nothing the position could be on.
-    rig.call("act", click.clone()).await;
-    assert!(!rig.result().await.0);
+    let click = json!({"steps":[{"op":"click","at":{"x":500,"y":250}}]});
     rig.call("look", json!({})).await;
     assert!(matches!(rig.told().await, Command::Picture(_)));
     assert!(rig.result().await.0);
-    rig.call("act", click.clone()).await;
+    rig.call("do", click.clone()).await;
     assert!(rig.result().await.0);
-    rig.call("act", click.clone()).await;
+    rig.call("do", click.clone()).await;
     let (ok, text) = rig.result().await;
     assert!(!ok && text.contains("already made"), "{text}");
     assert_eq!(seen.lock().unwrap().len(), 1);
@@ -793,7 +871,7 @@ async fn a_click_is_not_made_twice_on_one_picture() {
     rig.call("look", json!({})).await;
     assert!(matches!(rig.told().await, Command::Picture(_)));
     assert!(rig.result().await.0);
-    rig.call("act", click).await;
+    rig.call("do", click).await;
     assert!(rig.result().await.0);
     assert_eq!(seen.lock().unwrap().len(), 2);
     rig.end().await;
@@ -816,17 +894,10 @@ async fn a_video_only_model_gets_one_frame_a_second_and_one_step_at_a_time() {
     let (ok, text) = rig.result().await;
     assert!(ok && text.contains("less than a second ago"), "{text}");
     let key = json!({"op":"key","keys":["Down"]});
-    rig.call("act", json!({"steps":[key, key]})).await;
+    rig.call("do", json!({"steps":[key, key]})).await;
     let (ok, text) = rig.result().await;
-    assert!(!ok && text.starts_with("One step per act"), "{text}");
+    assert!(!ok && text.starts_with("One step per do"), "{text}");
     assert!(seen.lock().unwrap().is_empty());
-    // What a task only said is not passed on as done.
-    rig.call("task", json!({"request":"chat"})).await;
-    let (_, text) = rig.result().await;
-    assert!(
-        text.starts_with("Answered, nothing confirms that anything was done: I saved it."),
-        "{text}"
-    );
     rig.end().await;
 }
 
@@ -855,7 +926,7 @@ async fn a_lost_answer_is_asked_again_twice_and_never_after_an_action() {
     rig.mic.send(Ok(speech())).await.unwrap();
     sleep(Duration::from_millis(100)).await;
     assert!(rig.commands.try_recv().is_err(), "no third time");
-    rig.call("act", json!({"steps":[{"op":"key","keys":["Down"]}]}))
+    rig.call("do", json!({"steps":[{"op":"key","keys":["Down"]}]}))
         .await;
     assert!(rig.result().await.0);
     rig.send(Event::Lost).await;
@@ -881,7 +952,39 @@ async fn sound_that_never_stops_does_not_keep_the_session_speaking() {
 }
 
 #[tokio::test]
-async fn a_task_is_answered_at_once_and_stop_ends_it_but_not_the_session() {
+async fn calls_made_at_once_run_in_order_and_stop_drops_what_waits() {
+    let (_dir, path, seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        ..Opts::default()
+    });
+    rig.send(Event::Ready).await;
+    for code in ["first", "second"] {
+        rig.call("script", json!({"code": code})).await;
+    }
+    assert!(rig.result().await.0);
+    assert!(rig.result().await.0);
+    {
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen[0].contains("first") && seen[1].contains("second"),
+            "{seen:?}"
+        );
+    }
+    for code in ["count forever", "never"] {
+        rig.call("script", json!({"code": code})).await;
+    }
+    sleep(Duration::from_millis(200)).await;
+    rig.send(Event::Heard("stop".into())).await;
+    assert_eq!(rig.result().await.1, "Stopped before it ran.");
+    // Why it failed, not only what its steps did.
+    assert_eq!(rig.result().await.1, "Stopped.");
+    assert_eq!(seen.lock().unwrap().len(), 3, "what waited still ran");
+    rig.end().await;
+}
+
+#[tokio::test]
+async fn a_spoken_stop_ends_a_long_script_but_not_the_session() {
     let (_dir, path, seen) = daemon();
     let mut rig = start(Opts {
         daemon: path.clone(),
@@ -889,13 +992,11 @@ async fn a_task_is_answered_at_once_and_stop_ends_it_but_not_the_session() {
     });
     rig.send(Event::Ready).await;
     sleep(Duration::from_millis(400)).await;
-    rig.call("task", json!({"request":"count forever"})).await;
-    let (ok, text) = rig.result().await;
-    assert!(ok && text.starts_with("Started, not done yet"), "{text}");
+    rig.call("script", json!({"code":"count forever"})).await;
     sleep(Duration::from_millis(200)).await;
-    // Said over the task, the word is enough.
+    // Said over it, the word is enough.
     rig.send(Event::Heard("stop".into())).await;
-    assert!(rig.news().await.starts_with("Not done"));
+    assert!(!rig.result().await.0);
     sleep(Duration::from_millis(600)).await;
     assert!(!rig.session.is_finished(), "our own stop is not the user's");
     // The Stop button is.
@@ -905,11 +1006,11 @@ async fn a_task_is_answered_at_once_and_stop_ends_it_but_not_the_session() {
         rig.session.await.unwrap()
     });
     assert_eq!(why.await.unwrap(), "Stopped.");
-    assert_eq!(seen.lock().unwrap().as_slice(), ["count forever"]);
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn delegated_work_is_what_the_user_said_and_a_model_without_news_gets_a_result() {
+async fn delegated_work_is_what_the_user_said() {
     let (_dir, path, seen) = daemon();
     let mut rig = start(Opts {
         daemon: path.clone(),
@@ -928,15 +1029,85 @@ async fn delegated_work_is_what_the_user_said_and_a_model_without_news_gets_a_re
         other => panic!("{other:?}"),
     }
     assert_eq!(seen.lock().unwrap().as_slice(), ["open the calculator"]);
+    // What it only said is not passed on as done.
+    rig.send(Event::Delegated("d2".into())).await;
+    rig.send(Event::Heard("chat".into())).await;
+    let text = rig.news().await;
+    assert!(
+        text.starts_with("Answered, nothing confirms that anything was done: I saved it."),
+        "{text}"
+    );
     rig.end().await;
+}
 
+#[tokio::test]
+async fn a_typed_request_goes_with_the_screen_after_the_talk_before_and_shows_it_is_worked_on() {
+    let (_dir, path, seen) = daemon();
     let mut rig = start(Opts {
         daemon: path,
-        takes_news: false,
+        screen: true,
+        stills: true,
+        hears: false,
+        talk: "\nUser: Open Paint.\nYou: Opened Paint.",
         ..Opts::default()
     });
+    // Before the model is ready.
+    rig.typed.send("Now draw a cat".into()).unwrap();
+    sleep(Duration::from_millis(100)).await;
     rig.send(Event::Ready).await;
-    rig.call("task", json!({"request":"tidy up"})).await;
-    assert_eq!(rig.result().await, (true, "All done.".into()));
+    match rig.told().await {
+        Command::Show {
+            jpeg: None,
+            text,
+            silent: true,
+        } => assert!(text.contains("You: Opened Paint."), "{text}"),
+        other => panic!("{other:?}"),
+    }
+    let asked = Command::Show {
+        jpeg: Some(b"jpeg".to_vec()),
+        text: "Now draw a cat\nApps open now: Discord.".into(),
+        silent: false,
+    };
+    // No video comes between: the microphone is closed.
+    assert_eq!(rig.told().await, asked);
+    // The model goes on before the picture of its step is taken: it gets only the last one, and
+    // for the first word that none comes.
+    for key in ["a", "b"] {
+        rig.call("do", json!({"steps":[{"op":"key","keys":[key]}]}))
+            .await;
+        assert!(rig.result().await.0);
+    }
+    match rig.told().await {
+        Command::Show {
+            jpeg: None, text, ..
+        } => assert!(text.is_empty(), "{text}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        rig.told().await,
+        Command::Show { jpeg: Some(_), .. }
+    ));
+    rig.call("script", json!({"code":"1"})).await;
+    assert!(rig.result().await.0);
+    rig.call("elements", json!({})).await;
+    assert!(rig.result().await.0);
+    rig.send(Event::Said("Done.".into())).await;
+    sleep(Duration::from_millis(400)).await;
+    assert!(
+        rig.commands.try_recv().is_err(),
+        "neither changes the screen"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 4);
+    let states: Vec<_> = (rig.status.lock().unwrap().iter())
+        .map(|(state, ..)| state.clone())
+        .filter(|state| state != "said")
+        .collect();
+    assert_eq!(states, ["connecting", "working", "ready"]);
+    assert!(
+        rig.talk
+            .lock()
+            .unwrap()
+            .ends_with("User: Now draw a cat\nYou: Done.")
+    );
     rig.end().await;
 }

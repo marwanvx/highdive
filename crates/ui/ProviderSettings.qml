@@ -67,8 +67,10 @@ Column {
     readonly property bool loading: connected && controller.modelsLoading
     // "" is the provider's own choice.
     readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Recommended"), detail: controller.provider.model || qsTr("the provider chooses") }])
+        .concat(controller.liveModels.filter(m => m.provider === cfg.engine)
+            .map(m => ({ id: m.id, label: m.name, detail: qsTr("Live, for talking") })))
         .concat((cfg.model !== "" && !controller.models.includes(cfg.model) ? [cfg.model] : []).concat(controller.models)
-            .filter(id => !controller.liveModel(id))
+            .filter(id => !controller.liveModels.some(m => m.id === id))
             .map(id => ({ id: id, label: id, audio: controller.hears(cfg.engine, id) })))
 
     function syncFields() {
@@ -211,25 +213,6 @@ Column {
         }
     }
 
-    Notice {
-        visible: ["ai", "model"].includes(root.controller.view) && !!root.controller.wrongModel
-        width: parent.width
-        tone: "warning"
-        title: qsTr("%1 is for live conversation").arg(root.cfg.model)
-        text: qsTr("It cannot do typed tasks. Choose another model, and use this one in live conversation.")
-
-        SettingsButton {
-            visible: !root.controller.needsModel
-            label: qsTr("Use the recommended model")
-            kind: "primary"
-            onClicked: root.controller.apply({ model: "" })
-        }
-        SettingsButton {
-            label: qsTr("Open live conversation")
-            onClicked: root.controller.setUpLive(root.controller.wrongModel.id)
-        }
-    }
-
     // What is still missing, or why the provider did not answer: one of them at a time.
     Notice {
         visible: ["ai", "model"].includes(root.controller.view) && root.connected && root.controller.modelState === "error"
@@ -266,7 +249,7 @@ Column {
 
     Note {
         visible: ["ai", "model"].includes(root.controller.view) && !root.loading && root.controller.chosen && !root.controller.setupComplete
-            && root.controller.modelState !== "error" && !root.controller.wrongModel
+            && root.controller.modelState !== "error"
         text: root.controller.nextStep
         color: "#ffbe6b"
         font.pixelSize: 13
@@ -280,6 +263,35 @@ Column {
     Note {
         visible: root.controller.view === "model" && root.controller.modelsNote !== ""
         text: root.controller.modelsNote
+    }
+
+    // A live model: what goes to its maker, and what it costs.
+    SettingsSection {
+        id: live
+        readonly property var model: root.controller.live || ({})
+        visible: root.controller.view === "model" && !!root.controller.live
+        width: parent.width
+        title: model.name || ""
+
+        SettingRow {
+            stacked: true
+            title: qsTr("Press the microphone on the bar and talk, or type.")
+            hint: (live.model.reads ? qsTr("What you say or type goes to %1.").arg(live.model.maker)
+                    : live.model.delegates ? qsTr("What you say goes to %1. Its usual model does the work, with the same key.").arg(live.model.maker)
+                    : qsTr("What you say goes to %1. What you type goes to its usual model, with the same key.").arg(live.model.maker))
+                + " " + (live.model.price || "")
+                + (root.cfg.engine === "gemini" ? " " + qsTr("On its free plan, Google allows only a few talks a day and may use what you send to improve its products.") : "")
+        }
+        SwitchRow {
+            title: qsTr("Let it see your screen")
+            hint: (root.cfg.live_screen ? qsTr("While you talk, a picture of the window in front goes to %1 about once a second.").arg(live.model.maker)
+                    : live.model.delegates ? qsTr("Off: no picture goes with the talk.")
+                    : qsTr("Off: it gets a picture only when it needs to look."))
+                // Cisco's licence asks for these words where the use of its library is switched.
+                + (live.model.delegates ? "\nOpenH264 Video Codec provided by Cisco Systems, Inc." : "")
+            checked: root.cfg.live_screen
+            onToggled: root.controller.apply({ live_screen: root.cfg.live_screen ? "false" : "true" })
+        }
     }
 
     SettingsSection {
@@ -310,6 +322,7 @@ Column {
             id: modelList
             // The way to another company stays in sight under a long list.
             room: Math.max(160, root.controller.room - (thinking.visible ? thinking.height + root.spacing : 0)
+                - (live.visible ? live.height + root.spacing : 0)
                 - other.height - root.spacing)
             label: qsTr("Available models")
             searchLabel: root.free ? qsTr("Search, or type a model ID") : qsTr("Search")
@@ -317,12 +330,9 @@ Column {
             free: root.free
             searching: root.controller.models.length > 6 || root.controller.modelState !== "ready"
             options: root.entries
-            value: root.cfg.model
-            onPicked: id => {
-                const live = root.controller.liveModel(id)
-                if (live) root.controller.setUpLive(live.id)
-                else if (root.controller.apply({ model: id })) root.controller.back()
-            }
+            value: root.cfg.live_model || root.cfg.model
+            // A live one stays, to show what it sends.
+            onPicked: id => { if (root.controller.apply({ model: id }) && !root.controller.live) root.controller.back() }
         }
     }
 
@@ -357,9 +367,10 @@ Column {
 
         NavRow {
             title: qsTr("Model")
-            value: root.cfg.model === "" ? root.controller.needsModel ? qsTr("Choose one") : qsTr("Recommended")
+            value: root.controller.live ? root.controller.live.name
+                : root.cfg.model === "" ? root.controller.needsModel ? qsTr("Choose one") : qsTr("Recommended")
                 : root.cfg.model + (root.controller.hears(root.cfg.engine, root.cfg.model) ? qsTr(" · Audio") : "")
-            wanting: root.controller.needsModel && root.cfg.model === "" || !!root.controller.wrongModel
+            wanting: root.controller.needsModel && root.cfg.model === ""
             onOpened: root.controller.go("model")
         }
     }

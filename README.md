@@ -41,7 +41,7 @@ Change your mind while it works: "no, the other one", or "also add the weight". 
 
 - **Works in the apps you already have.** Browser, files, documents, settings: it uses the screen, mouse and keyboard as you do, so an app needs no plugin.
 - **Your choice of AI.** Your ChatGPT plan, OpenAI, Claude, Gemini, DeepSeek, OpenRouter and more, or a model on your own computer.
-- **Type, talk, or have a conversation.** Speech can be turned into text on your own computer. With **Live conversation**, a Gemini or OpenAI model listens, answers and sees your screen while you talk.
+- **Type, talk, or have a conversation.** Speech can be turned into text on your own computer. Pick a **live** Gemini or OpenAI model and it listens, answers, sees your screen and does the work while you talk.
 - **It shows you, too.** It can point and draw on your screen to explain where something is.
 - **Small and native.** Written in Rust and Qt, with no browser inside. The Windows installer is about 22 MB, and Highdive is made to run on older 64-bit computers too.
 - **Private by design.** No Highdive account and no tracking. Your keys stay in your system's own key store.
@@ -123,7 +123,7 @@ Yes, you can write to it in the language you use. The buttons and menus are in E
 
 ### Who hears my voice?
 
-That depends on what you choose. Speech can be turned into text on your own computer, so no recording leaves it. Online voice and Live conversation send your voice to the company you chose. [More about voice and privacy](docs/PRIVACY.md).
+That depends on what you choose. Speech can be turned into text on your own computer, so no recording leaves it. Online voice and live models send your voice to the company you chose. [More about voice and privacy](docs/PRIVACY.md).
 
 ### Can I use my computer while it works?
 

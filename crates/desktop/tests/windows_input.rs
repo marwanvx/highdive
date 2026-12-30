@@ -898,7 +898,7 @@ async fn taking_the_mouse_is_reported_in_a_drag_and_our_own_movements_are_not() 
 
 #[tokio::test]
 #[ignore = "takes over the screen"]
-async fn a_click_borrows_the_pointer_and_puts_it_back_with_what_the_hand_moved() {
+async fn the_pointer_stays_where_a_step_ended_and_is_aimed_again_before_an_input() {
     let (mut injector, _watch, noticed, desktop) = rig();
     let window = TestWindow::open(&[]);
     desktop.focus(window.id()).await.unwrap();
@@ -912,15 +912,16 @@ async fn a_click_borrows_the_pointer_and_puts_it_back_with_what_the_hand_moved()
     move_to(&mut injector, window.center("edit")).await;
     let click = InputEvent::Click(Button::Left);
     act(&mut injector, click.clone()).await.unwrap();
-    assert_eq!(desktop.cursor().unwrap(), home);
-    move_to(&mut injector, window.center("edit")).await;
     let target = desktop.cursor().unwrap();
+    assert_ne!(target, home);
+    injector.release_pointer();
+    assert_eq!(desktop.cursor().unwrap(), target);
+    move_to(&mut injector, window.center("edit")).await;
     mouse_by(30, 10);
     settle();
-    let moved = desktop.cursor().unwrap();
+    assert_ne!(desktop.cursor().unwrap(), target);
     act(&mut injector, click).await.unwrap();
-    let back = (home.0 + moved.0 - target.0, home.1 + moved.1 - target.1);
-    assert_eq!(desktop.cursor().unwrap(), back);
+    assert_eq!(desktop.cursor().unwrap(), target, "aimed again");
     quiet(&noticed, "a hand during a click is not a takeover");
 }
 

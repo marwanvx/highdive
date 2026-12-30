@@ -594,7 +594,11 @@ fn prompting(
     let (events, seen) = tokio::sync::mpsc::unbounded_channel();
     let (answer, answers) = tokio::sync::mpsc::unbounded_channel();
     let answers = Arc::new(AsyncMutex::new(answers));
-    *link.active.lock().unwrap() = Some(Active { events, answers });
+    *link.active.lock().unwrap() = Some(Active {
+        events,
+        answers,
+        live: false,
+    });
     let action = Action {
         target: Target::Focused,
         effect: Effect::Input(InputEvent::Chord(vec![28])),
@@ -1179,6 +1183,7 @@ mod interrupted_text {
         *link.active.lock().unwrap() = Some(Active {
             events,
             answers: Arc::new(AsyncMutex::new(answers)),
+            live: false,
         });
         link.supervisor.reset();
         let run = async {
@@ -1934,4 +1939,35 @@ async fn a_conversation_outlives_a_stop_and_a_blip_and_its_loss_is_told_once() {
     assert!(!said("break").await.contains("new conversation"));
     assert_eq!(said("four").await, format!("four\n{NEW_AFTER_ERROR}"));
     assert_eq!(said("five").await, "four five");
+}
+
+struct Points(Arc<AtomicUsize>);
+
+impl Session for Points {
+    async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
+        Ok(Outcome::Said("done".into()))
+    }
+
+    async fn live_over(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn highdives_pointer_leaves_once_a_live_request_is_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, root) = (dir.path().join("control.sock"), dir.path().to_owned());
+    let (left, shared) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(None)));
+    let (count, kept) = (left.clone(), shared.clone());
+    let worker = worker(move |link: Link| {
+        *kept.lock().unwrap() = Some(link.supervisor.clone());
+        let points = Points(count.clone());
+        async { Ok(points) }
+    });
+    std::thread::spawn(move || run_in(&root, worker).unwrap());
+    wait_for_daemon(&path);
+    ask(&path, "act", true).await;
+    assert_eq!(left.load(Ordering::SeqCst), 0);
+    shared.lock().unwrap().as_ref().unwrap().live_over();
+    hung(&left, 1).await;
 }
