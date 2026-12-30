@@ -4,6 +4,11 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
+- **Google Cloud is a provider.** Choose it in Settings and paste an API key of your Google Cloud account to use Gemini.
+- Gemini models work through Google's OpenAI-compatible address, OpenRouter and Vercel: tasks no longer end with "Function call is missing a thought_signature".
+
 ## [0.3.0] - 2026-12-30
 
 - **Live models are normal models now.** Pick Gemini Live, Gemini 4 Live, Gemini Live Duplex or GPT-Live under **Model**; the separate Live conversation page is gone. One model listens, answers and does the whole job: it can drag and draw, copy and paste, work with files, run scripts and choose between windows, with the same questions before risky actions. It no longer hands work to another provider.
@@ -212,7 +217,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/marwanvx/highdive/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/marwanvx/highdive/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/marwanvx/highdive/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/marwanvx/highdive/compare/v0.2.5...v0.2.6

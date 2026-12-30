@@ -154,6 +154,19 @@ pub const PROVIDERS: &[Provider] = &[
         ..NONE
     },
     Provider {
+        id: "google-cloud",
+        name: "Google Cloud",
+        about: "Gemini, with an API key of your Google Cloud account.",
+        protocol: Protocol::Gemini,
+        address: "https://aiplatform.googleapis.com/v1/publishers/google",
+        env_key: "GOOGLE_API_KEY",
+        model: "gemini-helium",
+        prices: "google",
+        key_page: "https://docs.cloud.google.com/gemini/platform/models/start/express-mode",
+        icon: "gemini.png",
+        ..NONE
+    },
+    Provider {
         id: "databricks",
         name: "Databricks",
         about: "Models of many makers in your company's workspace.",
@@ -247,7 +260,7 @@ pub fn thinking(engine: &str, model: &str) -> &'static [Thinking] {
             | "claude-haiku-5-5",
         )
         | (
-            "gemini" | "google",
+            "gemini" | "google" | "google-cloud",
             "gemini-helium"
             | "gemini-4-carbon"
             | "gemini-4-neon"
@@ -261,7 +274,9 @@ pub fn thinking(engine: &str, model: &str) -> &'static [Thinking] {
             | "gemini-robotics-er-2-preview",
         ) => &Thinking::ALL,
         // DeepSeek reads medium as high.
-        ("gemini" | "google", "gemini-3-pro-preview") | ("deepseek", _) => &[Low, High],
+        ("gemini" | "google" | "google-cloud", "gemini-3-pro-preview") | ("deepseek", _) => {
+            &[Low, High]
+        }
         _ => &[],
     }
 }
