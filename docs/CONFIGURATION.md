@@ -35,12 +35,12 @@ What a daily limit covers:
 | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` | OpenAI Responses |
 | `anthropic` | `claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `gemini` | `gemini-helium` | `GEMINI_API_KEY` | Gemini |
-| `google-cloud` | `gemini-helium` | `GOOGLE_API_KEY` | Gemini, `aiplatform.googleapis.com` |
 | `openrouter` | pick one | `OPENROUTER_API_KEY` | Chat completions, `openrouter.ai` |
 | `vercel` | pick one | `AI_GATEWAY_API_KEY` | Chat completions, `ai-gateway.vercel.sh` |
 | `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` | Chat completions, `api.deepseek.com` |
 | `opencode-go` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
 | `opencode-zen` | pick one | `OPENCODE_API_KEY` | Chat completions, `opencode.ai` |
+| `google-cloud` | `gemini-helium` | `GOOGLE_API_KEY` | Gemini, `aiplatform.googleapis.com` |
 | `databricks` | `system.ai.claude-sonnet-5-6` | `DATABRICKS_TOKEN` | Chat completions at the host of `base_url` + `/ai-gateway/mlflow/v1` |
 | `compatible` | pick one | `HIGHDIVE_COMPATIBLE_API_KEY` | Chat completions at `base_url` + `/chat/completions` |
 | `compatible-anthropic` | pick one | `HIGHDIVE_ANTHROPIC_COMPATIBLE_API_KEY` | Anthropic Messages at `base_url` + `/v1/messages` |

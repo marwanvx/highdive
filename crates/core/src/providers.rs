@@ -102,19 +102,6 @@ pub const PROVIDERS: &[Provider] = &[
         ..NONE
     },
     Provider {
-        id: "google-cloud",
-        name: "Google Cloud",
-        about: "Gemini, with an API key of your Google Cloud account.",
-        protocol: Protocol::Gemini,
-        address: "https://aiplatform.googleapis.com/v1/publishers/google",
-        env_key: "GOOGLE_API_KEY",
-        model: "gemini-helium",
-        prices: "google",
-        key_page: "https://docs.cloud.google.com/gemini/platform/models/start/express-mode",
-        icon: "gemini.png",
-        ..NONE
-    },
-    Provider {
         id: "openrouter",
         name: "OpenRouter",
         about: "Models of many makers behind one key.",
@@ -164,6 +151,19 @@ pub const PROVIDERS: &[Provider] = &[
         address: "https://opencode.ai/inference/openai/v1",
         env_key: "OPENCODE_API_KEY",
         key_page: "https://opencode.ai/auth",
+        ..NONE
+    },
+    Provider {
+        id: "google-cloud",
+        name: "Google Cloud",
+        about: "Gemini, with an API key of your Google Cloud account.",
+        protocol: Protocol::Gemini,
+        address: "https://aiplatform.googleapis.com/v1/publishers/google",
+        env_key: "GOOGLE_API_KEY",
+        model: "gemini-helium",
+        prices: "google",
+        key_page: "https://docs.cloud.google.com/gemini/platform/models/start/express-mode",
+        icon: "gemini.png",
         ..NONE
     },
     Provider {
