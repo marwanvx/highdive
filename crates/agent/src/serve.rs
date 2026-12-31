@@ -795,12 +795,14 @@ where
     S: Session,
     F: Future<Output = Result<S, String>>,
 {
-    worker_with_startup_sharing(move |link, _| make(link))
+    worker_with_startup_sharing(move |link, _| make(link), || {})
 }
 
 /// Lets the factory install the destination guard before it waits for the provider or desktop.
+/// `ahead` runs when a request is likely and no session exists yet.
 pub(crate) fn worker_with_startup_sharing<S, F>(
     make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F + Send + 'static,
+    ahead: impl FnMut() + Send + 'static,
 ) -> impl FnOnce(Jobs) + Send
 where
     S: Session,
@@ -811,7 +813,7 @@ where
             .enable_all()
             .build()
             .expect("a runtime for the agent");
-        runtime.block_on(serve_with_startup_sharing(jobs, make));
+        runtime.block_on(serve_with_startup_sharing(jobs, make, ahead));
     }
 }
 
@@ -820,12 +822,13 @@ where
     S: Session,
     F: Future<Output = Result<S, String>>,
 {
-    serve_with_startup_sharing(jobs, move |link, _| make(link)).await
+    serve_with_startup_sharing(jobs, move |link, _| make(link), || {}).await
 }
 
 async fn serve_with_startup_sharing<S, F>(
     mut jobs: Jobs,
     mut make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F,
+    mut ahead: impl FnMut(),
 ) where
     S: Session,
     F: Future<Output = Result<S, String>>,
@@ -841,8 +844,9 @@ async fn serve_with_startup_sharing<S, F>(
             biased;
             job = jobs.next() => job,
             () = supervisor.opened() => {
-                if let Some(live) = &session {
-                    live.warm();
+                match &session {
+                    Some(live) => live.warm(),
+                    None => ahead(),
                 }
                 continue;
             }

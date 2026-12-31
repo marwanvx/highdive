@@ -292,6 +292,12 @@ pub struct Jobs {
 }
 
 impl Jobs {
+    /// The queue a worker reads, and where its requests are put.
+    pub fn channel(supervisor: Supervisor) -> (tokio::sync::mpsc::UnboundedSender<Job>, Self) {
+        let (jobs, queue) = tokio::sync::mpsc::unbounded_channel();
+        (jobs, Self { queue, supervisor })
+    }
+
     pub async fn next(&mut self) -> Option<Job> {
         self.queue.recv().await
     }

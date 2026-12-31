@@ -12,6 +12,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Gemini Live and Gemini 4 Live now get the names of a window's buttons, with a request you type and in each window they open. They press the wrong button less often and give up less.
 - A dragged reply or bar no longer runs past the pointer on a busy PC.
 - On 4K and wide screens, Codex and OpenAI models no longer click beside things on the right.
+- With ChatGPT through Codex, the first request starts sooner: Codex starts when you open the text box or hold the talk key.
 
 ## [0.4.0] - 2026-12-30
 

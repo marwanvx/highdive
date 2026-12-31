@@ -21,7 +21,7 @@ use tokio::{
 };
 
 /// Proof that the user chose Codex, which is their agreement to route requests through it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Consent {
     codex_path: Option<PathBuf>,
     /// The model the user picked; Codex's own choice when it is empty or no longer offered.
@@ -241,18 +241,55 @@ pub struct Codex<R, W> {
     coding_notes: bool,
 }
 
+/// A signed-in app-server with no thread yet, so it holds nothing of the user's.
+pub struct Ahead {
+    codex: Codex<ChildStdout, ChildStdin>,
+    models: Vec<Value>,
+    consent: Consent,
+}
+
+impl Ahead {
+    /// Whether it was started for what the user has chosen now.
+    pub fn fits(&self, consent: &Consent) -> bool {
+        self.consent == *consent
+    }
+
+    pub async fn open(
+        self,
+        tools: &[ToolSpec],
+        instructions: &str,
+        thinking: crate::Thinking,
+    ) -> Result<Codex<ChildStdout, ChildStdin>, EngineError> {
+        let mut codex = self.codex;
+        codex.thinking = thinking;
+        let chosen = self.consent.model.as_deref();
+        codex
+            .open_thread(&self.models, tools, instructions, chosen)
+            .await?;
+        Ok(codex)
+    }
+}
+
 impl Codex<ChildStdout, ChildStdin> {
+    /// Start Codex and check the sign-in before there is anything to send.
+    pub async fn ahead(consent: Consent) -> Result<Ahead, EngineError> {
+        let mut codex = Self::launch(&consent).await?;
+        let models = codex.handshake().await?;
+        Ok(Ahead {
+            codex,
+            models,
+            consent,
+        })
+    }
+
     pub async fn spawn(
         consent: &Consent,
         tools: &[ToolSpec],
         instructions: &str,
         thinking: crate::Thinking,
     ) -> Result<Self, EngineError> {
-        let mut codex = Self::launch(consent).await?;
-        codex.thinking = thinking;
-        codex
-            .start(tools, instructions, consent.model.as_deref())
-            .await
+        let ahead = Self::ahead(consent.clone()).await?;
+        ahead.open(tools, instructions, thinking).await
     }
 
     pub async fn models(consent: &Consent) -> Result<Vec<String>, EngineError> {

@@ -756,6 +756,33 @@ async fn user_stop_still_discards_a_session_if_its_sharing_check_failed() {
 }
 
 #[tokio::test]
+async fn a_likely_request_is_prepared_for_before_any_session_exists() {
+    struct Never;
+    impl Session for Never {
+        async fn ask(&mut self, _: &str) -> io::Result<Outcome> {
+            panic!("there is no request")
+        }
+    }
+    let supervisor = Supervisor::default();
+    let (_queue, jobs) = highdive_core::task::Jobs::channel(supervisor.clone());
+    let (prepare, mut prepared) = tokio::sync::mpsc::unbounded_channel();
+    supervisor.expect();
+    let serve = serve_with_startup_sharing(
+        jobs,
+        |_, _| std::future::pending::<Result<Never, String>>(),
+        move || prepare.send(()).unwrap(),
+    );
+    timeout(Duration::from_secs(1), async {
+        tokio::select! {
+            () = serve => panic!("the queue is still open"),
+            seen = prepared.recv() => assert!(seen.is_some()),
+        }
+    })
+    .await
+    .expect("nothing was prepared");
+}
+
+#[tokio::test]
 async fn stopping_or_disconnecting_during_cold_or_warm_validation_never_admits_a_session() {
     struct Held(Arc<tokio::sync::Notify>);
 

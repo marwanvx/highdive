@@ -78,12 +78,8 @@ async fn start(
     let _config = crate::config::load()?;
     let path = dir.join("control.sock");
     let listener = ipc::Listener::bind(&path)?;
-    let (jobs, queue) = tokio::sync::mpsc::unbounded_channel();
     let supervisor = Supervisor::default();
-    let jobs_for_worker = Jobs {
-        queue,
-        supervisor: supervisor.clone(),
-    };
+    let (jobs, jobs_for_worker) = Jobs::channel(supervisor.clone());
     std::thread::Builder::new()
         .name("highdive-agent".into())
         .stack_size(WORKER_STACK)

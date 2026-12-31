@@ -24,7 +24,7 @@ Choose it in **Settings → AI provider and key**. Codex goes through the signed
 - your custom instructions, and the saved memories while memory is on;
 - whatever a [script](SAFETY.md) prints, which can include file names and file contents.
 
-The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly). Listing models also contacts it. With an API-key provider, so does opening the bar's text box or pressing the talk key after a first request: this opens a connection with a request that has no key and no content.
+The screen-sharing session can stay open between tasks, so your desktop's sharing indicator is not a record of when images are sent. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly). Listing models also contacts it. With an API-key provider, so does opening the bar's text box or pressing the talk key after a first request: this opens a connection with a request that has no key and no content. With ChatGPT through Codex, doing either before the first request starts Codex, which checks your sign-in and lists the models with OpenAI. Nothing you typed or said, no picture of your screen and none of your instructions or memories goes with it.
 
 ## Speaking to the AI model directly
 

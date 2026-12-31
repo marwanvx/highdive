@@ -537,6 +537,48 @@ async fn signed_out_codex_sends_nothing_further() {
     server.await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_codex_started_ahead_opens_no_thread_until_the_request_and_is_the_one_it_uses() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("codex");
+    let heard = dir.path().join("heard");
+    let body = r#"#!/bin/sh
+case "$*" in
+*"mcp list"*) echo '[]' ;;
+*"debug models"*) exit 1 ;;
+*)
+    n=0
+    while read -r line; do
+        printf '%s\n' "$line" >> 'HEARD'
+        case "$line" in
+        *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+        *'"account/read"'*) echo '{"id":2,"result":{"account":{"type":"chatgpt"}}}' ;;
+        *'"model/list"'*) echo '{"id":3,"result":{"data":[{"id":"m","isDefault":true}]}}' ;;
+        *'"thread/start"'*) echo '{"id":4,"result":{"thread":{"id":"t"}}}' ;;
+        esac
+    done ;;
+esac
+"#;
+    std::fs::write(&fake, body.replace("HEARD", &heard.display().to_string())).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sent = || std::fs::read_to_string(&heard).unwrap();
+    let consent = Consent::granted(Some(fake.clone()), None);
+    let ahead = Codex::ahead(consent.clone()).await.unwrap();
+    assert!(!sent().contains("thread/start"), "{}", sent());
+    assert!(ahead.fits(&consent));
+    assert!(!ahead.fits(&Consent::granted(Some(fake), Some("other".into()))));
+    let codex = ahead
+        .open(&tools(), "my instructions", crate::Thinking::Low)
+        .await
+        .unwrap();
+    assert_eq!(codex.thread, "t");
+    // One app-server: it was initialized once.
+    assert_eq!(sent().matches(r#""initialize""#).count(), 1);
+    assert!(sent().contains("my instructions"));
+}
+
 /// Live smoke on the user's Codex: `model/list`, then an ephemeral thread (no model request)
 /// that must not start any of the user's MCP servers.
 #[tokio::test]

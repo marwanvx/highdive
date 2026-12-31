@@ -14,7 +14,7 @@ use crate::{
 };
 use highdive_core::engine::{
     EngineError, NO_PROVIDER,
-    codex::{Codex, Consent},
+    codex::{Ahead, Codex, Consent},
 };
 use highdive_core::providers::{PROVIDERS, Provider};
 use highdive_core::recording::Recording;
@@ -782,6 +782,7 @@ async fn start(
     link: Link,
     startup: oneshot::Sender<Sharing>,
     spend: io::Result<Spend>,
+    ahead: Option<StartingCodex>,
 ) -> Result<Live, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     let about = About::read()?;
@@ -796,7 +797,7 @@ async fn start(
     let sharing: Sharing =
         Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
     let _ = startup.send(sharing.clone());
-    on_desktop(link, consent, sharing, spend, about).await
+    on_desktop(link, consent, sharing, spend, about, ahead).await
 }
 
 #[cfg(target_os = "linux")]
@@ -806,6 +807,7 @@ async fn on_desktop(
     sharing: Sharing,
     spend: Option<Spend>,
     about: About,
+    ahead: Option<StartingCodex>,
 ) -> Result<Live, String> {
     let specs = tool_specs_offering(about.memory.is_some());
     if backend()? == Backend::GnomeWayland {
@@ -819,20 +821,14 @@ async fn on_desktop(
                 let ready = health.during(desktop.ready()).await;
                 ready.map(|()| desktop).map_err(|e| e.to_string())
             },
-            async {
-                Codex::spawn(&consent, &specs, &about.instructions, thinking())
-                    .await
-                    .map_err(|e| e.to_string())
-            },
+            codex(ahead, &consent, &specs, &about.instructions),
         )?;
         desktop.check_available().map_err(|e| e.to_string())?;
         let health = desktop.health();
         let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
         return Ok(Live::Portal(One::Codex(Box::new(session)), health));
     }
-    let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
-        .await
-        .map_err(|e| e.to_string())?;
+    let codex = codex(ahead, &consent, &specs, &about.instructions).await?;
     let mut desktop = x11(&link)?;
     desktop.limit = Some(Limit::GPT);
     let tools = link.tools(desktop);
@@ -847,13 +843,12 @@ async fn on_desktop(
     sharing: Sharing,
     spend: Option<Spend>,
     about: About,
+    ahead: Option<StartingCodex>,
 ) -> Result<Live, String> {
     let mut desktop = crate::windows::desktop::connect(&link)?;
     desktop.limit = Some(Limit::GPT);
     let specs = tool_specs_offering(about.memory.is_some());
-    let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
-        .await
-        .map_err(|e| e.to_string())?;
+    let codex = codex(ahead, &consent, &specs, &about.instructions).await?;
     let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
     Ok(One::Codex(Box::new(session)))
 }
@@ -885,12 +880,51 @@ fn shared_spend_for_session(shared: &mut Option<Spend>) -> io::Result<Spend> {
     Ok(spend)
 }
 
+/// A Codex being started for the request that is likely to follow.
+type StartingCodex = tokio::task::JoinHandle<Result<Ahead, EngineError>>;
+
+/// Start Codex while the user is still typing or speaking. Nothing of theirs goes with it, and a
+/// failure is left for the request to meet and report.
+fn start_ahead(slot: &mut Option<StartingCodex>) {
+    if slot.is_none()
+        && let Ok(Some(consent)) = highdive_core::codex_consent()
+    {
+        *slot = Some(tokio::spawn(Codex::ahead(consent)));
+    }
+}
+
+/// The session's Codex: the one started ahead while it still serves, else a new one.
+async fn codex(
+    ahead: Option<StartingCodex>,
+    consent: &Consent,
+    specs: &[highdive_core::engine::ToolSpec],
+    instructions: &str,
+) -> Result<Codex<ChildStdout, ChildStdin>, String> {
+    if let Some(task) = ahead
+        && let Ok(Ok(ahead)) = task.await
+        && ahead.fits(consent)
+        && let Ok(codex) = ahead.open(specs, instructions, thinking()).await
+    {
+        return Ok(codex);
+    }
+    Codex::spawn(consent, specs, instructions, thinking())
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// For `highdive_core::run_with_bar`: requests run on the configured provider and the live desktop.
 pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
     let mut shared_spend = None;
-    let work = worker_with_startup_sharing(move |link, startup| {
-        start(link, startup, shared_spend_for_session(&mut shared_spend))
-    });
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    let ahead = slot.clone();
+    let work = worker_with_startup_sharing(
+        move |link, startup| {
+            let ahead = slot.lock().unwrap().take();
+            let spend = shared_spend_for_session(&mut shared_spend);
+            start(link, startup, spend, ahead)
+        },
+        move || start_ahead(&mut ahead.lock().unwrap()),
+    );
     move |jobs: highdive_core::task::Jobs| {
         #[cfg(target_os = "linux")]
         watch_escape(jobs.supervisor());
