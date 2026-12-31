@@ -192,7 +192,7 @@ impl WindowsDesktop {
         let mut tries = 3;
         let (model, scene): (ModelFrame, Scene) = loop {
             let front = self.front()?;
-            let marks = marks.clone();
+            let (marks, limit) = (marks.clone(), self.limit);
             let trail = self.pointer.masks().to_vec();
             // The fields are looked for while the picture is taken, and waited for after it.
             let (found, searched) = mpsc::sync_channel(1);
@@ -215,6 +215,7 @@ impl WindowsDesktop {
                         scene.passwords.extend(found.iter());
                     }
                     scene.marks.clone_from(&marks);
+                    scene.limit = limit;
                     if local {
                         scene.overlays.extend(&trail);
                     }

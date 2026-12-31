@@ -235,6 +235,7 @@ fn add(
         name: name(&element),
         rect,
         handle: Some(Handle::new(pid.to_string(), object.clone())),
+        borrowed: false,
     });
     s.found.insert(object, (element, window));
 }

@@ -319,6 +319,7 @@ pub fn scene(
         notifications: vec![],
         passwords: vec![],
         marks: vec![],
+        limit: None,
     };
     // Nobody works in the desktop or the taskbar: the whole screen is shown then, with only ours
     // masked. What hides from capture is left out of the picture by Windows itself.

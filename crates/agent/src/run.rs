@@ -57,18 +57,14 @@ mod progress;
 mod script;
 mod set;
 
-const UNKNOWN_FOCUS: &str = if cfg!(windows) {
-    "focused window unknown or changed since the last view: check the newest view before acting again"
-} else {
-    "focused window unknown or changed since the last view: check the newest view before acting again (on GNOME Wayland, focus comes from the Highdive extension)"
-};
+const UNKNOWN_FOCUS: &str = "focused window unknown or changed since the last view: check the newest view before acting again";
 
 /// Said with an input that changed nothing on the screen: a miss reads like a hit otherwise.
 fn unseen(changed: bool) -> &'static str {
     if changed {
         ""
     } else {
-        ", with no visible change"
+        ", with no visible change yet"
     }
 }
 
@@ -2208,6 +2204,10 @@ impl<D: Desktop> Tools<D> {
                 Some(Some(frame)) => frame,
                 // Stalled before the cap: the screen holds still.
                 None if moved.is_some() && deadline < end => return Ok(true),
+                // A window that opened or closed cannot be compared, and is a change.
+                Some(None) if self.desktop.focused_window().await != self.shown_window => {
+                    return Ok(true);
+                }
                 // No further frame: the cap, or nothing to compare with.
                 _ => break,
             };
@@ -2919,7 +2919,8 @@ impl<D: Desktop> Tools<D> {
                 if !pressed {
                     self.release_pointer().await;
                 }
-                let unseen = unseen(settled?);
+                // Between steps the wait is too short to tell.
+                let unseen = unseen(settled? || self.quiet);
                 match self.hit.take() {
                     Some(hit) => said(&format!("clicked {hit}{unseen}")),
                     None => said(&format!("clicked{unseen}")),
@@ -2971,7 +2972,7 @@ impl<D: Desktop> Tools<D> {
                     .settle(&before, &[near(from), near(to)], VerificationTime::now())
                     .await;
                 self.release_pointer().await;
-                let unseen = unseen(settled?);
+                let unseen = unseen(settled? || self.quiet);
                 said(&format!("dragged{unseen}"))
             }
             Call::TypeText {

@@ -71,6 +71,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 notifications: vec![],
                 passwords: vec![],
                 marks: vec![],
+                limit: None,
             });
         }
         pid = pid.or_else(|| pid_of(conn, pid_atom, node));

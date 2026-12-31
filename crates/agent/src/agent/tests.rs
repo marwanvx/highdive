@@ -761,6 +761,7 @@ async fn the_first_request_names_the_controls_in_its_picture() {
                 height: 20,
             },
             handle: None,
+            borrowed: false,
         }]);
         *shared.capture_error.lock().unwrap() = !seeing;
         *shared.in_focus.lock().unwrap() = Some(highdive_core::action::Element {

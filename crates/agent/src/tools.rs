@@ -487,7 +487,7 @@ fn string() -> Value {
 
 /// Left out for a live model, which gets neither.
 pub(crate) const NUMBERS: &str =
-    " Or its number from the latest elements result or drawn on the screenshot";
+    " Or its number from the latest elements result, or from the screenshot where one is drawn";
 
 fn element() -> Value {
     json!({"type": "string", "description": format!("A control's name, as listed with the view or as you expect it to be called; the step waits for it to appear.{NUMBERS}")})

@@ -726,6 +726,21 @@ async fn codex_runs_a_group_and_an_unchanged_view_is_not_sent_again() {
     assert_eq!(events(&r.desktop).len(), 3, "move, click, key");
 }
 
+/// The wait has the new picture, but a group sends only the view at its end.
+#[tokio::test]
+async fn a_group_that_ends_in_a_wait_still_shows_what_changed() {
+    let steps = json!({"steps":[
+        {"op":"click","at":{"x":100,"y":60}},
+        {"op":"wait","ms":200},
+    ]});
+    let r = run(vec![("do", steps)], 40, |_| ()).await;
+    let text = r.seen.responses[0]["contentItems"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("wait: changed"), "{text}");
+    assert!(has_image(&r.seen.responses[0]), "{text}");
+}
+
 #[test]
 fn only_encoded_pixels_are_captioned() {
     let call = |bgr: Vec<u8>| {
@@ -847,6 +862,7 @@ async fn codex_gets_the_control_names_once_with_the_first_picture() {
                 height: 20,
             },
             handle: None,
+            borrowed: false,
         }]);
         *s.in_focus.lock().unwrap() = Some(highdive_core::action::Element {
             role: "textbox".into(),

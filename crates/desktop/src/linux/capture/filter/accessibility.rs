@@ -334,6 +334,7 @@ mod fake_bus {
             notifications: vec![],
             passwords: vec![],
             marks: vec![],
+            limit: None,
             occluders: vec![],
         }
     }

@@ -335,6 +335,7 @@ fn element(role: &'static str) -> Element {
             height: 10,
         },
         handle: Some(Handle::new(APP, "/o")),
+        borrowed: false,
     }
 }
 

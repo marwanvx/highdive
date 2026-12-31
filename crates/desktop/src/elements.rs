@@ -20,6 +20,8 @@ pub struct Element {
     pub rect: Rect,
     /// Where the backend can reach the object without a pointer; none when it cannot.
     pub handle: Option<Handle>,
+    /// The name is that of a label inside, because the object has none of its own.
+    pub borrowed: bool,
 }
 
 /// The backend's private identity of one accessible object. Callers only pass it back.
@@ -251,6 +253,10 @@ impl Elements {
         if found.is_empty() && partial && !want.is_empty() {
             found = pick(&|e| has_words(&e.name.to_lowercase(), &want));
         }
+        // An app may repeat a button's name in a list, such as one of the last actions.
+        if found.iter().any(|e| !e.borrowed) {
+            found.retain(|e| !e.borrowed);
+        }
         if typing && found.iter().any(|e| TEXT.contains(&e.role)) {
             found.retain(|e| TEXT.contains(&e.role));
         }
@@ -398,6 +404,7 @@ mod tests {
                 height: 10,
             },
             handle: None,
+            borrowed: false,
         }
     }
 
@@ -444,6 +451,25 @@ mod tests {
         m.replace(vec![el("Create", 300)]);
         let id = m.named("Create", false, true).unwrap();
         assert_eq!(m.centre(id).unwrap().0, 320.);
+    }
+
+    #[test]
+    fn a_name_of_its_own_beats_one_borrowed_from_a_label() {
+        let row = |name: &str, x| Element {
+            role: "listitem",
+            borrowed: true,
+            ..el(name, x)
+        };
+        let mut m = Elements::default();
+        m.replace(vec![row("Fill", 0), el("Fill\nShortcut key: F", 50)]);
+        for (name, at) in [("Fill", 70.), ("listitem \"Fill\"", 20.)] {
+            let id = m.named(name, false, true).expect(name);
+            assert_eq!(m.centre(id).unwrap().0, at, "{name}");
+        }
+        // The whole name of a row still beats a part of a button's.
+        m.replace(vec![row("Archive", 0), el("Archive all", 50)]);
+        let id = m.named("Archive", false, true).unwrap();
+        assert_eq!(m.centre(id).unwrap().0, 20.);
     }
 
     #[test]

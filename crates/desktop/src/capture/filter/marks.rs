@@ -25,10 +25,10 @@ const FONT: [[u8; 5]; 10] = [
     [7, 5, 7, 1, 7],
 ];
 
-pub(super) fn draw(bgr: &mut [u8], width: usize, marks: &[Mark]) {
+/// `sent` is the width the model gets the frame at: labels are larger on one that is shrunk.
+pub(super) fn draw(bgr: &mut [u8], width: usize, sent: usize, marks: &[Mark]) {
     let height = bgr.len() / 3 / width;
-    // Twice as large above 1080p: such a frame is shrunk before the model sees it.
-    let scale = 2 * width.max(height).div_ceil(1920);
+    let scale = 2 * width.div_ceil(sent);
     let mut put = |x: usize, y: usize, color: [u8; 3]| {
         if x < width && y < height {
             bgr[(y * width + x) * 3..][..3].copy_from_slice(&color);

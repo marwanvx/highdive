@@ -517,6 +517,7 @@ mod tests {
                 width: 10,
                 height: 10,
             },
+            borrowed: false,
             handle: Some(Handle {
                 app: APP.into(),
                 object: "/o".into(),

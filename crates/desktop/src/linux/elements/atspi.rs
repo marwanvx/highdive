@@ -370,6 +370,7 @@ pub async fn walk(
             return;
         };
         if let Ok(name) = timeout_at(deadline, name_inside(bus, app, &path)).await {
+            e.borrowed = !name.is_empty();
             e.name = name;
         }
     }))
@@ -591,6 +592,7 @@ async fn describe(
             width,
             height,
         },
+        borrowed: false,
         handle: Some(Handle {
             app: app.to_owned(),
             object: path.to_owned(),

@@ -231,6 +231,10 @@ impl<D: Desktop> Tools<D> {
             let keys = |c: &Call| matches!(c, Call::PressKeys { .. });
             self.typing_on = keys(call) && steps.get(n).is_some_and(|(_, next)| keys(next));
             let result = self.run(id, call.clone()).await;
+            // A group sends only the view at its end: the model never gets this picture.
+            if result.image.is_some() {
+                self.watch.frame = None;
+            }
             self.quiet = false;
             self.typing_on = false;
             let failed = if result.ok { "" } else { " failed" };

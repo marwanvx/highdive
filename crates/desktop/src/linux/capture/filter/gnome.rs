@@ -784,6 +784,7 @@ fn scene(
             notifications: banners.into_iter().map(rect).collect(),
             passwords: vec![],
             marks: vec![],
+            limit: None,
             occluders,
         },
         Toplevel {
@@ -828,6 +829,7 @@ fn whole(
             notifications: banners.into_iter().map(rect).collect(),
             passwords: vec![],
             marks: vec![],
+            limit: None,
             occluders: vec![],
         },
         Toplevel {

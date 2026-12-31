@@ -459,6 +459,7 @@ fn button(name: &str, x: i32) -> Element {
             height: 20,
         },
         handle: None,
+        borrowed: false,
     }
 }
 
@@ -609,6 +610,7 @@ fn named(role: &'static str, name: &str, x: i32) -> Element {
             height: 20,
         },
         handle: None,
+        borrowed: false,
     }
 }
 
@@ -616,6 +618,7 @@ fn named(role: &'static str, name: &str, x: i32) -> Element {
 fn reachable(role: &'static str, name: &str, x: i32) -> Element {
     Element {
         handle: Some(highdive_desktop::elements::Handle::new(":1.1", "/field")),
+        borrowed: false,
         ..named(role, name, x)
     }
 }
@@ -1966,10 +1969,27 @@ fn an_element_click_goes_through_accessibility_without_touching_the_pointer() {
     *s.inert.lock().unwrap() = true;
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
     assert!(
-        r.ok && r.text == "clicked button \"Save\", with no visible change",
+        r.ok && r.text == "clicked button \"Save\", with no visible change yet",
         "{}",
         r.text
     );
+}
+
+/// Between steps nothing is watched long enough to call a click a miss.
+#[tokio::test(start_paused = true)]
+async fn only_the_last_step_of_a_group_is_said_to_have_changed_nothing() {
+    let (mut t, s) = tools(true);
+    *s.inert.lock().unwrap() = true;
+    let steps = [
+        r#"{"op":"click","at":{"x":100,"y":60}}"#,
+        r#"{"op":"click","at":{"x":200,"y":60}}"#,
+    ]
+    .map(|s| serde_json::from_str(s).unwrap());
+    run_async(&mut t, "screenshot", "{}").await;
+    let r = t.group("g", &steps).await;
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(r.text.matches("no visible change").count(), 1, "{}", r.text);
+    assert!(r.text.contains("with no visible change yet."), "{}", r.text);
 }
 
 /// A live model gets the controls without their numbers.
@@ -2202,6 +2222,7 @@ fn text_goes_through_accessibility_into_the_proven_field() {
     offer(
         &s,
         vec![Element {
+            borrowed: false,
             handle: Some(highdive_desktop::elements::Handle::new(
                 ":1.1",
                 "/elsewhere",

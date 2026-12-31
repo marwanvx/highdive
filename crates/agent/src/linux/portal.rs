@@ -535,6 +535,7 @@ impl<S: SceneSource> PortalDesktop<S> {
         let (scenes, record) = (self.scenes.clone(), seen.clone());
         let scanned = Arc::new(Mutex::new(Scanned::default()));
         let painter = self.scenes.clone();
+        let limit = self.limit;
         // The monitor of the focused window decides which stream the frame comes from; the frame
         // itself checks again that the window is still on it.
         let index = if self.outputs.len() == 1 {
@@ -571,6 +572,7 @@ impl<S: SceneSource> PortalDesktop<S> {
                         return Err(denied("changed_monitor"));
                     }
                     scene.marks = marks;
+                    scene.limit = limit;
                     *record.lock().unwrap() = Some((
                         scene.transform,
                         scene.focused,
@@ -935,6 +937,7 @@ mod tests {
             passwords: vec![],
             occluders: vec![],
             marks: vec![],
+            limit: None,
         }
     }
 
