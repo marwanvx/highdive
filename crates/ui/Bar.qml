@@ -211,7 +211,6 @@ Window {
         volume: qsTr("Changing the volume"),
         media: qsTr("Controlling the player"),
         annotate: qsTr("Showing you"),
-        script: qsTr("Running a script"),
         memory: qsTr("Updating memory")
     })
 
@@ -598,7 +597,7 @@ Window {
             } else if (state === "failed") {
                 bar.reset("Error")
                 bar.step = ""
-                said.say(text, true)
+                if (text !== "") said.say(text, true)
                 errorTimer.restart()
             } else {
                 bar.reset(state === "partial" ? "Partial" : state === "done" ? "Done" : state === "question" ? "Question" : "Idle")

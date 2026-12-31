@@ -1016,6 +1016,7 @@ impl VoiceBus {
             model: Id::new(&model),
         });
         let click_only = !matches!(from, From::User);
+        let step = matches!(from, From::Act(_));
         // Declared after the foreground lock, so it is dropped before the next task takes over.
         let speech = self.speech.as_ref().filter(|_| !click_only).map(|s| {
             s.interrupt();
@@ -1117,7 +1118,14 @@ impl VoiceBus {
                     }
                     _ => {}
                 }
-                self.show(&event);
+                match &event {
+                    // What came of a live model's step is told to the model, not to the user.
+                    TaskEvent::End(end) if step => self.show(&TaskEvent::End(Ended {
+                        text: String::new(),
+                        ..end.clone()
+                    })),
+                    event => self.show(event),
+                }
                 use crate::task::EndKind::{Asked, Done, Partial, Said};
                 let spoken = match &event {
                     TaskEvent::Answer { text } => Some(text),
@@ -2464,6 +2472,33 @@ mod tests {
             drop(queued);
             read_line(&mut second).await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn the_report_of_a_live_models_step_goes_to_the_model_and_not_to_the_bar() {
+        let events = bus();
+        let mut bar = events.tx.subscribe();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+        let act = "{\"command\":\"tool\",\"name\":\"do\",\"args\":{\"steps\":[]}}\n";
+        let mut client = connection(&events, &jobs, act).await;
+        let job = worker.recv().await.unwrap();
+        let report = "Ran 1 of 2 actions. Controls here: Open; Close.";
+        let failed = Ended {
+            kind: crate::task::EndKind::Failed,
+            text: report.into(),
+            success: false,
+        };
+        job.events.send(TaskEvent::End(failed)).unwrap();
+        let told = read_line(&mut client).await.unwrap();
+        assert!(String::from_utf8(told).unwrap().contains(report));
+        let shown = loop {
+            if let VoiceEvent::Status { state, text } = bar.recv().await.unwrap()
+                && state == "failed"
+            {
+                break text;
+            }
+        };
+        assert_eq!(shown, "");
     }
 
     #[tokio::test]

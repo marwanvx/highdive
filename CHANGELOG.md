@@ -4,6 +4,11 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- **Live models work quietly.** Gemini Live and Gemini 4 Live no longer comment on every step: what they say just before the next step is neither shown nor played.
+- The report of a failed live step, a block of commands and button names, can no longer appear on the screen.
+- The start of a live model's sentence no longer disappears when it pauses while speaking.
+- Replies are shorter and sound more like a person, and the AI is reminded less pushily to finish a task.
+
 ## [0.4.0] - 2026-12-30
 
 - **More than 200 more providers**, such as Mistral, Groq, xAI, Together AI, Fireworks, NVIDIA, Hugging Face, Ollama Cloud and Z.AI. Open **More providers** in Settings and search for yours; each shows the address your key goes to. They come from [models.dev](https://models.dev) and have not been tried with real accounts.

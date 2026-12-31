@@ -816,6 +816,38 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
 }
 
 #[tokio::test]
+async fn words_before_the_next_step_are_dropped_and_the_last_ones_are_not() {
+    let (_dir, path, _seen) = daemon();
+    let mut rig = start(Opts {
+        daemon: path,
+        ..Opts::default()
+    });
+    let step = json!({"steps":[{"op":"key","keys":["enter"]}]});
+    rig.send(Event::Ready).await;
+    rig.call("do", step.clone()).await;
+    assert!(rig.result().await.0);
+    rig.send(Event::Audio(vec![9000; 2400])).await;
+    rig.send(Event::Said("Now I will press Enter.".into()))
+        .await;
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(rig.status.lock().unwrap().last().unwrap().0, "working");
+    rig.call("do", step).await;
+    assert!(rig.result().await.0);
+    sleep(Duration::from_millis(800)).await;
+    assert_eq!(rig.speaker.0.lock().unwrap().queued, 0);
+    rig.send(Event::Audio(vec![9000; 2400])).await;
+    rig.send(Event::Said("It is sent.".into())).await;
+    sleep(Duration::from_millis(1200)).await;
+    assert_eq!(rig.speaker.0.lock().unwrap().queued, 2400);
+    let said: Vec<String> = (rig.status.lock().unwrap().iter())
+        .filter(|s| s.0 == "said")
+        .map(|s| s.1.clone())
+        .collect();
+    assert_eq!(said, ["It is sent."]);
+    rig.end().await;
+}
+
+#[tokio::test]
 async fn a_long_step_is_waited_for_and_a_second_one_needs_the_new_picture() {
     let (_dir, path, seen) = daemon();
     let mut rig = start(Opts {
@@ -1092,7 +1124,8 @@ async fn a_typed_request_goes_with_the_screen_after_the_talk_before_and_shows_it
     rig.call("elements", json!({})).await;
     assert!(rig.result().await.0);
     rig.send(Event::Said("Done.".into())).await;
-    sleep(Duration::from_millis(400)).await;
+    // Longer than a last word is kept back.
+    sleep(Duration::from_millis(1000)).await;
     assert!(
         rig.commands.try_recv().is_err(),
         "neither changes the screen"

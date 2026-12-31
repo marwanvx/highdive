@@ -78,10 +78,15 @@ const SHARP_LEAST: usize = 200_000;
 /// Nothing but zeros from the start this long (15 s at 16 kHz) is a muted or dead microphone. Some
 /// give zeros in a quiet room too, so one that was heard once is never called silent.
 const MUTE: usize = 240_000;
+/// In the middle of a request, words are kept back until the model has been silent this long, or
+/// has talked for longer than a remark on its next step: a call that comes first drops them.
+const NO_CALL: Duration = Duration::from_millis(600);
+const REMARK: Duration = Duration::from_secs(2);
 /// The model's words are shown as they come, this often at most.
 const SHOWN: Duration = Duration::from_millis(250);
-/// Words after a longer pause than this are a new reply.
-const PAUSE: Duration = Duration::from_millis(1500);
+/// Words after a longer pause than this are a new reply, as are those after a step. Google's models
+/// were seen to leave 4 s between two parts of one sentence.
+const PAUSE: Duration = Duration::from_secs(5);
 const NO_SOUND: &str = "Your microphone gives no sound. Check that it is not muted.";
 
 /// Where the model's voice goes.
@@ -159,7 +164,8 @@ pub struct Session {
 enum Note {
     /// It waits for the user's click.
     Waiting(u64),
-    Progress(String),
+    /// A step runs, so nothing is waited for any more.
+    Runs,
     /// The run, whether it succeeded, what it said and how to put that.
     Done(u64, bool, String, &'static str),
     /// A picture with its number, what it was asked for and which request it was.
@@ -205,6 +211,14 @@ struct Run {
     show: bool,
 }
 
+/// What the model said after a step, not shown or played yet.
+struct Aside {
+    since: Instant,
+    last: Instant,
+    words: String,
+    pcm: Vec<i16>,
+}
+
 struct State {
     link: Link,
     daemon: PathBuf,
@@ -216,6 +230,9 @@ struct State {
     said: String,
     replied: Instant,
     unshown: Option<Instant>,
+    aside: Option<Aside>,
+    /// Since its last call the model said more than an aside.
+    talks: bool,
     /// The connection being made is to a new session.
     anew: bool,
     /// For that, and whether the user spoke last.
@@ -259,7 +276,6 @@ struct State {
     unsaid: String,
     /// The picture after a step is on its way.
     awaits: bool,
-    told: Instant,
     active: Instant,
     spoke: Option<Instant>,
     stops: Option<u64>,
@@ -341,6 +357,8 @@ impl Session {
             said: String::new(),
             replied: now,
             unshown: None,
+            aside: None,
+            talks: false,
             anew: false,
             talk: self.talk,
             heard: false,
@@ -372,7 +390,6 @@ impl Session {
             delegation: None,
             unsaid: String::new(),
             awaits: false,
-            told: now,
             active: now,
             spoke: None,
             stops: None,
@@ -585,6 +602,7 @@ impl State {
     fn cut(&mut self) {
         record("interrupted");
         self.held = None;
+        self.aside = None;
         self.speaker.cut();
         self.speaker.hold(false);
     }
@@ -615,8 +633,11 @@ impl State {
             }
             Event::Audio(pcm) => {
                 let now = Instant::now();
-                if pcm.iter().any(|s| s.unsigned_abs() > 200) {
-                    self.owes = None;
+                let loud = pcm.iter().any(|s| s.unsigned_abs() > 200);
+                if loud {
+                    if !self.keeps_back() {
+                        self.owes = None;
+                    }
                     self.active = now;
                     self.hushed = 0;
                 } else {
@@ -633,6 +654,12 @@ impl State {
                     return;
                 }
                 self.stale = None;
+                if self.keeps_back() {
+                    if loud || self.aside.is_some() {
+                        self.aside().pcm.extend(pcm);
+                    }
+                    return;
+                }
                 // Queued, endless silence would be "speaking" for ever.
                 if self.aloud && self.hushed <= second {
                     self.speaker.play(&pcm, self.link.output_rate);
@@ -659,18 +686,22 @@ impl State {
                 }
             }
             Event::Said(words) => {
-                self.owes = None;
                 self.active = Instant::now();
                 self.utterance.clear();
                 self.remember(false, &words);
-                if self.replied.elapsed() >= PAUSE && !self.speaker.playing() {
-                    self.said.clear();
+                if self.keeps_back() {
+                    self.aside().words.push_str(&words);
+                    return;
                 }
-                self.said.push_str(&words);
-                self.replied = self.active;
-                self.unshown.get_or_insert(self.active);
+                self.owes = None;
+                self.reply_shown(&words);
             }
-            Event::Call(call) => self.call(call),
+            Event::Call(call) => {
+                self.aside = None;
+                self.talks = false;
+                self.said.clear();
+                self.call(call);
+            }
             Event::Delegated(id) => {
                 record("delegated");
                 self.delegation = Some((id, Instant::now() + SETTLE));
@@ -704,6 +735,48 @@ impl State {
                 );
             }
         }
+    }
+
+    /// Whether what the model says now may only be a remark on its next step.
+    fn keeps_back(&self) -> bool {
+        self.aside.is_some()
+            || (self.acted && !self.talks && self.link.calls_tools && !self.unbroken)
+    }
+
+    fn aside(&mut self) -> &mut Aside {
+        let now = Instant::now();
+        let aside = self.aside.get_or_insert_with(|| Aside {
+            since: now,
+            last: now,
+            words: String::new(),
+            pcm: Vec::new(),
+        });
+        aside.last = now;
+        aside
+    }
+
+    /// No call followed: it was meant for the user.
+    fn speak_up(&mut self) {
+        let Some(aside) = self.aside.take() else {
+            return;
+        };
+        self.talks = true;
+        self.owes = None;
+        if self.aloud && !aside.pcm.is_empty() {
+            self.speaker.play(&aside.pcm, self.link.output_rate);
+        }
+        if !aside.words.is_empty() {
+            self.reply_shown(&aside.words);
+        }
+    }
+
+    fn reply_shown(&mut self, words: &str) {
+        if self.replied.elapsed() >= PAUSE && !self.speaker.playing() {
+            self.said.clear();
+        }
+        self.said.push_str(words);
+        self.replied = Instant::now();
+        self.unshown.get_or_insert(self.replied);
     }
 
     fn remember(&mut self, user: bool, words: &str) {
@@ -785,7 +858,8 @@ impl State {
             return self.queue.push_back(call);
         }
         self.active = Instant::now();
-        self.owes = None;
+        // After a look it goes on.
+        self.owes = (call.name == "look").then(Instant::now);
         match call.name.as_str() {
             // Aimed on the picture before the one that is on its way.
             "do" if self.awaits && aimed(&call.args["steps"]) => {
@@ -895,8 +969,8 @@ impl State {
                 TaskEvent::Approve { .. } => {
                     let _ = notes.send(Note::Waiting(id));
                 }
-                TaskEvent::Call { text } => {
-                    let _ = notes.send(Note::Progress(text.clone()));
+                TaskEvent::Call { .. } => {
+                    let _ = notes.send(Note::Runs);
                 }
                 TaskEvent::Result { text, .. } => lines.push(text.clone()),
                 _ => {}
@@ -933,13 +1007,7 @@ impl State {
                     "Waiting for the user's click in the Highdive bar. It is not done yet.";
                 self.defer(id, ASK, true);
             }
-            Note::Progress(text) => {
-                self.waiting = false;
-                if self.link.takes_news && self.told.elapsed() >= Duration::from_secs(5) {
-                    self.told = Instant::now();
-                    self.news(format!("Running: {text}"), false, None);
-                }
-            }
+            Note::Runs => self.waiting = false,
             Note::Done(id, ok, text, how) => self.done(id, ok, text, how),
             Note::Picture(picture, want, ticket) => self.pictured(picture, want, ticket),
             Note::Stops(stops) => {
@@ -1061,7 +1129,7 @@ impl State {
                 let words = match (&picture, ok) {
                     (None, _) => "No picture of the screen could be taken.",
                     (_, true) => {
-                        "The screen after that step. Check on it that it worked. If something of the request is left, do the next step now without a word. If nothing is, say so in a few words."
+                        "The screen after that step. Check on it that it worked. If something of the request is left, do the next step now, without a word."
                     }
                     (_, false) => "The screen now, after that step failed.",
                 };
@@ -1195,6 +1263,10 @@ impl State {
                 self.start(Asker::News(Some(id)), Work::Task(request), PATIENCE);
             }
         }
+        if (self.aside.as_ref()).is_some_and(|a| now - a.last >= NO_CALL || now - a.since >= REMARK)
+        {
+            self.speak_up();
+        }
         let late: Vec<u64> = (self.runs.iter())
             .filter(|r| matches!(r.asker, Asker::Call(_)) && !r.show && now >= r.patience)
             .map(|r| r.id)
@@ -1202,7 +1274,7 @@ impl State {
         for id in late {
             self.defer(
                 id,
-                "Still running, not done yet. Highdive shows the result in the bar.",
+                "Still running, not done yet. The result follows.",
                 false,
             );
         }
