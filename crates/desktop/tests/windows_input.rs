@@ -1174,6 +1174,10 @@ async fn measure(
             );
             if let Some(edit) = app.edit {
                 differs(&typed, content(edit).as_deref());
+            } else {
+                // Edge's title says how many characters came, so late and lost can be told apart.
+                let now = Win32::connect().unwrap().identity(app.window);
+                println!("its title now: {:?}", now.map(|w| w.title));
             }
         }
     }
