@@ -27,6 +27,8 @@ Window {
     property rect drawing: Qt.rect(0, 0, 0, 0)
     // Where the user put it, as "x y" in thousandths of the work area; empty lets it choose.
     property string spot: ""
+    // () => the pointer's place on the screens.
+    property var pointer
     signal moved(string spot)
     signal resized(int size)
 
@@ -248,8 +250,10 @@ Window {
         function follow(mouse) {
             if (!drags && Math.hypot(mouse.x - fromX, mouse.y - fromY) < 5) return
             drags = true
-            reply.x += Math.round(mouse.x - fromX)
-            reply.y += Math.round(mouse.y - fromY)
+            // Not x plus the offset: moves queued before the window has moved would each add it again.
+            const at = reply.pointer()
+            reply.x = Math.round(at.x - fromX)
+            reply.y = Math.round(at.y - fromY)
         }
         onPressed: mouse => { fromX = mouse.x; fromY = mouse.y; drags = false }
         onPositionChanged: mouse => { if (pressed) follow(mouse) }

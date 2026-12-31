@@ -6,6 +6,13 @@ mod ffi {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qpoint.h");
+        type QPoint = cxx_qt_lib::QPoint;
+        include!("QtGui/QCursor");
+        type QCursor;
+        /// Asks the window system where the pointer is now, in the units windows are placed in.
+        #[Self = "QCursor"]
+        fn pos() -> QPoint;
     }
 
     extern "RustQt" {
@@ -25,6 +32,11 @@ mod ffi {
         /// Start or end the listener, which waits for the talk key with the microphone closed.
         #[qinvokable]
         fn listen(self: &Status, enabled: bool) -> bool;
+        /// Where the pointer is on the screens: what a dragged window follows. Its own idea of its place lags while
+        /// the window system has yet to move it, so nothing may be added to that.
+        #[qinvokable]
+        fn pointer(self: &Status) -> QPoint;
+
         /// The mic button, told to the running listener.
         #[qinvokable]
         fn microphone(self: &Status, enabled: bool) -> bool;
@@ -403,6 +415,10 @@ impl ffi::Status {
             *slot = helper(&["listen", "--bar"]);
         }
         slot.is_some()
+    }
+
+    fn pointer(&self) -> ffi::QPoint {
+        ffi::QCursor::pos()
     }
 
     fn microphone(&self, enabled: bool) -> bool {

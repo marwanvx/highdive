@@ -10,6 +10,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Replies are shorter and sound more like a person, and the AI is reminded less pushily to finish a task.
 - On Linux, rows in side lists and on web pages can now be clicked by their text. Before, asking for "Archive" could press a button such as "Archive all" instead.
 - A request you type to Gemini Live or Gemini 4 Live now goes with the names of the window's buttons, so icon buttons are hit more surely.
+- A dragged reply or bar no longer runs past the pointer on a busy PC.
 - On 4K and wide screens, Codex and OpenAI models no longer click beside things on the right.
 
 ## [0.4.0] - 2026-12-30

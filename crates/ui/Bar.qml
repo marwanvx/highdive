@@ -84,8 +84,10 @@ Window {
     // At an edge it moves in as it grows. The space for a hint is always kept, or the bar would jump under the pointer.
     x: Math.round(Math.max(work.x + pill.room.width / 2, Math.min(work.x + work.width - pill.room.width / 2, middle.x)) - pill.width / 2)
     y: Math.round(Math.max(work.y, Math.min(work.y + work.height - Math.max(pill.room.height, (pill.brim + pill.tall + 36) * textScale), middle.y - core)))
-    function drag(dx, dy) {
-        grip = Qt.point(x + pill.width / 2 + dx, y + core + dy)
+    // Where in the window it was taken hold of. Not x plus the way moved: the window may not be there yet.
+    function drag(heldX, heldY) {
+        const at = daemon.pointer()
+        grip = Qt.point(at.x - heldX + pill.width / 2, at.y - heldY + core)
         dragged = true
         follow(grip.x, grip.y)
     }
@@ -318,7 +320,7 @@ Window {
             }
             bar.microphone(start)
         }
-        onDragged: (dx, dy) => bar.drag(dx, dy)
+        onDragged: (x, y) => bar.drag(x, y)
         onDropped: bar.drop()
         // The second half of a double-click is not a wish to close it.
         onType: if (!bar.typing) bar.typing = true
@@ -401,6 +403,7 @@ Window {
 
     Reply {
         id: said
+        pointer: () => daemon.pointer()
         onReady: daemon.settle(title, 0, 0, 0, 0)
         transientParent: null
         unit: bar.textScale

@@ -700,6 +700,99 @@ fn drag(c: &RustConnection, root: Window, from: (i16, i16), to: (i16, i16)) {
     pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
 }
 
+/// A drag that is over before the bar has caught up, as on a slow PC. A stopped bar sees it all at once, the
+/// moves squeezed into one; a running one gets a burst of moves faster than its window follows.
+fn drag_late(
+    c: &RustConnection,
+    root: Window,
+    stopped: Option<u32>,
+    from: (i16, i16),
+    to: (i16, i16),
+) {
+    let pointer = |kind, detail, x, y| {
+        c.xtest_fake_input(kind, detail, 0, root, x, y, 0).unwrap();
+        c.flush().unwrap();
+    };
+    let signal = |how: &str| {
+        if let Some(bar) = stopped {
+            let status = Command::new("kill").args([how, &bar.to_string()]).status();
+            assert!(status.unwrap().success());
+        }
+    };
+    // The pointer comes to rest on the window first: entering it is no part of the drag.
+    pointer(MOTION_NOTIFY_EVENT, 0, from.0, from.1);
+    pause(300);
+    signal("-STOP");
+    pointer(BUTTON_PRESS_EVENT, 1, 0, 0);
+    // A press the bar has not seen yet when the moves come is one more thing it is late for, not the test.
+    pause(50);
+    for i in 1..=50 {
+        let part = |a: i16, b: i16| (i32::from(a) + i32::from(b - a) * i / 50) as i16;
+        pointer(
+            MOTION_NOTIFY_EVENT,
+            0,
+            part(from.0, to.0),
+            part(from.1, to.1),
+        );
+    }
+    pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    signal("-CONT");
+    pause(900);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_reply_dragged_while_it_is_busy_ends_at_the_pointer() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "Moved".into(),
+    });
+    let reply = until("the reply", || window(&c, root, "Highdive reply"));
+    pause(300);
+    let middle = || {
+        let g = geometry(&c, reply);
+        (g.0 + g.2 as i16 / 2, g.1 + g.3 as i16 / 2)
+    };
+    for (stopped, to) in [(Some(ui.child.id()), (300, 500)), (None, (600, 300))] {
+        drag_late(&c, root, stopped, middle(), to);
+        let at = middle();
+        assert!(
+            (at.0 - to.0).abs() < 8 && (at.1 - to.1).abs() < 8,
+            "stopped {}: {at:?}, not {to:?}",
+            stopped.is_some()
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_bar_dragged_while_it_is_busy_ends_at_the_pointer() {
+    let ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    // By the middle: with the pointer on it the bar is wider.
+    let place = || {
+        let g = geometry(&c, bar);
+        (g.0 + g.2 as i16 / 2, g.1)
+    };
+    for (stopped, by) in [(Some(ui.child.id()), (-150, 250)), (None, (250, 100))] {
+        let start = place();
+        let g = geometry(&c, bar);
+        let grab = (g.0 + 80, g.1 + 32);
+        drag_late(&c, root, stopped, grab, (grab.0 + by.0, grab.1 + by.1));
+        let end = place();
+        let off = (end.0 - start.0 - by.0, end.1 - start.1 - by.1);
+        assert!(
+            off.0.abs() < 8 && off.1.abs() < 8,
+            "stopped {}: off by {off:?}",
+            stopped.is_some()
+        );
+    }
+}
+
 fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
     press(c, root, x, y, 1);
 }

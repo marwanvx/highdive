@@ -39,8 +39,8 @@ Item {
     property real level: 0
     property real maxWidth: 800
     signal microphone
-    // By how much the pointer has moved the bar since the last time.
-    signal dragged(real dx, real dy)
+    // The bar is being dragged: the point of its window where the pointer took hold.
+    signal dragged(real heldX, real heldY)
     signal dropped
     signal stop
     signal type
@@ -386,9 +386,10 @@ Item {
             DragHandler {
                 target: null
                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                onActiveChanged: if (!active) pill.dropped()
-                onCentroidChanged: if (active && centroid.pressedButtons !== Qt.NoButton)
-                    pill.dragged(centroid.scenePosition.x - centroid.scenePressPosition.x, centroid.scenePosition.y - centroid.scenePressPosition.y)
+                // Told on starting too: a busy bar may see only one move.
+                function move() { pill.dragged(centroid.scenePressPosition.x, centroid.scenePressPosition.y) }
+                onActiveChanged: active ? move() : pill.dropped()
+                onCentroidChanged: if (active && centroid.pressedButtons !== Qt.NoButton) move()
             }
             MouseArea {
                 anchors.fill: parent
