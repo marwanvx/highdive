@@ -8,7 +8,11 @@ A new install shows the Highdive logo for a moment, then opens a short setup gui
 
 ## The bar
 
-The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. The buttons appear when the pointer is on the bar. While Highdive is busy, a round Stop button stands beside it and Settings is hidden.
+The bar is a small drop of water with two eyes over a black pill, on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. The drop shows what Highdive is doing by its colour, face and movement, and the pill says it in words. When there is nothing to say, only the drop is there.
+
+Point at it to see the buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking the drop also opens the text box. While Highdive is busy, a round Stop button stands beside the words and Settings is hidden.
+
+The drop also reacts to you: it looks at the pointer, swings when you carry it, gets dizzy if you shake it, giggles if you poke it several times and dozes off after two quiet minutes. With animations turned off in your desktop, only its face changes.
 
 While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows a few playful words, such as "Diving in…", when there is nothing to tell. That and the reply may be the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
 
@@ -16,7 +20,7 @@ Replies are written on the screen under the bar and leave after a few seconds. T
 
 While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. You can click through it. There is only one real mouse pointer, so Highdive moves yours to each place it clicks and leaves it there. You can move it between steps.
 
-- Drag the bar to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
+- Drag the drop or the pill to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
 - Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.
 - Roll the wheel over it to change the text size.
 - Click it to send it away.

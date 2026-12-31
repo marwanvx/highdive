@@ -63,11 +63,12 @@ mod ffi {
         #[qinvokable]
         fn shown(self: &Status, how: &QString);
 
-        /// Tell the X server which part of our window `title` is in use: only that takes clicks and is hidden from
-        /// the agent (`X11::own_windows`); a width of 0 leaves the whole window. What a resize uncovers is
-        /// transparent from then on, not black.
+        /// Tell the window system which parts of our window `title` are in use: only those take clicks and are
+        /// hidden from the agent (`X11::own_windows`, the box around them). `parts` holds x, y, width and height
+        /// of each, in pixels; none leaves the whole window. What a resize uncovers is transparent from then
+        /// on, not black.
         #[qinvokable]
-        fn settle(self: &Status, title: &QString, x: i32, y: i32, width: i32, height: i32);
+        fn settle(self: &Status, title: &QString, parts: &QString);
 
         /// Windows: ask for the work area of the monitor at this screen origin, answered by `workArea`.
         #[qinvokable]
@@ -285,7 +286,7 @@ fn own_window(
 
 /// See `Status::settle`.
 #[cfg(target_os = "linux")]
-fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
+fn settle(title: &str, areas: &[x11rb::protocol::xproto::Rectangle]) -> Option<()> {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::{
         shape::{ConnectionExt as _, SK, SO},
@@ -295,7 +296,7 @@ fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
     let window = own_window(&conn, conn.setup().roots[screen].root, title)?;
     let clear = ChangeWindowAttributesAux::new().background_pixel(0);
     conn.change_window_attributes(window, &clear).ok()?;
-    if area.width > 0 {
+    if !areas.is_empty() {
         let name = format!("_NET_WM_CM_S{screen}");
         let compositor = conn
             .intern_atom(false, name.as_bytes())
@@ -314,7 +315,7 @@ fn settle(title: &str, area: x11rb::protocol::xproto::Rectangle) -> Option<()> {
             &[SK::INPUT]
         };
         for &kind in kinds {
-            conn.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, window, 0, 0, &[area])
+            conn.shape_rectangles(SO::SET, kind, ClipOrdering::UNSORTED, window, 0, 0, areas)
                 .ok()?;
         }
     }
@@ -347,21 +348,33 @@ fn show_appearance(gui: &cxx_qt::CxxQtThread<ffi::Status>) {
     });
 }
 
+/// The numbers of `Status::settle`, four to a part.
+fn parts(numbers: &str) -> Vec<[i32; 4]> {
+    let numbers: Vec<i32> = numbers
+        .split_whitespace()
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    numbers.as_chunks().0.to_vec()
+}
+
 impl ffi::Status {
     #[cfg(windows)]
-    fn settle(&self, title: &ffi::QString, x: i32, y: i32, width: i32, height: i32) {
-        crate::windows::settle(&title.to_string(), x, y, width, height);
+    fn settle(&self, title: &ffi::QString, areas: &ffi::QString) {
+        crate::windows::settle(&title.to_string(), &parts(&areas.to_string()));
     }
 
     #[cfg(target_os = "linux")]
-    fn settle(&self, title: &ffi::QString, x: i32, y: i32, width: i32, height: i32) {
-        let area = x11rb::protocol::xproto::Rectangle {
-            x: x as i16,
-            y: y as i16,
-            width: width as u16,
-            height: height as u16,
-        };
-        settle(&title.to_string(), area);
+    fn settle(&self, title: &ffi::QString, areas: &ffi::QString) {
+        let areas: Vec<_> = parts(&areas.to_string())
+            .into_iter()
+            .map(|[x, y, width, height]| x11rb::protocol::xproto::Rectangle {
+                x: x as i16,
+                y: y as i16,
+                width: width as u16,
+                height: height as u16,
+            })
+            .collect();
+        settle(&title.to_string(), &areas);
     }
 
     #[cfg_attr(not(windows), allow(unused_variables, unused_mut))]
