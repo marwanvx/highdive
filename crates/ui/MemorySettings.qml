@@ -123,7 +123,7 @@ Column {
                     visible: memory.open
                     width: parent.width
                     label: qsTr("Memory text")
-                    invalid: Array.from(text).length > root.maxChars
+                    invalid: text.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "x").length > root.maxChars
                     onVisibleChanged: if (visible) { text = root.draft; focusText() }
                     Component.onCompleted: if (visible) text = root.draft
                     onTextChanged: if (visible) root.draft = text

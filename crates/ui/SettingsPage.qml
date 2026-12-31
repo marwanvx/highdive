@@ -13,7 +13,9 @@ Window {
     // Windows: how far down the screen the window's own area starts, at least, so that its title bar clears the
     // Highdive bar. It gets no higher than what is left below that.
     property int clearOfBar: 0
-    readonly property int tallest: Qt.platform.os === "windows" ? Screen.desktopAvailableHeight - Math.max(100, clearOfBar + 12) : Screen.height - 100
+    // The available height is that of all the screens together.
+    readonly property int high: Qt.platform.os === "windows" ? Math.min(Screen.height, Screen.desktopAvailableHeight) : Screen.height
+    readonly property int tallest: high - (Qt.platform.os === "windows" ? Math.max(100, clearOfBar + 12) : 100)
     height: Math.min(tallest, Math.round(640 * textScale))
     minimumWidth: 400
     // Windows keeps a window at least this high even when the screen is lower.
@@ -362,8 +364,6 @@ Window {
         if (afresh) { view = section || ""; aiFrom = modelFrom = providersFrom = ""; openers = ({}); start.forceActiveFocus(); scroller.contentY = 0 }
         // In the middle, where the logo was: Windows and GNOME would leave a new window in a corner or at a side.
         if (!visible) {
-            // On X11 the available height is that of all the screens together.
-            const high = Qt.platform.os === "windows" ? Screen.desktopAvailableHeight : Screen.height
             x = Screen.virtualX + Math.round((Screen.width - width) / 2)
             y = Screen.virtualY + Math.max(Math.round((high - height) / 2), clearOfBar)
         }

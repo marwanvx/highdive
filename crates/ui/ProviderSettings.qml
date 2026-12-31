@@ -321,7 +321,8 @@ Column {
                 width: Math.min(implicitWidth, thinking.width - 32)
                 label: qsTr("Thinking")
                 // As the request does: the next level up, or the highest.
-                value: root.levels.includes(root.cfg.thinking) ? root.cfg.thinking : root.levels[root.levels.length - 1] ?? ""
+                readonly property var order: ["low", "medium", "high"]
+                value: root.levels.find(id => order.indexOf(id) >= order.indexOf(root.cfg.thinking)) ?? root.levels[root.levels.length - 1] ?? ""
                 options: root.levels.map(id => ({ id: id, label: ({ low: qsTr("Low"), medium: qsTr("Medium"), high: qsTr("High") })[id] }))
                 onPicked: id => root.controller.apply({ thinking: id })
             }

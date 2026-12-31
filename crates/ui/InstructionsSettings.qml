@@ -10,7 +10,7 @@ Column {
     visible: controller.view === "instructions"
 
     readonly property string saved: controller.config.custom_instructions
-    readonly property int length: Array.from(editor.text).length
+    readonly property int length: editor.text.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "x").length
     readonly property int over: length - controller.maxInstructions
     readonly property bool changed: editor.text !== saved
     property bool confirming: false

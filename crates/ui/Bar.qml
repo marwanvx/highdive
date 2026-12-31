@@ -53,10 +53,12 @@ Window {
     property rect published: Qt.rect(0, 0, 0, 0)
     readonly property rect work: {
         if (published.width <= 0) return full
-        const x0 = Math.max(full.x, published.x), y0 = Math.max(full.y, published.y)
-        const x1 = Math.min(full.x + full.width, published.x + published.width)
-        const y1 = Math.min(full.y + full.height, published.y + published.height)
-        return x1 > x0 && y1 > y0 ? Qt.rect(x0, y0, x1 - x0, y1 - y0) : full
+        // X11 speaks in the screen's own pixels: Qt keeps the monitor's corner there and scales from it.
+        const f = windows || !monitor ? 1 : monitor.devicePixelRatio
+        const x0 = Math.max(0, (published.x - full.x) / f), y0 = Math.max(0, (published.y - full.y) / f)
+        const x1 = Math.min(full.width, (published.x + published.width - full.x) / f)
+        const y1 = Math.min(full.height, (published.y + published.height - full.y) / f)
+        return x1 > x0 && y1 > y0 ? Qt.rect(full.x + x0, full.y + y0, x1 - x0, y1 - y0) : full
     }
     // Some sessions report no work area: then assume the usual GNOME panel rather than sit on it.
     // Windows always says, and has no top panel by default.
@@ -506,8 +508,7 @@ Window {
             said.spot = place
         }
         onWorkArea: function(x, y, width, height) {
-            bar.published = Qt.rect(x, y, width, height)
-        }
+            bar.published = Qt.rect(x, y, width, height)        }
         onAppearance: function(scale, contrast, animations) {
             bar.textScale = scale
             bar.highContrast = contrast
@@ -517,7 +518,10 @@ Window {
         }
         onAnnotate: function(json, seconds) {
             const shapes = JSON.parse(json)
-            if (shapes.length > 0) bar.follow(shapes[0].x, shapes[0].y)
+            if (shapes.length > 0) {
+                const at = marks.toScreen(shapes[0].x, shapes[0].y)
+                bar.follow(at.x, at.y)
+            }
             marks.show(json, seconds)
         }
         onApproval: function(id, text) {

@@ -215,7 +215,7 @@ Window {
                         readonly property int place: line.modelData.from + index
                         readonly property bool on: place < reply.spoken
                         readonly property bool glued: modelData.endsWith("\u2060")
-                        width: Math.min(body.width, t.implicitWidth + (glued || place === reply.said.length - 1 ? 0 : Math.max(5, reply.letter * 0.25)))
+                        width: Math.min(body.width, t.implicitWidth + (glued || place === reply.said.length - 1 ? 0 : reply.letter * 0.25))
                         height: Math.max(one.contentHeight / one.lineCount, t.y + t.contentHeight)
                         Text {
                             id: t

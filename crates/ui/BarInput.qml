@@ -68,17 +68,19 @@ Window {
 
     // What does not fit is cut where it was put in, before the cursor, so that nothing older is lost.
     function fit() {
-        let over = field.length - longest
+        const text = field.text
+        // Characters, as the daemon counts them: an emoji is two of the field's (and of Qt's Array.from).
+        const pair = at => /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(at, at + 2))
+        let over = text.replace(/[\ud800-\udbff][\udc00-\udfff]/g, "x").length - longest
         if (over <= 0) {
-            if (field.length < longest) cut = false
+            if (over < 0) cut = false
             return
         }
-        const end = Math.max(over, field.cursorPosition)
-        // Not half of an emoji.
-        const first = field.text.charCodeAt(end - over)
-        if (first >= 0xdc00 && first <= 0xdfff) over++
+        let from = field.cursorPosition, end = from
+        for (; over > 0 && from > 0; over--) from -= from > 1 && pair(from - 2) ? 2 : 1
+        for (; over > 0; over--) end += pair(end) ? 2 : 1
         cut = true
-        field.remove(end - over, end)
+        field.remove(from, end)
     }
 
     Rectangle {

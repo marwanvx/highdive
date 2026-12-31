@@ -153,8 +153,8 @@ Item {
     readonly property real before: 13 + (barred ? 27 : 0)
     readonly property real after: (offered ? carry.width + 9 : 0) + (busy ? 38 : 13)
     readonly property bool seeing: phase === "Live" && liveScreen
-    // The widest the words may be: to the screen's edge when the right end is pinned.
-    readonly property real wordsMost: Math.max(40, Math.min(working ? 400 : most, (pin < 0 ? most : Math.min(most, pin + leftRoom))) - before - after)
+    // The widest the words may be: to the edge of the screen or of this window when the right end is pinned.
+    readonly property real wordsMost: Math.max(40, Math.min(working ? 400 : most, pin < 0 ? most : pin + Math.min(leftRoom, most / 2)) - before - after)
     readonly property real wordsWidth: Math.min(wordsMost, Math.ceil(Math.max(measure.implicitWidth, seeing ? sees.implicitWidth : 0)) + 1)
     readonly property real rowWidth: before + wordsWidth + after
     readonly property real toolsWidth: tools.length * 30 + 8
