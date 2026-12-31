@@ -63,7 +63,7 @@ fn selectable() -> Operability {
 }
 
 #[test]
-fn replace_sets_the_whole_content_in_one_step() {
+fn replace_takes_the_keyboard_to_the_field_and_sets_the_whole_content() {
     let field = vec![reachable("textbox", "Name", 100)];
     let (mut t, s) = offering(false, replaceable(), field);
     *s.field.lock().unwrap() = Some("old".into());
@@ -71,7 +71,19 @@ fn replace_sets_the_whole_content_in_one_step() {
     let r = run(&mut t, "type_text", REPLACE);
     assert!(r.ok && r.text.contains(r#"it reads "new""#), "{}", r.text);
     assert_eq!(sets(&s), [ElementOp::Replace(text("new"))]);
-    assert!(sent(&s).is_empty() && operated(&s).is_empty());
+    // The Enter that follows must reach this field, not the control that had the keyboard.
+    assert_eq!(operated(&s), [InputEvent::Click(Button::Left)]);
+    assert!(sent(&s).is_empty());
+
+    // The app does not take the keyboard there when asked to: a real click does it.
+    let (mut t, s) = offering(
+        false,
+        replaceable(),
+        vec![reachable("textbox", "Name", 100)],
+    );
+    assert!(run(&mut t, "type_text", REPLACE).ok);
+    assert_eq!(sets(&s), [ElementOp::Replace(text("new"))]);
+    assert_eq!(sent(&s), [InputEvent::Click(Button::Left)]);
 }
 
 #[test]
@@ -98,7 +110,9 @@ fn a_result_that_reads_back_differently_is_reported_and_never_tried_again() {
             r.text
         );
         assert_eq!(sets(&s).len(), 1, "{name}");
-        assert!(sent(&s).is_empty() && operated(&s).is_empty(), "{name}");
+        let typed = |e: &InputEvent| matches!(e, InputEvent::Text(_));
+        assert!(!sent(&s).iter().any(typed), "{name}");
+        assert!(!operated(&s).iter().any(typed), "{name}");
     }
 }
 
@@ -256,7 +270,8 @@ fn replacing_a_hidden_field_asks_before_anything_is_set() {
     *s.context.lock().unwrap() = context("password text", "Secret");
     let r = run(&mut t, "type_text", REPLACE);
     assert!(!r.ok && r.text.contains("did not approve"), "{}", r.text);
-    assert!(sets(&s).is_empty() && sent(&s).is_empty());
+    let typed = |e: &InputEvent| matches!(e, InputEvent::Text(_));
+    assert!(sets(&s).is_empty() && !sent(&s).iter().any(typed));
 }
 
 #[test]
@@ -400,7 +415,7 @@ async fn only_a_step_that_may_use_the_keyboard_or_pointer_waits_for_a_late_dialo
             serde_json::from_str(&format!("[{set},{second}]")).unwrap();
         let r = t.group("1", &steps).await;
         assert_eq!(r.ok, sent_directly, "{}", r.text);
-        assert!(sent(&s).is_empty() && operated(&s).is_empty(), "{}", r.text);
+        assert!(sent(&s).is_empty(), "{}", r.text);
     }
 }
 

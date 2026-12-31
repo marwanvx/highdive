@@ -99,7 +99,7 @@ The listener may send only `heard`, `speecherror`, `retry`, `talktimedout`, `pus
 
 [chats.rs](../../crates/core/src/chats.rs) writes [what was asked, said and done](../PRIVACY.md#saved-chats) on a thread of its own, so no task waits for the disk; a full queue or a failed write loses lines. It is on only in the `highdive` program. Nothing reads the files back.
 
-- The worker writes requests, questions and ends ([serve.rs](../../crates/agent/src/serve.rs)), the model's text, and each call and result ([run/chat.rs](../../crates/agent/src/run/chat.rs)); the supervisor writes corrections.
+- The worker writes requests, questions and ends ([serve.rs](../../crates/agent/src/serve.rs)), the model's text, and each call and result ([run/chat.rs](../../crates/agent/src/run/chat.rs)), the steps of each `do`, and what the model was then sent: the size of the picture, whether it was new, and the words added with it. The supervisor writes corrections.
 - A live model's words come from the listener as `words` events, in pieces, and the daemon joins them.
 - Typed text is kept only when the accessibility layer reported the field of every input of the call just before it was sent, and none was a password field. A Tab hides it, and after a line break the field with the keyboard is checked too.
 - A new file starts with a new conversation of the worker, after two quiet hours, and at 5 MB.

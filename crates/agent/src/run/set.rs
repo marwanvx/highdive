@@ -5,11 +5,7 @@ use super::*;
 /// How much of an element's own text a result quotes.
 const SHOWN: usize = 200;
 
-pub(super) enum Replaced {
-    Done(String),
-    /// Nothing was sent: focus the element, select all of it and type.
-    TypeOver(Reach),
-}
+pub(super) const UNSELECTABLE: &str = "nothing typed: this element's whole content cannot be selected for replacing. Select it yourself and type without replace.";
 
 fn quoted(value: &str) -> String {
     format!("{:?}", value.chars().take(SHOWN).collect::<String>())
@@ -59,53 +55,42 @@ impl<D: Desktop> Tools<D> {
         }
     }
 
+    /// The element has the keyboard already. None: its content is selected, to be typed over.
     pub(super) async fn replace(
         &mut self,
-        element: &str,
+        reach: &Reach,
         text: &str,
         sensitive: bool,
-    ) -> Result<Replaced, String> {
-        let reach = self.reach(element, true).await?;
+    ) -> Result<Option<String>, String> {
         // Setting reads the value back into the result, so private text is typed instead.
         if reach.how.replace && !sensitive {
             let text = Text {
                 text: text.into(),
                 sensitive,
             };
-            match self.operate_value(&reach, ElementOp::Replace(text)).await? {
+            match self.operate_value(reach, ElementOp::Replace(text)).await? {
                 Outcome::Confirmed(now) => {
-                    return Ok(Replaced::Done(format!(
+                    return Ok(Some(format!(
                         "content replaced (not a save confirmation){}",
                         reads(now)
                     )));
                 }
                 // A text that reads differently is a fact, not a failure: apps reformat input.
                 Outcome::Unknown(now) => {
-                    return Ok(Replaced::Done(format!(
-                        "content sent (not retried){}",
-                        reads(now)
-                    )));
+                    return Ok(Some(format!("content sent (not retried){}", reads(now))));
                 }
                 Outcome::NotSent(_) => {}
             }
         }
-        if !reach.how.select_text {
-            return Err("nothing typed: this element's whole content cannot be selected for replacing. Select it yourself and type without replace.".into());
-        }
-        if self.moved_late().await {
-            return Err(
-                "nothing typed: an earlier step changed the view. Look before typing.".into(),
-            );
-        }
-        Ok(Replaced::TypeOver(reach))
+        self.select_all(reach, sensitive).await?;
+        Ok(None)
     }
 
     /// Select everything in the focused element, or refuse to type: never over an unknown selection.
-    pub(super) async fn select_all(
-        &mut self,
-        reach: &Reach,
-        sensitive: bool,
-    ) -> Result<(), String> {
+    async fn select_all(&mut self, reach: &Reach, sensitive: bool) -> Result<(), String> {
+        if !reach.how.select_text {
+            return Err(UNSELECTABLE.into());
+        }
         let outcome = self.operate_value(reach, ElementOp::SelectText).await?;
         if !matches!(outcome, Outcome::Confirmed(_)) {
             return Err("nothing typed: selecting the whole content could not be confirmed. Look, select it yourself and type without replace.".into());

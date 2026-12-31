@@ -194,6 +194,8 @@ impl<D: Desktop> Tools<D> {
             })
             .collect();
         let total = steps.len();
+        let ops: Vec<_> = steps.iter().map(|(label, _)| label.as_str()).collect();
+        self.log(GROUP, serde_json::json!({"steps": ops}));
         let mut footing = Footing::default();
         // A note touches nothing: the steps around it behave as if it were not there.
         let note = |c: &Call| matches!(c, Call::Note { .. });
@@ -227,16 +229,14 @@ impl<D: Desktop> Tools<D> {
             let last = n == within;
             let handoff = call.policy() == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
-            self.quiet = !last;
             let keys = |c: &Call| matches!(c, Call::PressKeys { .. });
-            self.typing_on = keys(call) && steps.get(n).is_some_and(|(_, next)| keys(next));
-            let result = self.run(id, call.clone()).await;
-            // A group sends only the view at its end: the model never gets this picture.
-            if result.image.is_some() {
-                self.watch.frame = None;
+            let pace = self.pace;
+            if !last {
+                let typing = keys(call) && steps.get(n).is_some_and(|(_, next)| keys(next));
+                self.pace = if typing { Pace::Keys } else { Pace::Step };
             }
-            self.quiet = false;
-            self.typing_on = false;
+            let result = self.run(id, call.clone()).await;
+            self.pace = pace;
             let failed = if result.ok { "" } else { " failed" };
             lines.push(format!("{label}{failed}: {}", result.text));
             if !result.ok || self.has_ended() || self.limited {
@@ -320,7 +320,7 @@ impl<D: Desktop> Tools<D> {
         self.clean_sample().await
     }
 
-    /// Before a replace that was not waited for falls back to the keyboard or pointer.
+    /// Before a replace after a step that was not waited for falls back to the pointer.
     pub(super) async fn moved_late(&mut self) -> bool {
         let Some(seen) = self.late.take() else {
             return false;

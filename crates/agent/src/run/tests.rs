@@ -739,7 +739,7 @@ async fn a_live_picture_has_no_numbers_and_a_number_presses_nothing() {
     let last = t.last.as_ref().unwrap();
     assert!(last.unmarked.is_some(), "the frame had numbers");
     assert_eq!(*jpeg, last.ordinary().to_jpeg().unwrap());
-    (t.live, t.unwaited) = (true, true);
+    (t.live, t.pace) = (true, Pace::Unwatched);
     let r = run_async(&mut t, "click", r#"{"element":"1"}"#).await;
     assert!(!r.ok && r.text.contains("Save"), "{}", r.text);
     assert!(operated(&s).is_empty());
@@ -1064,6 +1064,31 @@ fn the_saved_chat_keeps_typed_text_only_for_a_field_known_to_be_open() {
     let saved = lines.lock().unwrap().join("\n");
     assert!(!saved.contains(r#"["q"]"#), "{saved}");
     assert!(saved.contains(r#"["enter"]"#), "{saved}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_saved_chat_says_what_the_ai_asked_for_and_what_it_was_sent() {
+    let (t, s) = tools(true);
+    let (mut t, lines) = saving(t);
+    t.thread_keeps_images = true;
+    offer(&s, vec![button("Save", 100)]);
+    let batch = steps(r#"[{"op":"key","keys":"down"},{"op":"wait","ms":100}]"#);
+    let mut result = t.group("1", &batch).await;
+    t.show_screen(&mut result).await;
+    assert!(result.image.is_some());
+    t.show_screen(&mut ToolResult::failed("2", String::new()))
+        .await;
+    let saved = lines.lock().unwrap().join("\n");
+    assert!(saved.contains(r#""steps":["1 key","2 wait"]"#), "{saved}");
+    let pictures: Vec<_> = saved
+        .lines()
+        .filter(|l| l.contains(r#""picture""#))
+        .collect();
+    assert_eq!(pictures.len(), 2, "{saved}");
+    assert!(pictures[0].contains(r#""new":true"#), "{saved}");
+    assert!(pictures[1].contains(r#""new":false"#), "{saved}");
+    let sent = (saved.lines()).find(|l| l.contains(r#""event":"sent""#));
+    assert!(sent.is_some_and(|l| l.contains("Save")), "{saved}");
 }
 
 #[test]
@@ -1549,7 +1574,7 @@ fn volume_and_media_reach_the_desktop_only_as_controls() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame() {
+async fn a_wait_says_whether_and_when_the_screen_changed_and_leaves_the_picture_to_the_end() {
     let (mut t, s) = tools(true);
     run_async(&mut t, "screenshot", "{}").await;
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":300}"#).await;
@@ -1565,7 +1590,7 @@ async fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_
         *tint.lock().unwrap() = 200;
     });
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#).await;
-    assert!(r.ok && r.image.is_some(), "{}", r.text);
+    assert!(r.ok && r.image.is_none(), "{}", r.text);
     let elapsed: f64 = r
         .text
         .strip_prefix("changed after ")
@@ -1619,7 +1644,7 @@ fn wait_compares_the_unmarked_pixels_under_numbered_screenshot_labels() {
     *s.fixture.lock().unwrap() = Some(changed.clone());
     let changed_result = run(&mut t, "wait_for_change", r#"{"timeout_ms":100}"#);
     assert!(changed_result.ok && changed_result.text.starts_with("changed after"));
-    assert_eq!(changed_result.image, Some(changed));
+    assert_eq!(t.last.unwrap().ordinary(), &changed);
 }
 
 #[test]
@@ -2909,7 +2934,8 @@ mod covered {
         // Once the changed pixels are sent, their new window and geometry can be used.
         *screen.lock().unwrap() = 1;
         let changed = run_on(&mut t, "wait_for_change", args);
-        assert_eq!(changed.image, Some(picture(50)));
+        assert!(changed.ok, "{}", changed.text);
+        assert_eq!(t.last.as_ref().unwrap().image, picture(50));
         assert!(run_on(&mut t, "move", old_point).ok);
         assert_eq!(
             *events.lock().unwrap(),
@@ -3588,7 +3614,8 @@ async fn a_wait_outlasts_a_splash_and_ends_at_its_limit_or_a_stop() {
     play(&s, [(0, flat(Some((200, 200)))), (400, content.clone())]);
     let began = VerificationTime::now();
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#).await;
-    assert_eq!(r.image.expect("changed").bgr, content.bgr, "{}", r.text);
+    assert!(r.text.starts_with("changed"), "{}", r.text);
+    assert_eq!(t.last.as_ref().unwrap().image.bgr, content.bgr);
     assert!(began.elapsed() < Duration::from_millis(1100));
 
     // Something that never holds still ends at the limit, with the view it has.
@@ -3597,7 +3624,7 @@ async fn a_wait_outlasts_a_splash_and_ends_at_its_limit_or_a_stop() {
     play(&s, (0..400).map(endless));
     let began = VerificationTime::now();
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":30000}"#).await;
-    assert!(r.image.is_some(), "{}", r.text);
+    assert!(r.text.starts_with("changed"), "{}", r.text);
     assert!(began.elapsed() >= MAX_WAIT && began.elapsed() < MAX_WAIT + POLL * 2);
 
     let took = stop_after(&mut t, 250, "wait_for_change", r#"{"timeout_ms":10000}"#).await;

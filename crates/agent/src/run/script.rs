@@ -251,9 +251,9 @@ impl<D: Desktop> Tools<D> {
             let handoff = policy == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
             let drawn = super::group::crossed(&call);
-            self.quiet = true;
+            let pace = std::mem::replace(&mut self.pace, Pace::Step);
             let result = self.run(id, call).await;
-            self.quiet = false;
+            self.pace = pace;
             ran.acted |= policy.effect() || policy == Policy::Move;
             ran.looked |= policy.needs_frame();
             if !result.ok || self.has_ended() || self.limited {

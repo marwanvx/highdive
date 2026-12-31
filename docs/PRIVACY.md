@@ -107,8 +107,9 @@ Highdive saves every chat on your computer, so that when something goes wrong yo
 - your requests and corrections, typed, or as text where speech was turned into text;
 - what the AI wrote or said, including what a live model says between steps;
 - each thing it did with its details, and the result, which can quote your screen, files and apps;
+- the size of each picture sent to the AI and the names of the controls sent with it, never the picture;
 - questions Highdive asked you and your yes or no, and how each task ended;
-- the provider, the model and the time.
+- the provider, the model and its thinking level, Highdive's version, your kind of system and the time.
 
 **Never:** pictures, sound, API keys, clipboard text read or copied by Highdive, or your custom instructions and the list of memories sent with a conversation. When your AI model hears you directly, the file only says that you spoke.
 

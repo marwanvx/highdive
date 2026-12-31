@@ -12,7 +12,7 @@ const SAME_AGAIN: u32 = 3;
 
 #[derive(Default)]
 pub(crate) struct Progress {
-    pub(super) frame: Option<(Option<u64>, Image)>,
+    frame: Option<(Option<u64>, Image)>,
     moved: bool,
     results: HashSet<u64>,
     calls: u64,

@@ -907,6 +907,9 @@ async fn serve_with_startup_sharing<S, F>(
             };
             chats::record(json!({
                 "event": "user", "text": text, "provider": provider, "model": model,
+                "thinking": highdive_core::request_settings().ok().map(|s| s.thinking.name()),
+                "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS,
+                "session": std::env::var("XDG_SESSION_TYPE").ok(),
             }));
         }
         *link.active.lock().unwrap() = Some(Active {
