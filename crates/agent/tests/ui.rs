@@ -3457,10 +3457,13 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
     c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
         .unwrap();
     c.flush().unwrap();
-    // It may settle narrower still: at first it had the room of the idle bar's words.
-    until("the buttons' room to go", || {
-        (width(&c) <= busy && geometry(&c, bar).3 <= height).then_some(())
-    });
+    // It may settle narrower still: at first it had the room of the idle bar's words. The message that
+    // ends meanwhile starts the eight seconds again.
+    let end = Instant::now() + Duration::from_secs(30);
+    while width(&c) > busy || geometry(&c, bar).3 > height {
+        assert!(Instant::now() < end, "the buttons' room stayed");
+        pause(200);
+    }
     // A long step widens it, short ones keep it still for a while, and it settles back later.
     status(
         &mut ui,

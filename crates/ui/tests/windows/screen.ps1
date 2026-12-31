@@ -200,7 +200,7 @@ try {
         @{ name = "dark"; color = $dark; set = @{} },
         @{ name = "light"; color = $light; set = @{} },
         @{ name = "light-150"; color = $light; set = @{ QT_SCALE_FACTOR = "1.5" } },
-        # The shaders, through Direct3D on the processor: what a machine with a graphics card draws.
+        # Through Direct3D on the processor: what a machine with a graphics card draws.
         @{ name = "dark-gpu"; color = $dark; set = @{ QT_QUICK_BACKEND = "rhi" } }
     )
     foreach ($look in $(if ($Part -ne "use") { $looks })) {
@@ -284,10 +284,9 @@ try {
     Check ($r.T -ge 0 -and [Math]::Abs($mid - $screen.Width / 2) -le 2) "at the top centre (window $($r.L),$($r.T) to $($r.R),$($r.B))"
     Check ((Front) -eq "Test app") "showing the bar leaves the app in front"
 
-    # The words of the idle bar, left of its buttons, open the text box, as on Linux: it takes the keyboard, Escape
-    # returns it.
-    Click ($mid - 40) ($r.T + 30)
-    Check ((Front) -eq "Highdive input") "clicking the idle words opens the text box (in front: $(Front))"
+    # The drop opens the text box, as on Linux: it takes the keyboard, Escape returns it.
+    Click $mid ($r.T + 46)
+    Check ((Front) -eq "Highdive input") "clicking the drop opens the text box (in front: $(Front))"
     Check (-not (Test-Path "$typed.clicks")) "a click on the bar does not reach the app below"
     Keys "{ESC}"
     Check ((Front) -eq "Test app") "and Escape returns the keyboard (in front: $(Front))"
@@ -477,7 +476,7 @@ class Stub {
 
     # Submit from the text box the idle bar opens.
     $r = Rect $w
-    Click ([int](($r.L + $r.R) / 2) - 40) ($r.T + 30)
+    Click ([int](($r.L + $r.R) / 2)) ($r.T + 46)
     Keys "hello from the box{ENTER}"
     Check (Said "stand-in: request hello from the box") "a request typed in the box reaches the worker"
     Check ($null -ne (Named $w "Stop")) "the bar shows it working, with Stop"
