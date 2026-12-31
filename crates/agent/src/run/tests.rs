@@ -658,8 +658,7 @@ async fn every_view_names_all_its_controls() {
     offer(&s, vec![button("Export", 100)]);
     for _ in 0..2 {
         crate::replay::view(&mut t).await.unwrap();
-        let export = r#"Controls (the app's own names): button "Export"."#;
-        assert_eq!(t.supervisor.controls(), export);
+        assert_eq!(t.supervisor.controls().1, [r#"button "Export""#]);
     }
 }
 

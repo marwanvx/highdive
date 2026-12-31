@@ -241,7 +241,7 @@ pub(super) fn daemon_showing(
                 if job.kind == JobKind::View {
                     supervisor.name_apps("\nApps open now: Discord.".into());
                     supervisor.viewed(screen.clone());
-                    supervisor.name_controls("Controls: button \"Export\".".into());
+                    supervisor.name_controls((Some(7), vec!["button \"Export\"".into()]));
                     let _ = job.events.send(TaskEvent::End(Ended {
                         kind: EndKind::Done,
                         text: String::new(),
@@ -787,9 +787,42 @@ async fn with_the_screen_a_full_picture_goes_at_a_requests_start_after_a_step_an
             silent: false,
         } => {
             assert!(text.starts_with("The screen after that step."), "{text}");
-            assert!(text.ends_with("Apps open now: Discord."), "{text}");
+            let named =
+                "Apps open now: Discord.\nControls (the app's own names): button \"Export\".";
+            assert!(text.ends_with(named), "{text}");
         }
         other => panic!("then the screen: {other:?}"),
+    }
+    // The same controls after the next step are no news.
+    rig.call(
+        "do",
+        json!({"steps":[{"op":"click","at":{"x":100,"y":100}}]}),
+    )
+    .await;
+    assert!(matches!(
+        rig.past_video().await,
+        Command::Result { shows: true, .. }
+    ));
+    match rig.past_video().await {
+        Command::Show { text, .. } => assert!(text.ends_with("Discord."), "{text}"),
+        other => panic!("then the screen: {other:?}"),
+    }
+    // To a new session they are.
+    rig.send(Event::Anew).await;
+    rig.send(Event::Ready).await;
+    rig.call(
+        "do",
+        json!({"steps":[{"op":"click","at":{"x":100,"y":100}}]}),
+    )
+    .await;
+    loop {
+        match rig.past_video().await {
+            Command::Show { text, .. } if text.starts_with("The screen after") => {
+                assert!(text.ends_with("button \"Export\"."), "{text}");
+                break;
+            }
+            _ => {}
+        }
     }
     let steps = seen.lock().unwrap().last().unwrap().clone();
     assert!(
@@ -1098,7 +1131,7 @@ async fn a_typed_request_goes_with_the_screen_after_the_talk_before_and_shows_it
     }
     let asked = Command::Show {
         jpeg: Some(b"jpeg".to_vec()),
-        text: "Now draw a cat\n\n[Added by Highdive, not the user's words]\nApps open now: Discord.\nControls: button \"Export\".".into(),
+        text: "Now draw a cat\n\n[Added by Highdive, not the user's words]\nApps open now: Discord.\nControls (the app's own names): button \"Export\".".into(),
         silent: false,
     };
     // No video comes between: the microphone is closed.

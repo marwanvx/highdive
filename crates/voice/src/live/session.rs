@@ -7,6 +7,7 @@ use highdive_core::{
     live::Model,
     task::{EndKind, TaskEvent},
 };
+use highdive_desktop::elements::{Controls, new_names};
 use serde_json::Value;
 use std::{
     collections::VecDeque,
@@ -173,8 +174,8 @@ enum Note {
     Stops(Option<u64>),
 }
 
-/// A picture's number, its JPEG, the open apps and its controls by name.
-type Seen = (u64, Vec<u8>, String, String);
+/// A picture's number, its JPEG, the open apps, and its controls by name with their window.
+type Seen = (u64, Vec<u8>, String, Controls);
 
 enum Want {
     /// The next video frame.
@@ -293,6 +294,8 @@ struct State {
     acted_at: Option<Instant>,
     /// The positions last clicked, and the picture request after which one shows their effect.
     clicked: Option<(Vec<[Value; 2]>, u64)>,
+    /// The controls the model was last told of.
+    told: Controls,
     /// Samples of silence received in a row.
     hushed: usize,
     /// The model never stops sending sound.
@@ -401,6 +404,7 @@ impl Session {
             sent: None,
             silent: None,
             clicked: None,
+            told: Default::default(),
             acted_at: None,
             hushed: 0,
             unbroken,
@@ -725,6 +729,7 @@ impl State {
             // It knows none of the calls that still run: how they end is news to it.
             Event::Anew => {
                 self.queue.clear();
+                self.told = Default::default();
                 self.anew = true;
                 self.dropped = self.pictures;
                 for run in &mut self.runs {
@@ -1116,11 +1121,13 @@ impl State {
             Want::Again => self.show(picture, ticket, format!("{AGAIN}{apps}"), false),
             Want::Typed(text) => {
                 // Without them the first click on an icon is a guess from its drawing.
-                let text = match &picture {
-                    Some((.., controls)) if !controls.is_empty() => format!(
-                        "{text}\n\n[Added by Highdive, not the user's words]{apps}\n{controls}"
-                    ),
-                    _ => format!("{text}{apps}"),
+                // A request of the user's names them all.
+                self.told = Default::default();
+                let controls = self.name_news(picture.as_ref());
+                let text = if controls.is_empty() {
+                    format!("{text}{apps}")
+                } else {
+                    format!("{text}\n\n[Added by Highdive, not the user's words]{apps}{controls}")
                 };
                 self.show(picture, ticket, text, false)
             }
@@ -1142,9 +1149,26 @@ impl State {
                     }
                     (_, false) => "The screen now, after that step failed.",
                 };
-                self.show(picture, ticket, format!("{report}{words}{apps}"), false);
+                // In a window the step opened it would else aim by eye.
+                let controls = self.name_news(picture.as_ref());
+                self.show(
+                    picture,
+                    ticket,
+                    format!("{report}{words}{apps}{controls}"),
+                    false,
+                );
             }
         }
+    }
+
+    /// The names of the picture's controls that are new to the model, as a line of their own.
+    fn name_news(&mut self, picture: Option<&Seen>) -> String {
+        let Some((.., controls)) = picture else {
+            return String::new();
+        };
+        let news = new_names(&mut self.told, controls.clone());
+        news.strip_prefix(' ')
+            .map_or_else(String::new, |news| format!("\n{news}"))
     }
 
     /// One frame of video.

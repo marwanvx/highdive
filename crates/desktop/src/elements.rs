@@ -101,6 +101,46 @@ pub const CONTENT: [&str; 3] = ["link", "listitem", "treeitem"];
 /// Longest element name shown to the model, and the length of one named with a view.
 pub const MAX_NAME: usize = 80;
 pub const TOLD_NAME: usize = 40;
+/// Most controls named with a view.
+const TOLD: usize = 40;
+
+/// The controls of a view by role and name, and their window.
+pub type Controls = (Option<u64>, Vec<String>);
+
+/// What a model is told of `now` when it was last told `told`: the names that are new to it, or
+/// nothing. A new window names all of its own.
+pub fn new_names(told: &mut Controls, now: Controls) -> String {
+    let (of, before) = std::mem::take(told);
+    let window = now.0;
+    let mut fresh: Vec<&str> = Vec::new();
+    for control in &now.1 {
+        let known = of == window && before.contains(control);
+        if !known && !fresh.contains(&control.as_str()) {
+            fresh.push(control);
+        }
+    }
+    let mut text = String::new();
+    if !fresh.is_empty() {
+        let more = fresh.len().saturating_sub(TOLD);
+        if more > 0 {
+            // Buttons and fields first: a page of links would leave no room for them.
+            fresh.sort_by_key(|c| CONTENT.iter().any(|role| c.starts_with(role)));
+        }
+        fresh.truncate(TOLD);
+        let new = if of == window {
+            "New controls"
+        } else {
+            "Controls"
+        };
+        text = format!(" {new} (the app's own names): {}", fresh.join(", "));
+        if more > 0 {
+            text.push_str(&format!(" and {more} more"));
+        }
+        text.push('.');
+    }
+    *told = now;
+    text
+}
 /// The class of the hidden field xterm.js takes its keys through: the terminal of VS Code and other
 /// editors, which accessibility otherwise reports as any text field.
 pub(crate) const XTERM: &str = "xterm-helper-textarea";

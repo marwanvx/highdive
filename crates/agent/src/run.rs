@@ -23,7 +23,7 @@ use highdive_core::{
     subtitle::{StylePatch, SubtitleStyle, palette},
     task::Phase,
 };
-use highdive_desktop::elements::{CONTENT, FieldQuery, FieldTarget, NOT_RECEIVED};
+use highdive_desktop::elements::{Controls, FieldQuery, FieldTarget, NOT_RECEIVED, new_names};
 use highdive_desktop::{
     capture::{filter::Rect as Bounds, moved},
     elements::{
@@ -75,8 +75,6 @@ fn unseen(changed: bool) -> &'static str {
 const APPEAR: Duration = Duration::from_secs(2);
 /// How often a task is told that it is still open.
 const REMINDERS: usize = 5;
-/// Most controls named with a view.
-const TOLD: usize = 40;
 const POLL: Duration = Duration::from_millis(100);
 const DEFAULT_WAIT: Duration = Duration::from_millis(1500);
 const MAX_WAIT: Duration = Duration::from_secs(10);
@@ -433,7 +431,7 @@ pub struct Tools<D> {
     /// Windows this batch's own input moved away from, innermost last: focus may return to one.
     behind: Vec<u64>,
     /// The controls of the last view given to the model, and their window.
-    told: (Option<u64>, Vec<String>),
+    told: Controls,
     /// The control this step aims at by name and its window, and the one the step before did.
     aimed: Option<(Option<u64>, String)>,
     aimed_before: Option<(Option<u64>, String)>,
@@ -2317,8 +2315,12 @@ impl<D: Desktop> Tools<D> {
     /// Tell the model the names of the controls that were not in its last view, so that it can aim
     /// by name. Nothing when the app exposes none.
     pub(crate) fn name_controls(&mut self, text: &mut String) {
-        let window = self.elements.window();
-        let now: Vec<String> = self
+        let now = self.listed();
+        text.push_str(&new_names(&mut self.told, now));
+    }
+
+    fn listed(&self) -> Controls {
+        let names = self
             .elements
             .items()
             .iter()
@@ -2328,36 +2330,7 @@ impl<D: Desktop> Tools<D> {
                 format!("{} {name:?}", e.role)
             })
             .collect();
-        let (of, before) = std::mem::take(&mut self.told);
-        let mut fresh: Vec<&str> = Vec::new();
-        for control in &now {
-            let known = of == window && before.contains(control);
-            if !known && !fresh.contains(&control.as_str()) {
-                fresh.push(control);
-            }
-        }
-        if !fresh.is_empty() {
-            let more = fresh.len().saturating_sub(TOLD);
-            if more > 0 {
-                // Buttons and fields first: a page of links would leave no room for them.
-                fresh.sort_by_key(|c| CONTENT.iter().any(|role| c.starts_with(role)));
-            }
-            fresh.truncate(TOLD);
-            let new = if of == window {
-                "New controls"
-            } else {
-                "Controls"
-            };
-            text.push_str(&format!(
-                " {new} (the app's own names): {}",
-                fresh.join(", ")
-            ));
-            if more > 0 {
-                text.push_str(&format!(" and {more} more"));
-            }
-            text.push('.');
-        }
-        self.told = (window, now);
+        (self.elements.window(), names)
     }
 
     fn several(&self, name: &str, alike: &[String]) -> String {
