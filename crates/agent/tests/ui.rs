@@ -2093,22 +2093,28 @@ fn shoot(c: &RustConnection, root: Window, area: (i16, i16, u16, u16), name: &st
         let g = geometry(c, root);
         (g.2, g.3)
     };
-    let bgr = screen(c, root, w, h);
     let (x0, y0) = (area.0.max(0) as usize, area.1.max(0) as usize);
     let (cw, ch) = (
         (area.2 as usize).min(w as usize - x0),
         (area.3 as usize).min(h as usize - y0),
     );
     let mut rgb = Vec::with_capacity(cw * ch * 3);
-    for y in y0..y0 + ch {
-        for x in x0..x0 + cw {
-            rgb.extend(pixel(&bgr, w, x, y));
+    // A busy machine shows a window before it has drawn in it.
+    let drawn = Instant::now() + Duration::from_secs(10);
+    loop {
+        let bgr = screen(c, root, w, h);
+        rgb.clear();
+        for y in y0..y0 + ch {
+            for x in x0..x0 + cw {
+                rgb.extend(pixel(&bgr, w, x, y));
+            }
         }
+        if rgb.chunks(3).any(|p| p != &rgb[..3]) {
+            break;
+        }
+        assert!(Instant::now() < drawn, "{name} is one flat colour");
+        std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(
-        rgb.chunks(3).any(|p| p != &rgb[..3]),
-        "{name} is one flat colour"
-    );
     let Some(dir) = std::env::var_os("HIGHDIVE_SHOTS") else {
         return;
     };

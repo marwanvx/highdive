@@ -74,8 +74,9 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
         run: |
           mkdir -p ~/apt-archives/partial
-          sudo apt-get update
-          sudo apt-get -o Dir::Cache::archives="$HOME/apt-archives" install -y --no-install-recommends $PACKAGES
+          # A mirror that stopped answering once held a job for its whole hour.
+          for try in 1 2 3; do sudo timeout 120 apt-get update && break; done
+          sudo timeout 600 apt-get -o Dir::Cache::archives="$HOME/apt-archives" install -y --no-install-recommends $PACKAGES
 
       - name: Restore Cargo downloads and build output
         id: cargo
