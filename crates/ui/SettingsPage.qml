@@ -148,7 +148,7 @@ Window {
         talk_hotkey: "Super+Alt+Space", type_hotkey: "Ctrl+Alt+Return",
         approvals: "dangerous", spoken_replies: true, double_escape_ms: 600,
         daily_spend_cap_cents: -1, subtitle_color: "#ffffff", custom_instructions: "", memory: false,
-        subtitle_background: "#000000", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false
+        subtitle_background: "#000000", subtitle_size: 24, show_guide: false, update_automatically: true, debug_log: false, save_chats: true
     })
     property var thinkingLevels: []
     property int maxInstructions: 4000
@@ -315,6 +315,13 @@ Window {
     function showProblem(text) { problem = text }
     function showKeyProblem(text) { keyProblem = text }
     function clearProblem() { problem = "" }
+    function openFolder(path) {
+        // A Windows path has a drive letter and backslashes.
+        Qt.openUrlExternally("file://" + encodeURI(path.replace(/\\/g, "/").replace(/^(?!\/)/, "/"))
+            .replace(/#/g, "%23").replace(/\?/g, "%3F"))
+    }
+    // "Delete all chats" was pressed and waits for its yes.
+    property bool confirmingChats: false
 
     // Keyboard focus can move to a control below the fold; bring it into the scrolling viewport.
     function insideBody(item) {
@@ -569,7 +576,10 @@ Window {
     // Nobody has used Highdive here yet: something may be shown before the guide.
     signal firstStart
     // A guide opened by hand ends with its window; a new install's waits until it is finished or skipped.
-    onVisibleChanged: if (!visible && !config.show_guide) guide = ""
+    onVisibleChanged: {
+        confirmingChats = false
+        if (!visible && !config.show_guide) guide = ""
+    }
 
     Shortcut {
         sequence: "Escape"
@@ -929,6 +939,53 @@ Window {
                         width: parent.width
 
                         SwitchRow {
+                            title: qsTr("Save chats")
+                            hint: checked ? qsTr("Your words, the AI's words and what it did, in files on this computer. Never pictures or sound.")
+                                : qsTr("Off: nothing new is saved. Chats already there stay until you delete them.")
+                            checked: page.config.save_chats
+                            onToggled: page.apply({ save_chats: checked ? "false" : "true" })
+                        }
+                        SettingRow {
+                            visible: !page.confirmingChats
+                            title: qsTr("Saved chats")
+
+                            Row {
+                                spacing: 8
+                                SettingsButton {
+                                    label: qsTr("Open folder")
+                                    Accessible.name: qsTr("Open the saved chats folder")
+                                    kind: "secondary"
+                                    onClicked: {
+                                        const path = prefs.chatsFolder()
+                                        if (path !== "") page.openFolder(path)
+                                    }
+                                }
+                                SettingsButton {
+                                    label: qsTr("Delete all chats")
+                                    kind: "danger"
+                                    onClicked: page.confirmingChats = true
+                                }
+                            }
+                        }
+                        ConfirmRow {
+                            visible: page.confirmingChats
+                            title: qsTr("Delete all saved chats?")
+                            hint: qsTr("This cannot be undone.")
+                            action: qsTr("Delete them all")
+                            onCancelled: page.confirmingChats = false
+                            onConfirmed: {
+                                page.confirmingChats = false
+                                const why = prefs.deleteChats()
+                                if (why === "") page.celebrate()
+                                else page.showProblem(why)
+                            }
+                        }
+                    }
+
+                    SettingsSection {
+                        width: parent.width
+
+                        SwitchRow {
                             title: qsTr("Record problems")
                             hint: checked ? qsTr("Do again what went wrong, then send the newest file to the person helping you.")
                                 : qsTr("Notes what Highdive did, never your words or your screen. Nothing is sent.")
@@ -942,9 +999,7 @@ Window {
                             SettingsButton {
                                 label: qsTr("Open folder")
                                 kind: "secondary"
-                                // A Windows path has a drive letter and backslashes.
-                                onClicked: Qt.openUrlExternally("file://" + encodeURI(page.debugLogFolder.replace(/\\/g, "/").replace(/^(?!\/)/, "/"))
-                                    .replace(/#/g, "%23").replace(/\?/g, "%3F"))
+                                onClicked: page.openFolder(page.debugLogFolder)
                             }
                         }
                     }

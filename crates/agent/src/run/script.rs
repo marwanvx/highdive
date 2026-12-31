@@ -103,6 +103,12 @@ impl<D: Desktop> Tools<D> {
         if let Some(observer) = &mut self.observer {
             observer("script", None);
         }
+        // Not a call of run's: the saved chat gets it from here, after what its own calls save.
+        let outer = std::mem::take(&mut self.seen);
+        let told = self.chat.clone().map(|chat| {
+            let call = Call::Script { code: code.into() };
+            super::chat::Told::new(chat, &call, &mut self.seen)
+        });
         let mut ran = Ran::default();
         let result = self.script_run(id, code, &mut ran).await;
         if !result.ok {
@@ -111,6 +117,10 @@ impl<D: Desktop> Tools<D> {
         if let Some(observer) = &mut self.observer {
             observer("script", Some(&result));
         }
+        if let Some(told) = told {
+            told.done(&result, self.seen);
+        }
+        self.seen.add(outer);
         (result, ran)
     }
 

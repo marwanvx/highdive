@@ -1,7 +1,10 @@
 //! Pause and stop for a running task. Every tool call reads it before the executor sees the
 //! effect, so a pause or stop reaches calls that were already streamed in. The daemon holds the
 //! same handle, so a stop never waits for the agent, the engine or the bar.
-use crate::recording::{IN_RECORDING, Recording, VOICE_REQUEST};
+use crate::{
+    chats::{self, SPOKEN},
+    recording::{IN_RECORDING, Recording, VOICE_REQUEST},
+};
 use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -13,6 +16,10 @@ use tokio::sync::{Notify, watch};
 
 /// How long an open text box holds actions back, in case the bar dies with it open.
 const COMPOSING: Duration = Duration::from_secs(60);
+
+fn saved(correction: &str) {
+    chats::record(serde_json::json!({"event": "correction", "text": correction}));
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum State {
@@ -171,6 +178,7 @@ impl Supervisor {
         };
         mail.push(IN_RECORDING.into());
         typed.recordings.push(recording.clone());
+        saved(SPOKEN);
         true
     }
 
@@ -179,7 +187,11 @@ impl Supervisor {
         let mut typed = self.typed();
         // Past this many unread ones it waits its turn: a client cannot fill the memory.
         let mail = typed.mail.as_mut().filter(|m| m.len() < 32);
-        mail.map(|m| m.push(text.into())).is_some()
+        let taken = mail.map(|m| m.push(text.into())).is_some();
+        if taken {
+            saved(text);
+        }
+        taken
     }
 
     pub fn has_steer(&self) -> bool {

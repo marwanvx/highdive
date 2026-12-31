@@ -29,7 +29,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 
 | Crate | Owns |
 |---|---|
-| [core](../crates/core/src/) | Configuration, the provider table, control socket, daemon, supervisor, action policy, reflex phrases, keyring, memory store, Codex client; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
+| [core](../crates/core/src/) | Configuration, the provider table, control socket, daemon, supervisor, action policy, reflex phrases, keyring, memory store, saved chats, Codex client; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
 | [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; shared types at the crate root, X11 and GNOME Wayland in [linux](../crates/desktop/src/linux/), Windows in [windows](../crates/desktop/src/windows/) |
 | [agent](../crates/agent/src/) | Tool catalogue, executor, agent loop, key-based engines, spend, task suite |
 | [voice](../crates/voice/src/) | Audio, recognizers, text-to-speech, pinned downloads |
@@ -60,7 +60,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 - **No shell or MCP tool.** The model has a fixed catalogue, for every engine.
 - **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the agent worker's single-threaded runtime also drives the GNOME Escape watcher. Stop cannot undo an effect already sent.
 - **The next picture is the proof.** A dispatched input is not a verified outcome, and Highdive does not claim one.
-- **Settings are not a content log.** Keys go to the desktop keyring (Credential Manager on Windows). Screen content and transcripts stay off disk.
+- **Settings are not a content log.** Keys go to the desktop keyring (Credential Manager on Windows). Pictures and audio stay off disk. Words and tool results go only to the [saved chats](PRIVACY.md#saved-chats) ([chats.rs](../crates/core/src/chats.rs)), which leave out what a password field got and the clipboard.
 
 ## Dependency choices
 

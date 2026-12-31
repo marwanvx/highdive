@@ -90,9 +90,19 @@ Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting appro
 | `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed`; `answer` carries the agent's words while its task goes on; `waiting` says what only the user can do before it goes on, and with an empty text that the wait is over |
 | `approval` | The open prompt; id 0 closes it |
 | `annotate` | Shapes for the overlay |
+| `words` | From the listener only: what the user or a live model said, for the [saved chat](#saved-chats). Never passed on to subscribers. |
 | `open` | Show Settings or the text box |
 
 The listener may send only `heard`, `speecherror`, `retry`, `talktimedout`, `push`, `partial` and `level`. A result reported by `heard` is a local outcome, not proof that a model task met its goal.
+
+## Saved chats
+
+[chats.rs](../../crates/core/src/chats.rs) writes [what was asked, said and done](../PRIVACY.md#saved-chats) on a thread of its own, so no task waits for the disk; a full queue or a failed write loses lines. It is on only in the `highdive` program. Nothing reads the files back.
+
+- The worker writes requests, questions and ends ([serve.rs](../../crates/agent/src/serve.rs)), the model's text, and each call and result ([run/chat.rs](../../crates/agent/src/run/chat.rs)); the supervisor writes corrections.
+- A live model's words come from the listener as `words` events, in pieces, and the daemon joins them.
+- Typed text is kept only when the accessibility layer reported the field of every input of the call just before it was sent, and none was a password field. A Tab hides it, and after a line break the field with the keyboard is checked too.
+- A new file starts with a new conversation of the worker, after two quiet hours, and at 5 MB.
 
 ## The bar and Settings
 

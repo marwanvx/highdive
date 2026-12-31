@@ -617,6 +617,8 @@ impl ffi::Status {
                         screen,
                     ),
                     VoiceEvent::Listening => status.listening(true),
+                    // The daemon keeps these for itself.
+                    VoiceEvent::Words { .. } => {}
                     VoiceEvent::Idle => status.listening(false),
                     VoiceEvent::Heard { text, done } => status.heard(text.as_str().into(), done),
                     VoiceEvent::SpeechError { message } => {

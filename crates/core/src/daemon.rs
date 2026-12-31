@@ -94,6 +94,7 @@ async fn start(
     crate::debuglog::record(crate::debuglog::Entry::DaemonStop {
         why: if result.is_ok() { why } else { "error" },
     });
+    crate::chats::flush();
     if let Some(speak) = speech {
         speak(Some(""), "", &|| true, &|| {});
     }

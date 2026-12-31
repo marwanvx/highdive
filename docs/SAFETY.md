@@ -103,7 +103,7 @@ A memory outlives its task and returns to the model in later ones, so a page or 
 - A memory or a custom instruction can never allow anything: Highdive itself decides what asks, whatever the AI was told.
 - A text with nine or more digits (spaced or dashed too), or a run of 16 or more letters mixed with digits, is refused: cards, account, ID and phone numbers, and most keys. **The check misses a password made of words, a PIN or other short code, and any private fact.** Read each memory before you allow it, and say no to anything secret.
 
-Known gap: a script can read Highdive's own files, saved memories included even while memory is off, and what it reads goes to your AI company. It cannot change them.
+Known gap: a script can read Highdive's own files, saved memories included even while memory is off and [saved chats](PRIVACY.md#saved-chats) included, and what it reads goes to your AI company. Where they are in a hidden folder, as they are by default, it asks first unless approvals are off. It cannot change them.
 
 ## Scripts
 

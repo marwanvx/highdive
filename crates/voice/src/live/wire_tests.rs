@@ -404,6 +404,7 @@ async fn latency_of_our_part_of_each_way() {
         level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),
+        words: Box::new(|_, _| {}),
         phrases: highdive_core::commands::Phrases::english(),
     };
     let session = tokio::spawn(session.run(link));
@@ -1329,6 +1330,7 @@ async fn on_a_slow_line_the_voice_still_arrives_in_time_while_the_screen_is_shar
         level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),
+        words: Box::new(|_, _| {}),
         phrases: Phrases::english(),
     };
     let session = tokio::spawn(session.run(link));

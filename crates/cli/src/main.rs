@@ -235,6 +235,7 @@ fn launch() -> std::io::Result<()> {
 
 fn main() -> ExitCode {
     highdive_core::debuglog::record_panics();
+    highdive_core::chats::enable();
     let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(windows)]
     {

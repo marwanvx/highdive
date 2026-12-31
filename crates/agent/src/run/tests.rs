@@ -1016,6 +1016,115 @@ fn typing_into_a_hidden_field_asks_and_the_text_is_never_shown() {
     assert_eq!(*s.approvals.lock().unwrap(), 0);
 }
 
+/// The tools with their saved-chat lines gathered.
+fn saving(tools: Tools<Fake>) -> (Tools<Fake>, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let saved = lines.clone();
+    let tools = tools.with_chat(move |line| saved.lock().unwrap().push(line.to_string()));
+    (tools, lines)
+}
+
+#[test]
+fn the_saved_chat_keeps_typed_text_only_for_a_field_known_to_be_open() {
+    let cases = [
+        (Some("textbox"), r#"{"text":"hunter2"}"#, true),
+        (Some("password text"), r#"{"text":"hunter2"}"#, false),
+        // No answer to what field it is: it could be a password's.
+        (None, r#"{"text":"hunter2"}"#, false),
+        (
+            Some("textbox"),
+            r#"{"text":"hunter2","sensitive":true}"#,
+            false,
+        ),
+        // A Tab takes what follows it to the next field.
+        (Some("textbox"), r#"{"text":"ann\thunter2"}"#, false),
+    ];
+    for (role, args, kept) in cases {
+        let (t, s) = tools(true);
+        let (mut t, lines) = saving(t);
+        if let Some(role) = role {
+            *s.context.lock().unwrap() = context(role, "Field");
+        }
+        let r = run(&mut t, "type_text", args);
+        assert!(r.ok, "{}", r.text);
+        let saved = lines.lock().unwrap().join("\n");
+        assert_eq!(saved.contains("hunter2"), kept, "{role:?} {args}: {saved}");
+        assert!(saved.contains(r#""tool":"type_text""#), "{saved}");
+        assert_eq!(saved.contains("[hidden]"), !kept, "{saved}");
+    }
+    // One key at a time spells it too; Enter says nothing.
+    let (t, s) = tools(true);
+    let (mut t, lines) = saving(t);
+    *s.context.lock().unwrap() = context("password text", "Password");
+    assert!(run(&mut t, "press_keys", r#"{"keys":["q"]}"#).ok);
+    assert!(run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
+    let saved = lines.lock().unwrap().join("\n");
+    assert!(!saved.contains(r#"["q"]"#), "{saved}");
+    assert!(saved.contains(r#"["enter"]"#), "{saved}");
+}
+
+#[test]
+fn the_saved_chat_never_holds_a_refused_or_unfinished_password_or_the_clipboard() {
+    // The user says no.
+    let (t, s) = tools(false);
+    let (mut t, lines) = saving(t);
+    *s.context.lock().unwrap() = context("password text", "Password");
+    assert!(!run(&mut t, "type_text", r#"{"text":"hunter2"}"#).ok);
+    // Stopped before it ended: the call is there, without its text.
+    let (t, s) = tools(true);
+    let (mut t, stopped) = saving(t);
+    *s.context.lock().unwrap() = context("textbox", "Field");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let call = parse("type_text", r#"{"text":"hunter2"}"#).unwrap();
+            let mut running = std::pin::pin!(t.run("1", call));
+            // One poll, then dropped, as a stop drops a task.
+            std::future::poll_fn(|cx| {
+                let _ = running.as_mut().poll(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+        });
+    for saved in [lines, stopped] {
+        let saved = saved.lock().unwrap().join("\n");
+        assert!(saved.contains(r#""tool":"type_text""#), "{saved}");
+        assert!(!saved.contains("hunter2"), "{saved}");
+    }
+    // A script's own code holds what it types or copies.
+    for code in [
+        r#"tool("type", #{text: "hunter2", sensitive: true})"#,
+        r#"tool("copy", #{text: "hunter2"})"#,
+    ] {
+        let (t, s) = tools(true);
+        let (mut t, lines) = saving(t);
+        *s.context.lock().unwrap() = context("textbox", "Field");
+        let (r, _) = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(t.script("1", code));
+        assert!(r.ok, "{}", r.text);
+        let saved = lines.lock().unwrap().join("\n");
+        assert!(saved.contains(r#""tool":"script""#), "{saved}");
+        assert!(!saved.contains("hunter2"), "{saved}");
+    }
+    let (t, _) = tools(true);
+    let (mut t, lines) = saving(t);
+    let r = run(&mut t, "clipboard_write", r#"{"text":"hunter2"}"#);
+    let read = run(&mut t, "clipboard_read", "{}");
+    let saved = lines.lock().unwrap().join("\n");
+    assert!(
+        !saved.contains("hunter2"),
+        "{} {} {saved}",
+        r.text,
+        read.text
+    );
+    assert!(!saved.contains(&read.text), "{} {saved}", read.text);
+}
+
 fn opened(s: &Shared) -> Vec<Open> {
     std::mem::take(&mut *s.opened.lock().unwrap())
 }

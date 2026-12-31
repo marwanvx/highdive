@@ -65,6 +65,8 @@ struct Rig {
     status: Statuses,
     spent: Arc<Mutex<u64>>,
     loud: Arc<Mutex<Vec<u8>>>,
+    /// What went to the saved chat: whether the model's, and the words.
+    words: Arc<Mutex<Vec<(bool, String)>>>,
     session: JoinHandle<String>,
 }
 
@@ -106,6 +108,8 @@ fn start(opts: Opts) -> Rig {
     let speaker = Fake::default();
     let loud = Arc::new(Mutex::new(Vec::new()));
     let levels = loud.clone();
+    let words = Arc::new(Mutex::new(Vec::new()));
+    let saved = words.clone();
     let status = Statuses::default();
     let said = status.clone();
     let spent = Arc::new(Mutex::new(0));
@@ -135,6 +139,7 @@ fn start(opts: Opts) -> Rig {
         status: Box::new(move |state, text, sees| {
             said.lock().unwrap().push((state.into(), text.into(), sees));
         }),
+        words: Box::new(move |ai, text| saved.lock().unwrap().push((ai, text.into()))),
         phrases: Phrases::english(),
     };
     let link = Link {
@@ -163,6 +168,7 @@ fn start(opts: Opts) -> Rig {
         status,
         spent,
         loud,
+        words,
         session: tokio::spawn(session.run(link)),
     }
 }
@@ -506,6 +512,18 @@ async fn what_the_model_says_is_on_the_screen_and_played_only_if_wanted() {
             .map(|s| s.1.clone())
             .collect();
         assert_eq!(said, ["It is", "It is done.", "Now this.", "Another."]);
+        // The saved chat gets both sides as they came, spoken aloud or not.
+        let words: Vec<_> = (rig.words.lock().unwrap().iter())
+            .map(|(ai, text)| format!("{}{text}", if *ai { "AI " } else { "you " }))
+            .collect();
+        let both = [
+            "AI It is ",
+            "AI done.",
+            "you And now?",
+            "AI Now this.",
+            "AI Another.",
+        ];
+        assert_eq!(words, both);
         rig.end().await;
     }
 }

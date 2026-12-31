@@ -402,7 +402,11 @@ async fn handle(
             Ok(Request::Say { text, context }) => match events.route(&text, context) {
                 Routed::Reply(reply) => reply,
                 // The bar passes it on to the session, which is the listener's.
-                Routed::Request if context.typed && live().is_some_and(|m| m.reads()) => LIVE,
+                Routed::Request if context.typed && live().is_some_and(|m| m.reads()) => {
+                    let line = serde_json::json!({"event": "user", "text": text});
+                    crate::chats::record(line);
+                    LIVE
+                }
                 Routed::Request => {
                     events
                         .task(
@@ -623,6 +627,11 @@ pub enum VoiceEvent {
     /// The current push-to-talk hold reached its limit without a release.
     TalkTimedOut,
     Idle,
+    /// A piece of what the user or a live model said, for the saved chat alone: never sent on.
+    Words {
+        ai: bool,
+        text: String,
+    },
     /// A prompt waits for the user (the bar shows Allow and Deny, and the voice client listens for
     /// yes or no); id 0 means no prompt is open any more.
     Approval {
@@ -1267,8 +1276,15 @@ impl VoiceBus {
                     | VoiceEvent::Push { .. }
                     | VoiceEvent::Live { .. }
                     | VoiceEvent::Level { percent: 0..=100 }
+                    | VoiceEvent::Words { .. }
             ) {
                 break;
+            }
+            if let VoiceEvent::Words { ai, text } = &event {
+                if let Some(model) = live() {
+                    crate::chats::words(*ai, text, model.id);
+                }
+                continue;
             }
             if matches!(event, VoiceEvent::Push { down: true }) {
                 // A request is likely to follow. Not composing: that would hold actions.

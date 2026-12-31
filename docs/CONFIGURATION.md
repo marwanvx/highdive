@@ -64,6 +64,7 @@ More than 200 other services from [models.dev](https://models.dev) are under **M
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `update_automatically` | `true` | Look for a new release once a day and download it. You choose when to install it. A copy built from source never updates itself. |
 | `pointer_speed` | `"instant"` | How long the pointer takes to travel to each click at most: `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). A short way takes less. The mouse pointer travels with Highdive's arrow, so each click waits that long; with `instant` it goes straight to its target. |
+| `save_chats` | `true` | Save what was asked, said and done to files in the state folder. See [Privacy](PRIVACY.md#saved-chats). |
 | `debug_log` | `false` | Write what happened, without any content, to a file in the state folder. See [Privacy](PRIVACY.md#debug-log). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
@@ -154,6 +155,7 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | `~/.config/highdive/config.toml` | Settings. |
 | `~/.local/state/highdive/remote-desktop.token` | Your permission for Highdive to see and control the screen on GNOME. |
 | `~/.local/state/highdive/debug-*.jsonl` | The [debug log](PRIVACY.md#debug-log), while it is on. |
+| `~/.local/state/highdive/chats/` | [Saved chats](PRIVACY.md#saved-chats), not encrypted, at most 50 MB. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
 | `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
 | `~/.cache/highdive/` | Speech models, reply voices, GPT-Live's video library and a downloaded update. |
@@ -168,7 +170,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech files. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, saved chats (in `chats\`), the bar's log, the debug log, and downloaded speech files. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 
 [Privacy](PRIVACY.md) says what leaves your computer.

@@ -55,7 +55,7 @@ With the switch off, a Google model still gets a picture when it asks to look, a
 
 What a live model reads to do its work (files, text on the screen, an approved clipboard read) goes to its maker, and so do your custom instructions and, if they are on, your memories. Requests typed for GPT-Live or Gemini Live Duplex, and all work GPT-Live hands on, go to the usual model of the same maker as a typed task does, with pictures of the window.
 
-If a lost connection cannot be joined again, or you start another talk within 30 minutes, the new session is sent the last part of the talk as text. Highdive writes no audio or transcript to disk. It asks Google, for Gemini Live and Duplex, and OpenAI not to store the session. The service of Gemini 4 Live has no such switch and holds the session so that a dropped connection can resume. What each maker keeps is set by its own terms; on its free plan, Google may use what you send to improve its products. The connection check sends no audio.
+If a lost connection cannot be joined again, or you start another talk within 30 minutes, the new session is sent the last part of the talk as text. Highdive writes no audio to disk; the words of the talk are in the [saved chat](#saved-chats). It asks Google, for Gemini Live and Duplex, and OpenAI not to store the session. The service of Gemini 4 Live has no such switch and holds the session so that a dropped connection can resume. What each maker keeps is set by its own terms; on its free plan, Google may use what you send to improve its products. The connection check sends no audio.
 
 ## What the images hide
 
@@ -96,6 +96,32 @@ Each service has its own terms. Check them for your account before sharing.
 | Any other listed provider | Its own terms, and the policy of the model's host where it passes requests on. Highdive has not reviewed them. |
 | OpenAI-compatible endpoint or Anthropic-compatible server of your own | The operator's retention policy. "Compatible" describes a protocol, not a privacy policy. |
 
+## Saved chats
+
+Highdive saves every chat on your computer, so that when something goes wrong you can see what was asked, what the AI said and what it did. It does this until you switch off **Settings → Save chats** (`save_chats` in the config file).
+
+**Where:** `~/.local/state/highdive/chats/` (`%LOCALAPPDATA%\highdive\chats\` on Windows), one plain text file a conversation, one JSON object a line. The files are **not encrypted**. On Linux your user account alone can read them; on Windows they are protected as the rest of your app data is. Highdive sends them nowhere. They take at most 50 MB: the oldest are deleted to make room.
+
+**What is in them:**
+
+- your requests and corrections, typed, or as text where speech was turned into text;
+- what the AI wrote or said, including what a live model says between steps;
+- each thing it did with its details, and the result, which can quote your screen, files and apps;
+- questions Highdive asked you and your yes or no, and how each task ended;
+- the provider, the model and the time.
+
+**Never:** pictures, sound, API keys, clipboard text read or copied by Highdive, or your custom instructions and the list of memories sent with a conversation. When your AI model hears you directly, the file only says that you spoke.
+
+**Passwords:** what Highdive types into a box your system marks as a password box is written as `[hidden]`. So is what it types where it cannot tell what the box is, and text with a Tab in it. This does not catch everything:
+
+- **A password you write or say in a request yourself is in the file.**
+- So is one typed into a box that is not marked as hidden, such as one in an app without accessibility support or a password prompt in a terminal that reports itself as an ordinary terminal.
+- So is one the AI reads on the screen or in a file, or writes in its own words or code before typing it.
+
+**Who else can read them:** any program running as you. The AI can too if a task reads them: a [script](SAFETY.md#scripts) asks you first, as for any hidden folder, unless approvals are off, and what it reads goes to your AI company. No script can change or delete them.
+
+**Delete them:** **Settings → Delete all chats**, or delete the files in the folder. Switching off **Save chats** stops the writing at once and keeps what is there. Uninstalling on Windows removes them if you say yes to removing your settings.
+
 ## Debug log
 
 Off unless you turn on **Settings → Record problems** (`debug_log` in the config file, or `highdive debug log on`). Highdive then writes one file a day, `debug-YYYY-MM-DD.jsonl`, to `~/.local/state/highdive/` (`%LOCALAPPDATA%\highdive\` on Windows). Your user account alone can read it, a day's file stops at 5 MB, and files older than a week are removed when a new one starts. Highdive sends it nowhere.
@@ -123,8 +149,8 @@ To delete it, turn it off and delete the `debug-*.jsonl` files. Turning it off a
 
 - Custom instructions are plain text in the config file. Memories are in `memory.json` in the state folder, readable by your user account alone. **Neither is encrypted.** Turning memory off keeps the file but stops sending it; delete memories in **Settings → Memory** or with `highdive memory clear`. What a provider already received stays under its retention terms.
 - API keys saved in Settings are in the system keyring (Secret Service; Credential Manager on Windows), never in the config file.
-- Screen images, audio and transcripts are not written to disk.
-- Conversations are not saved to disk. The spending record holds daily cost and counts, and `highdive timing` lists steps and times, not what you asked.
+- Screen images and audio are not written to disk.
+- Words are written to disk only as [saved chats](#saved-chats). The spending record holds daily cost and counts, and `highdive timing` lists steps and times, not what you asked.
 - `highdive ask` prints what a task reads from your screen or files in your terminal, and `HIGHDIVE_BENCH_TRACE` can save screenshots to a folder. Treat both outputs as sensitive.
 
 The other settings and files are listed in [Configuration](CONFIGURATION.md).

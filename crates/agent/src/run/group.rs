@@ -1,7 +1,7 @@
 //! Several actions from one reply, run in order with one view at the end. Each step is an ordinary
 //! call through [`Tools::run`]: the same parsing, policy, approvals, focus and Stop checks.
 use super::*;
-use crate::tools::step;
+use crate::tools::{GROUP, step};
 
 /// A step changed more of the view than this: a new page, dialog or scroll position.
 const NAVIGATED: f64 = 0.2;
@@ -169,7 +169,10 @@ impl<D: Desktop> Tools<D> {
     ) -> ToolResult {
         let expanded: Vec<(&str, Vec<_>)> = match steps.iter().map(step).collect() {
             Ok(steps) => steps,
-            Err(reject) => return ToolResult::failed(id, reject.to_string()),
+            Err(reject) => {
+                self.save_failure(GROUP, "bad arguments");
+                return ToolResult::failed(id, reject.to_string());
+            }
         };
         // More steps than one call may run without a look: the rest waits for the next one.
         let within = (expanded.iter().take(crate::tools::MAX_STEPS))
@@ -272,6 +275,8 @@ impl<D: Desktop> Tools<D> {
             text.push('.');
         }
         if let Some(why) = stopped {
+            // The steps that ran are saved; why the rest did not is said only here.
+            self.save_failure(GROUP, &why);
             self.release_pointer().await;
             text.push_str(&format!(" {why}"));
             if ran < total {

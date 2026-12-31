@@ -133,6 +133,8 @@ pub struct Link {
 
 /// See [`Session::status`].
 pub type Status = Box<dyn FnMut(&str, &str, bool) + Send>;
+/// Takes a piece of what was said: by the model when the flag is set.
+pub type Words = Box<dyn FnMut(bool, &str) + Send>;
 
 pub struct Session {
     pub model: &'static Model,
@@ -158,6 +160,8 @@ pub struct Session {
     /// A state name, what to tell the user (why it ended, or why it cannot see) and whether the
     /// model sees the screen. The state "said" is not one: its text is what the model said.
     pub status: Status,
+    /// Every piece of what the user said (false) and what the model said (true), shown or not.
+    pub words: Words,
     pub phrases: Phrases,
 }
 
@@ -246,6 +250,7 @@ struct State {
     owes: Option<Instant>,
     aloud: bool,
     speaker: Box<dyn Speaker>,
+    words: Words,
     notes: mpsc::UnboundedSender<Note>,
     jobs: JoinSet<()>,
     runs: Vec<Run>,
@@ -370,6 +375,7 @@ impl Session {
             owes: None,
             aloud: self.aloud,
             speaker: self.speaker,
+            words: self.words,
             notes,
             jobs: JoinSet::new(),
             runs: Vec::new(),
@@ -676,6 +682,7 @@ impl State {
                 self.stale = None;
             }
             Event::Heard(words) => {
+                (self.words)(false, &words);
                 self.active = Instant::now();
                 self.utterance.push_str(&words);
                 self.asked.push_str(&words);
@@ -690,6 +697,7 @@ impl State {
                 }
             }
             Event::Said(words) => {
+                (self.words)(true, &words);
                 self.active = Instant::now();
                 self.utterance.clear();
                 self.remember(false, &words);

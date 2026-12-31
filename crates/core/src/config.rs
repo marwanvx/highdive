@@ -258,6 +258,8 @@ pub(crate) struct Config {
     update_automatically: bool,
     /// Writes what happened, without any content, to a file in the state folder (see `debuglog`).
     debug_log: bool,
+    /// Saves what was asked, said and done to files in the state folder (see `chats`).
+    save_chats: bool,
     /// The live model that was chosen instead of `model` (see `live::MODELS`), or empty.
     live_model: String,
     /// Whether a live model that takes pictures also sees the focused window. Settings turns it on
@@ -313,6 +315,7 @@ impl Default for Config {
             show_guide: false,
             update_automatically: true,
             debug_log: false,
+            save_chats: true,
             live_model: String::new(),
             live_screen: false,
         }
@@ -612,6 +615,17 @@ pub fn debug_log_on() -> bool {
         .is_ok_and(|c| c.debug_log)
 }
 
+/// Whether chats are saved. As [`debug_log_on`], and on where there is no file yet.
+pub fn save_chats_on() -> bool {
+    let read = config_home().and_then(|home| fs::read_to_string(home.join("highdive/config.toml")));
+    match read {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+        read => read
+            .and_then(|text| Config::parse(&text))
+            .is_ok_and(|c| c.save_chats),
+    }
+}
+
 /// Replaces `path` with the finished file in one step.
 pub fn put_in_place(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
     let mut staged = Some(tmp);
@@ -844,7 +858,7 @@ pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
 }
 
 /// The chosen provider and model id, for the debug log.
-pub(crate) fn engine_ids() -> (String, String) {
+pub fn engine_ids() -> (String, String) {
     let c = load().unwrap_or_default();
     (c.engine, c.model)
 }
@@ -1129,6 +1143,9 @@ mod tests {
         assert_eq!(saved, toml::Table::try_from(new_install()).unwrap());
         // A file from before the guide never gets it.
         assert!(!Config::parse("engine = 'openai'").unwrap().show_guide);
+        // A file written before the key existed saves chats too.
+        assert!(Config::parse("engine = 'openai'").unwrap().save_chats);
+        assert!(!Config::parse("save_chats = false").unwrap().save_chats);
         change_settings_in(home.path(), &[("show_guide".into(), "false".into())]).unwrap();
         assert!(Config::default().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "false".into())]).unwrap();

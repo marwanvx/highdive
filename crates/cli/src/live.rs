@@ -279,6 +279,18 @@ fn talk(
         return Ok(());
     }
     let setup = setup(model)?;
+    let words = {
+        let bus = bus.clone();
+        move |ai, mut text: &str| {
+            // A frame holds only so much.
+            while !text.is_empty() {
+                let part = highdive_core::task::clip(text);
+                text = &text[part.len()..];
+                let words = VoiceEvent::Words { ai, text: part };
+                bus.lock().unwrap().send(words);
+            }
+        }
+    };
     let level = {
         let over = held.over.clone();
         move |percent| {
@@ -310,6 +322,7 @@ fn talk(
             level: Box::new(level),
             charge: Box::new(charge(spend, model)),
             status: Box::new(status),
+            words: Box::new(words),
             phrases: highdive_core::phrases(),
         };
         let link = live::open(model, key, setup, screen, None);

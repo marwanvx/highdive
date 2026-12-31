@@ -36,6 +36,85 @@ fn call(name: &str, args: &str) -> RawCall {
     RawCall { id, name, args }
 }
 
+/// The whole way to the file, in a process of its own so that it can have folders of its own.
+#[test]
+fn a_saved_chat_is_one_private_file_without_the_password() {
+    const DIR: &str = "HIGHDIVE_TEST_SAVING_CHATS";
+    const TEST: &str = "serve::tests::a_saved_chat_is_one_private_file_without_the_password";
+    if std::env::var_os(DIR).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(DIR, dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .env("XDG_STATE_HOME", dir.path().join("state"))
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        return;
+    }
+    highdive_core::chats::enable();
+    let rounds = vec![
+        vec![call("type_text", r#"{"text":"correct-horse"}"#)],
+        // The model repeats it where nothing says it is a secret.
+        vec![call(
+            "done",
+            r#"{"summary":"typed correct-horse for you","success":true}"#,
+        )],
+    ];
+    let (_dir, path, shared) = daemon(rounds, false);
+    shared.context.lock().unwrap().element = Some(Element {
+        role: "password text".into(),
+        name: "Password".into(),
+        ..Default::default()
+    });
+    let folder = highdive_core::chats::folder().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_, end, _) = runtime.block_on(ask(&path, "sign me in", true));
+    assert!(end.success, "{}", end.text);
+    highdive_core::chats::flush();
+    let files: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let saved = std::fs::read_to_string(&files[0]).unwrap();
+    println!("{}\n{saved}", files[0].file_name().unwrap().display());
+    assert!(!saved.contains("correct-horse"), "{saved}");
+    for fact in [
+        r#""event":"user""#,
+        "sign me in",
+        r#""tool":"type_text""#,
+        r#""event":"asked""#,
+        r#""allowed":true"#,
+        r#""event":"result""#,
+        "typed [hidden] for you",
+        r#""event":"end""#,
+    ] {
+        assert!(saved.contains(fact), "{fact}\n{saved}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&folder), mode(&files[0])), (0o700, 0o600));
+    }
+    // Switched off, the next line already is not written.
+    let config = highdive_core::folders::config_home()
+        .unwrap()
+        .join("highdive");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("config.toml"), "save_chats = false\n").unwrap();
+    highdive_core::chats::record(serde_json::json!({"event": "user", "text": "later"}));
+    highdive_core::chats::flush();
+    assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), saved);
+    highdive_core::chats::delete_all().unwrap();
+    assert!(!files[0].exists());
+}
+
 fn done() -> RawCall {
     call("done", r#"{"summary":"all set","success":true}"#)
 }

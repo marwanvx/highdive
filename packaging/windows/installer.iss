@@ -137,7 +137,7 @@ begin
   begin
     // Kept unless asked for, and always kept when nobody is there to ask.
     RemoveData := not UninstallSilent and (MsgBox('Also remove your Highdive settings, memory, ' +
-      'downloads and saved API keys?' + #13#10#13#10 + 'Choose No to keep them.',
+      'saved chats, downloads and saved API keys?' + #13#10#13#10 + 'Choose No to keep them.',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES);
     EndHighdive;
     if RemoveData then

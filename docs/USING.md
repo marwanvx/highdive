@@ -57,7 +57,7 @@ While you are typing in the box, the task holds further actions so your keys do 
 
 ## The conversation
 
-Highdive remembers the conversation while it runs, so "continue" or "no, the other one" works. It does not save it on your computer, and quitting forgets it. Your AI company keeps what it was sent [under its own terms](PRIVACY.md#retention).
+Highdive remembers the conversation while it runs, so "continue" or "no, the other one" works. Quitting forgets it: Highdive never reads it back. A copy for you to look at is [saved on your computer](PRIVACY.md#saved-chats); **Settings → Save chats** switches that off. Your AI company keeps what it was sent [under its own terms](PRIVACY.md#retention).
 
 The conversation survives a stop, a lost connection, a busy provider and changes to approvals, limits or pointer speed. With an API key it also survives new custom instructions, and a change of model with Anthropic or an OpenAI-compatible service.
 
@@ -144,7 +144,7 @@ What it needs is in [Compatibility](COMPATIBILITY.md#windows). The installer ins
 
 It is not signed, so Windows SmartScreen warns about an unknown publisher, and antivirus software may warn or block. To check that your download is the real one, run `certutil -hashfile Highdive-windows-x64-setup.exe SHA256` where you saved it and compare the result with the `.sha256` file on the [releases page](https://github.com/marwanvx/highdive/releases/latest).
 
-The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove Highdive, uninstall it in Windows Settings; your settings and saved keys stay unless you answer that they should go.
+The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove Highdive, uninstall it in Windows Settings; your settings, saved chats and saved keys stay unless you answer that they should go.
 
 What differs from the rest of this page:
 
@@ -167,7 +167,7 @@ Start with `highdive doctor`.
 | Daily limit reached | Raise it or turn it off in Settings, under **Safety**, or wait for the next day (UTC). |
 | Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and turns your microphone on. |
 | Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. That can include private text from your screen or files, so read it before you share it. |
-| Something went wrong and you want to report it | Turn on **Settings → Record problems**, do it again, then press **Open folder** and send the newest `debug-*.jsonl` file. It holds [nothing you typed, said or had on screen](PRIVACY.md#debug-log). In a terminal: `highdive debug log on`, `path` and `off`. |
+| Something went wrong and you want to report it | Turn on **Settings → Record problems**, do it again, then press **Open folder** and send the newest `debug-*.jsonl` file. It holds [nothing you typed, said or had on screen](PRIVACY.md#debug-log). What was asked, said and done is in the [saved chat](PRIVACY.md#saved-chats): read it before you share it. In a terminal: `highdive debug log on`, `path` and `off`. |
 | A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md#timing-trace) explains the entries. |
 
 ## Limits

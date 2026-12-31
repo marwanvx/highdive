@@ -45,6 +45,7 @@ use std::{
 };
 use tokio::time::{Instant as VerificationTime, sleep_until, timeout_at};
 
+pub(crate) mod chat;
 mod check;
 pub(crate) mod facts;
 mod focus;
@@ -464,6 +465,9 @@ pub struct Tools<D> {
     started: Instant,
     /// Told of every call before it runs (no result) and after it ended (with the result).
     observer: Option<Observer>,
+    /// Where the saved chat's lines go, and what the running call's inputs showed for them.
+    chat: Option<chat::Chat>,
+    seen: chat::Seen,
     text_dispatch: Option<Box<dyn Fn() + Send>>,
     progress: Option<Box<dyn Fn(Phase) + Send>>,
     style: StyleStore,
@@ -547,6 +551,8 @@ impl<D: Desktop> Tools<D> {
             entries: None,
             started: Instant::now(),
             observer: None,
+            chat: None,
+            seen: Default::default(),
             text_dispatch: None,
             progress: None,
             style: Box::new(highdive_core::change_subtitle_style),
@@ -586,6 +592,11 @@ impl<D: Desktop> Tools<D> {
     /// The model wrote `text`: shown only as the reply to something the user sent, never after a stop.
     pub(crate) fn said(&mut self, text: &str) {
         let text = text.trim();
+        if let Some(chat) = &self.chat
+            && !text.is_empty()
+        {
+            chat(serde_json::json!({"event": "ai", "text": text}));
+        }
         if self.answering && !text.is_empty() && self.supervisor.state() != State::Stopped {
             self.answered = true;
             if let Some(answer) = &self.answer {
@@ -637,6 +648,14 @@ impl<D: Desktop> Tools<D> {
         f: impl FnMut(&str, Option<&ToolResult>) + Send + 'static,
     ) -> Self {
         self.observer = Some(Box::new(f));
+        self
+    }
+
+    pub(crate) fn with_chat(
+        mut self,
+        chat: impl Fn(serde_json::Value) + Send + Sync + 'static,
+    ) -> Self {
+        self.chat = Some(Arc::new(chat));
         self
     }
 
@@ -839,6 +858,8 @@ impl<D: Desktop> Tools<D> {
         if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
             f(seen, None);
         }
+        let outer = std::mem::take(&mut self.seen);
+        let told = (self.chat.clone()).map(|chat| chat::Told::new(chat, &call, &mut self.seen));
         let typing = matches!(call, Call::TypeText { .. });
         let input = typing || matches!(call, Call::Click { .. } | Call::PressKeys { .. });
         // Typed text is still read back; a click or a key is not waited on for a live model.
@@ -885,6 +906,10 @@ impl<D: Desktop> Tools<D> {
         if let (Some(f), Some(seen)) = (&mut self.observer, &seen) {
             f(seen, Some(&result));
         }
+        if let Some(told) = told {
+            told.done(&result, self.seen);
+        }
+        self.seen.add(outer);
         result
     }
 
@@ -963,6 +988,9 @@ impl<D: Desktop> Tools<D> {
                     };
                     let fresh = Box::pin(self.desktop.input_context(at)).await;
                     current = fresh;
+                    if let Effect::Input(event) = &action.effect {
+                        self.seen.input(event, current.element.as_ref());
+                    }
                     // A named control may only be available in the element map. Recheck
                     // its identity at the pointer instead of reusing a vanished label.
                     if current.element.is_none()
@@ -1035,8 +1063,17 @@ impl<D: Desktop> Tools<D> {
         self.input_on(target, event, at, None).await.map(drop)
     }
 
+    /// A failure that no run call of its own puts in the saved chat.
+    pub(crate) fn save_failure(&self, tool: &str, why: &str) {
+        if let Some(chat) = &self.chat {
+            chat(serde_json::json!({"event": "result", "tool": tool, "ok": false, "text": why}));
+        }
+    }
+
     /// Record only a name already matched against the offered catalogue.
     pub(crate) fn invalid_arguments(&mut self, name: &str, why: &str) {
+        // Neither the arguments nor why, which can quote them: nobody knows where they would go.
+        self.save_failure(name, "bad arguments");
         if let Some(observer) = &mut self.observer {
             let why = format!("bad arguments: {why}");
             observer(name, Some(&ToolResult::failed("", why)));
@@ -1179,6 +1216,8 @@ impl<D: Desktop> Tools<D> {
         };
         let observed = context.window.as_ref().map(|window| window.id);
         self.check_input_window(expected, observed)?;
+        // Before the fallback: the saved chat keeps text only for a field seen just now.
+        let mut found = context.element.clone();
         if context.element.is_none() {
             context.element = on;
         }
@@ -1195,9 +1234,11 @@ impl<D: Desktop> Tools<D> {
                 _ = tokio::time::sleep(LATE) => {}
             }
             context = Box::pin(self.desktop.input_context(at)).await;
+            found = context.element.clone();
             let observed = context.window.as_ref().map(|window| window.id);
             self.check_input_window(expected, observed)?;
         }
+        self.seen.input(&event, found.as_ref());
         if matches!(event, InputEvent::Click(_) | InputEvent::DoubleClick(_)) {
             self.hit = (context.element.as_ref())
                 .filter(|e| !e.name.trim().is_empty())
@@ -2925,6 +2966,11 @@ impl<D: Desktop> Tools<D> {
                 let sensitive = sensitive.unwrap_or(false);
                 // Secrets are never read, and a newline or tab moves focus or submits instead of landing in the value.
                 let plain = !sensitive && !text.contains(['\n', '\r', '\t']);
+                if text.contains('\t') {
+                    self.seen.moves_on();
+                }
+                // A line break can submit or move on, so where it leaves the keyboard counts too.
+                let breaks = self.chat.is_some() && text.contains(['\n', '\r']);
                 let mut on = None;
                 let mut aimed = None;
                 // The element whose whole content the text is to become, when typing has to.
@@ -2998,6 +3044,10 @@ impl<D: Desktop> Tools<D> {
                     self.input_on(Target::Focused, event, None, on).await?;
                 }
                 self.settle(&before, &[], VerificationTime::now()).await?;
+                if breaks {
+                    let now = Box::pin(self.desktop.input_context(None)).await;
+                    self.seen.typed_into(now.element.as_ref());
+                }
                 said("text input sent")
             }
             Call::PressKeys { keys, ms } => self.press_keys(keys, ms).await,

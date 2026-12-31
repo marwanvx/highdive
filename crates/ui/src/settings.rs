@@ -28,6 +28,16 @@ mod ffi {
         #[cxx_name = "openAsUser"]
         fn open_as_user(self: &Preferences, url: QString) -> bool;
 
+        /// The folder of the saved chats, made if need be; empty when it cannot be.
+        #[qinvokable]
+        #[cxx_name = "chatsFolder"]
+        fn chats_folder(self: &Preferences) -> QString;
+
+        /// Delete every saved chat. Empty, or why it could not be.
+        #[qinvokable]
+        #[cxx_name = "deleteChats"]
+        fn delete_chats(self: &Preferences) -> QString;
+
         /// Every setting from config.toml as JSON `{config, tiers}`, or `{error}`.
         #[qinvokable]
         fn snapshot(self: &Preferences) -> QString;
@@ -307,6 +317,20 @@ impl ffi::Preferences {
         }
         .as_str()
         .into()
+    }
+
+    fn chats_folder(&self) -> ffi::QString {
+        highdive_core::chats::open_folder()
+            .map(|folder| folder.display().to_string())
+            .unwrap_or_default()
+            .as_str()
+            .into()
+    }
+
+    fn delete_chats(&self) -> ffi::QString {
+        highdive_core::chats::delete_all()
+            .err()
+            .map_or_else(Default::default, |e| e.to_string().as_str().into())
     }
 
     fn is_loopback(&self, url: ffi::QString) -> bool {

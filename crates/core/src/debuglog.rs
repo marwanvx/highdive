@@ -284,7 +284,7 @@ pub(crate) fn action(call: &str) -> &'static str {
 
 /// What sort of failure an error message tells of, as a fixed word of ours. The message itself can
 /// quote content, so none of it is kept.
-fn category(message: &str) -> &'static str {
+pub fn category(message: &str) -> &'static str {
     // Later lines list what is open.
     let message = message
         .lines()

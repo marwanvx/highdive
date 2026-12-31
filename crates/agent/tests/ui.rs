@@ -156,6 +156,8 @@ impl Ui {
             .envs(env.iter().copied())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .env("XDG_CONFIG_HOME", home.path())
+            // Settings can delete saved chats: never the user's.
+            .env("XDG_STATE_HOME", home.path())
             .env("QT_QUICK_BACKEND", "software")
             .env_remove("WAYLAND_DISPLAY")
             // The page talks to the keyring on the session bus: never to the user's.
@@ -3032,6 +3034,38 @@ fn recording_problems_is_turned_on_and_off_in_settings() {
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn saved_chats_are_switched_off_and_deleted_in_settings() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"openai\"\n", VOICE_STUB);
+    let chats = ui.config.path().join("highdive/chats");
+    std::fs::create_dir_all(&chats).unwrap();
+    let chat = chats.join("chat-old.jsonl");
+    std::fs::write(&chat, "{}\n").unwrap();
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // From the end of the home page: "Setup guide", "Record problems", the two buttons, the switch.
+    for _ in 0..5 {
+        shift_tab(&c);
+    }
+    pause(600);
+    shoot_page(&c, root, page, "save-chats");
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, "save_chats = false");
+    pause(600);
+    shoot_page(&c, root, page, "save-chats-off");
+    assert!(chat.exists(), "switching off keeps what is there");
+    // "Delete all chats", then from "Cancel", where the question starts, to its yes.
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    pause(600);
+    shoot_page(&c, root, page, "delete-all-chats");
+    assert!(chat.exists(), "not before the yes");
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    until("the chats to be gone", || (!chat.exists()).then_some(()));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn a_guide_closed_midway_returns_and_is_driven_by_the_keyboard() {
     let (_dir, mut ui) = bar_with_stub("show_guide = true\n", VOICE_STUB);
     let (c, root, _, _) = connect();
@@ -3377,7 +3411,7 @@ fn status(ui: &mut Ui, state: &str, text: &str) {
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn playful_words_fill_the_wait_without_moving_the_bar() {
     let mut ui = Ui::start("");
-    let (c, root, _, _) = connect();
+    let (c, root, w, h) = connect();
     status(&mut ui, "working", "click {}");
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(1200);
@@ -3388,13 +3422,18 @@ fn playful_words_fill_the_wait_without_moving_the_bar() {
         shoot(&c, root, (g.0 - 40, g.1 - 10, g.2 + 80, g.3 + 20), name);
     };
     shot("musing-0");
-    let first = stop_button(&c, bar);
+    // The end of the words, left of Stop. Some words are as wide as others, so Stop may stay where it is.
+    let (x, y) = stop_button(&c, bar);
+    let words = || {
+        let seen = screen(&c, root, w, h);
+        let at = |y: i16| (y as usize * usize::from(w) + x as usize) * 3;
+        (y - 5..y + 5)
+            .flat_map(|y| seen[at(y) - 3 * 60..at(y) - 3 * 14].to_vec())
+            .collect::<Vec<_>>()
+    };
+    let first = words();
     pause(2300);
-    assert_ne!(
-        stop_button(&c, bar),
-        first,
-        "no playful words after two seconds"
-    );
+    assert!(words() != first, "no playful words after two seconds");
     for n in 1..4 {
         let now = geometry(&c, bar);
         assert!(

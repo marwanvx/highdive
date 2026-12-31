@@ -223,7 +223,10 @@ impl Batch {
             Err(reject) => {
                 use highdive_core::task::Phase;
                 match &reject {
-                    Reject::UnknownTool(_) => tools.phase(Phase::UnknownTool),
+                    Reject::UnknownTool(_) => {
+                        tools.save_failure(name, "unknown tool");
+                        tools.phase(Phase::UnknownTool);
+                    }
                     Reject::BadArguments { tool, why } => tools.invalid_arguments(tool, why),
                 }
                 ToolResult::failed(id, reject.to_string())
