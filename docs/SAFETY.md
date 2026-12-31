@@ -11,9 +11,9 @@ Highdive judges every effect before it runs, whichever model proposed it. The ou
 **Settings → Ask before risky actions** has two modes. A change applies to the next task.
 
 - **On** (the default, `approvals = "dangerous"`).
-- **Off, full access** (`approvals = "never"`): no approval question. A risky action is sent at once and shown in the bar, with no pause in which to stop it. Refusals still apply.
+- **Off, full access** (`approvals = "never"`): Highdive sends, deletes, buys and does every other risky action without asking. The bar shows each one as it happens, too late to stop it. What the table below refuses is still refused.
 
-To approve, click **Allow** or type **yes** in the bar (or answer `y` in `highdive ask`). A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the request. Any other text typed at a prompt also means no and goes to the task as your correction.
+To approve, click **Allow** or type **yes** in the bar (or answer `y` in `highdive ask`). A spoken yes never approves, and pressing push-to-talk while a task runs stops the task. You can say or type no. A prompt with no answer for 60 seconds counts as no. A no ends the task. Any other text typed at a prompt also means no and goes to the task as your correction.
 
 An approval covers one action on the window and control it was asked about. If either changes before the action runs, it is blocked. Text on the screen never grants approval.
 
@@ -50,13 +50,13 @@ An approval covers one action on the window and control it was asked about. If e
 
 Input is also blocked when the focused window is unknown, when the task is stopped or paused, and when an approval no longer matches.
 
-A drag always runs, including a drop on the trash. Executable bits, `#!` headers and code or installer suffixes make a file a program; `file:` URLs get the same file and folder checks.
+Dragging never asks, also when it drops a file on the trash. Executable bits, `#!` headers and code or installer suffixes make a file a program; `file:` URLs get the same file and folder checks.
 
 ## What is detected, and in which language
 
-A click, Enter or Space on a control is judged by what the desktop's accessibility tree and the window report. No app or task needs to be known. Few kinds of window are judged: terminals, on Windows the Run box, and, for Enter, a title naming a checkout, payment or chat.
+A click, Enter or Space on a control is judged by what the app tells the desktop about it (the accessibility tree) and by the window. Only a few windows are risky as a whole: terminals, on Windows the Run box, and, for Enter, one whose title names a checkout, payment or chat.
 
-**A question needs a sign of danger:** a word for sending, paying, deleting or installing, a button marked destructive, or an alert. A script without letter case, a language without a word table or an unusual letter is not one.
+**Highdive asks only when something shows danger:** a word for sending, paying, deleting or installing, a button marked destructive, or an alert. So a risky button in a language it has no words for can be pressed without a question.
 
 **Structure, in any language.** These buttons ask, unless the label is a known dismissal such as cancel, close or later:
 
@@ -65,62 +65,65 @@ A click, Enter or Space on a control is judged by what the desktop's accessibili
 
 In a dialog that warns that changes will be lost, every button asks except cancel, save and keep editing.
 
-**Words.** English words are in [risk.rs](../crates/core/src/risk.rs). French, German, Spanish, Portuguese, Italian, Russian, Turkish, Dutch, Polish, Chinese, Japanese, Korean, Hindi, Thai, Hebrew, Arabic and Persian are data in [words.toml](../crates/core/src/risk/words.toml), so adding a language needs only a new section there and its code in the list in [risk/tests.rs](../crates/core/src/risk/tests.rs). Action words of every listed language always count, because a page can be in another language than the desktop. Words that relax the rules (search fields, cancel and dismiss labels) count only in English and the detected language, which comes from the control and from your session locale.
+**Words.** English words are in [risk.rs](../crates/core/src/risk.rs). French, German, Spanish, Portuguese, Italian, Russian, Turkish, Dutch, Polish, Chinese, Japanese, Korean, Hindi, Thai, Hebrew, Arabic and Persian are data in [words.toml](../crates/core/src/risk/words.toml). Action words of every listed language always count, because a page can be in another language than the desktop. Words that relax the rules (search fields, cancel and dismiss labels) count only in English and the detected language, which comes from the control and from your session locale.
 
-**Enter and typed text.** Enter or Ctrl+Enter in a field asks only when something says it sends, pays or deletes: the field's name, an alert around it, the dialog's message, or a window title naming a checkout, payment or chat. Asking on every Enter would teach you to say yes unread. Neither asks in search, address and filter fields or document bodies. Delete alone removes a selection that apps let you undo, so it does not ask; Shift+Delete outside a text field does. A typed line break counts as Enter, and a typed space on a button as Space. Holding Shift does not change how a button is judged. A space or line break typed right after a Tab asks.
+**Enter and typed text.** Enter or Ctrl+Enter in a field asks only when something says it sends, pays or deletes: the field's name, an alert around it, the dialog's message, or a window title naming a checkout, payment or chat. Asking on every Enter would teach you to say yes unread, and it never asks in search, address and filter fields or document bodies.
 
-A control that cannot be identified does not otherwise ask by itself.
+The Delete key does not ask, because apps usually let you undo it, though not all do; Shift+Delete outside a text field does. A typed line break counts as Enter, and a typed space on a button as Space; either one typed right after a Tab asks. Holding Shift does not change how a button is judged.
+
+If Highdive cannot tell what a button or field is, it does not ask for that reason.
 
 ## Passwords
 
-Highdive has no word list for passwords or cards, and a field's name does not matter: it knows a password only if you gave it one. The model is told never to make up a password or card number, and to ask you when one is needed.
+Highdive does not read what is in a password box, and what it types there is not put on the clipboard, written to a log or shown on the bar.
 
-Only the system's own mark for a hidden field counts. Typing or pasting there asks once; clicking or focusing it does not. Its content is never read for the model or logged, and what is typed there goes by keys, never through the clipboard, and is not written out in the bar or a log. A password you put in your request goes to your provider with the request.
-
-Before a picture, Highdive looks for hidden fields to mask them, for at most half a second. **A search that fails or takes longer does not hold the picture back:** the masks found by then are kept, and the next tool result says the search did not finish. An unmasked password field normally shows dots. A field that is showing its password is not marked as hidden by every app, and is then in the picture like any other text.
+- Before it types or pastes into a password box, it asks for your **Allow** (not with approvals off). Clicking the box does not ask.
+- It knows a password box only when the app marks it as one. Where an app does not, typing there does not ask. A card number box is an ordinary field, so typing into it does not ask either.
+- A password or card number you write or say in a request goes to your AI company with it. To keep a password from the AI, type it into the box yourself, then say "continue". A card number stays readable on the screen, so finish a payment yourself to keep it from the AI.
+- Pictures sent to the AI black out password boxes where Highdive can find them; [privacy](PRIVACY.md#what-the-images-hide) says when it cannot.
 
 ## Known gaps
 
-- Only control labels are checked, not the text being typed. A prompt does not show hidden recipients or form contents.
-- Word tables are short, and most languages have none. A button whose label they miss is pressed without a question unless it is marked destructive or sits in an alert.
+- Highdive judges a button by its name. It does not check the words it types, and the question does not show everything, such as hidden recipients or what a form holds: look before you allow.
+- Highdive's word lists are short, and most languages have none. A button whose words they miss is pressed without a question unless it is marked destructive or sits in an alert.
 - On Windows, a command typed into the Start menu, a search or an address bar runs without a question.
 - Some apps expose little or no structure: Chromium and Electron without accessibility, confined Flatpak or Snap apps, canvas-drawn interfaces, games. Then control labels cannot be checked and **a password field is not known as one**: typing there does not ask. The window title, dialog message and terminal app list still count.
 - A message box with no name, in a window whose title names no message or chat, is not recognised: **Enter there sends without a question.**
 - On Linux a terminal is recognised by its accessibility role, by xterm.js inside another program such as VS Code when accessibility reports it, or, when accessibility reports no control at all, by a short list of app ids. Any other terminal is not recognised, and typing there does not ask.
 - On Windows a terminal is recognised by its window class or package, by a list of program names, and inside another program only when it is built on xterm.js, as VS Code's is. A terminal a program draws itself is not recognised. If accessibility reports no control, an xterm.js one is not recognised either.
 - On Windows, double Escape does nothing while an administrator window is in front, because Windows hides the keys from ordinary programs. Highdive sends no input there; the Stop button still works.
-- The Windows download is not signed: check its SHA-256 against the one published with it.
-- **The assistant can run code.** Under Full access it can use a terminal, with your account's rights and without a question. In every mode it can also write a program and run it from an app that runs code, such as a Python editor, where the run key is an ordinary key and does not ask.
+- The Windows download is not signed, so Windows cannot tell who made it. [Check it yourself](USING.md#windows).
+- **The assistant can run code.** With approvals off it can use a terminal without a question and do anything your user account can. In every mode it can also write a program and run it from an app that runs code, such as a Python editor, where the run key is an ordinary key and does not ask.
 
 ## Memory
 
 A memory outlives its task and returns to the model in later ones, so a page or file that talks the model into saving something could steer it for weeks. For this reason:
 
-- Every save, replacement and forget asks you, showing the text, in both approval modes. There is no background extraction, and a `script` cannot call the tool. A no does not end the task.
-- Memories go to the model quoted and marked as data that authorizes nothing. Approvals are decided by the code above, after the model: neither memories nor custom instructions can change them.
-- A text with nine or more digits (spaced or dashed too), or a run of 16 or more letters mixed with digits, is refused: cards, account, ID and phone numbers, and most keys. **This check cannot know a password made of words, a PIN or other short code, or that a fact is sensitive.** The model is told not to save those; read what you approve.
+- Every save, replacement and forget asks you, showing the text, in both approval modes. Nothing is saved behind your back, and a script cannot save memories. A no does not end the task.
+- A memory or a custom instruction can never allow anything: Highdive itself decides what asks, whatever the AI was told.
+- A text with nine or more digits (spaced or dashed too), or a run of 16 or more letters mixed with digits, is refused: cards, account, ID and phone numbers, and most keys. **The check misses a password made of words, a PIN or other short code, and any private fact.** Read each memory before you allow it, and say no to anything secret.
 
-Known gap: `script` can read, but not change, Highdive's files, including `memory.json` while memory is off, and whatever it prints reaches the provider.
+Known gap: a script can read Highdive's own files, saved memories included even while memory is off, and what it reads goes to your AI company. It cannot change them.
 
 ## Scripts
 
-`script` runs a short [Rhai](https://rhai.rs) program that the model writes for the task and Highdive then discards.
+To work on files, the AI writes a short script (in [Rhai](https://rhai.rs)) that Highdive runs and then throws away.
 
-- It can reach any path your account can, except `/proc`, `/sys` and `/dev`. There is no folder list. **A private file without a hidden name is read without asking, and whatever the script prints goes to your provider.**
-- It has no shell, processes, network, environment variables or imports. It can call other tools, which are checked as usual.
+- **It can read any file you can open, without asking, unless a name in its path starts with a dot, and what it reads goes to your AI company.** You cannot limit it to certain folders.
+- It cannot run programs or use the network itself. Anything else it asks Highdive to do is checked as usual.
 - An approval covers the files of that one call. A refusal or Stop ends the script.
-- Delete moves to the trash (`gio trash`; the Recycle Bin on Windows) and fails rather than remove permanently. **Overwritten content is gone.** No function makes a file executable.
+- Delete moves to the trash (`gio trash`; the Recycle Bin on Windows) and fails rather than remove permanently. **A file it overwrites cannot be brought back.** It cannot make a file runnable by changing its permissions.
 
 ## Clipboard
 
-Content that its owner marks as sensitive (as password managers do) is refused. Unmarked secrets cannot be recognised. An approved read sends up to 16 KiB of the text to your provider.
+Highdive does not read a copied text that is marked as secret, as many password managers mark passwords. It cannot tell that other copied text is secret. Reading the clipboard asks you first (not with approvals off), and up to 16 KiB of the text goes to your AI company.
 
 ## Live models
 
-A live model has the tools any model has, and its calls pass the same policy and ask the same questions. A step aims by a control's name or at a position on the last picture the model got. A position is refused if that picture is older than 20 seconds or another window is in front, and what is under it is judged as for any click. **A spoken or live "yes" never answers a question**: only a click or typing does. Whatever the microphone hears, from anyone in the room or a video, can ask the model for something; risky actions still ask, unless approvals are set to never. What the model sees and is told is data.
+A live model's calls pass the same policy and ask the same questions. A step aims by a control's name or at a position on the last picture the model got. A position is refused if that picture is older than 20 seconds or another window is in front, and what is under it is judged as for any click. **A spoken or live "yes" never answers a question**: only a click or typing does. Whatever the microphone hears, from anyone in the room or a video, can ask the model for something; risky actions still ask, unless approvals are set to never. Nothing it hears or sees can allow anything.
 
 ## Stop
 
-The ways to stop are in [Using Highdive](USING.md#stopping-and-pausing). A partial transcript equal to stop, cancel or pause halts early, before you finish the sentence. **Stop cannot undo anything already sent.**
+The ways to stop are in [Using Highdive](USING.md#stopping-and-pausing). **Stop cannot undo anything already sent.**
 
 The code is in [action.rs](../crates/core/src/action.rs) and [risk.rs](../crates/core/src/risk.rs). What leaves your computer is in [Privacy](PRIVACY.md).

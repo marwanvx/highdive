@@ -17,10 +17,10 @@ HOW TO START
 
   The first time, a short setup guide opens. Choose an AI provider. You need your own account or
   key, and the provider may charge you. Speaking to it is optional.
-  A small black bar appears at the top of the screen. Point at it for its buttons: microphone,
-  type and Settings. Ctrl+Alt+Enter opens the text box from anywhere.
-  To talk: choose speech in Settings > Voice, download it, and press the microphone button.
-  With "Hold keys" chosen, hold Windows+Alt+Space while you speak.
+  A small drop with two eyes appears at the top of the screen. Point at it for its buttons:
+  microphone, type and Settings. Ctrl+Alt+Enter opens the text box from anywhere.
+  To talk: choose how it hears you in Settings > Voice, then press the microphone button, or hold
+  Windows+Alt+Space while you speak.
 
 
 WHAT WINDOWS MAY WARN ABOUT
@@ -38,22 +38,22 @@ WHAT WINDOWS MAY WARN ABOUT
 
 
 WHAT IT SENDS
-  With a provider chosen, what you ask and pictures of the window you are working in go to that
-  provider. If you choose Deepgram for speech, what you say while holding the keys goes to
-  Deepgram. With neither chosen, nothing is sent. Downloads of speech or text-reading files
-  happen only when you press Download.
+  With a provider chosen, what you ask, pictures of the window you are working in and what the
+  task reads go to that provider. A live model also hears you while you talk to it. If you choose
+  Deepgram, what you say goes to Deepgram. With neither chosen, nothing you do is sent.
+  Once a day Highdive asks GitHub for a new version; Settings can turn that off.
 
 
 HOW TO STOP IT
-  * Stop a task: the round Stop button beside the bar, or press Escape twice, or move the mouse
-    while Highdive is using it. Double Escape does not work while an administrator window is in
+  * Stop a task: the round Stop button beside the words, or press Escape twice, or move the mouse
+    while Highdive is dragging. Double Escape does not work while an administrator window is in
     front: use the Stop button.
   * Close Highdive completely: right-click the bar, then "Quit Highdive".
 
 
 WHAT IT CANNOT DO
-  It cannot act in programs run as administrator, on permission prompts or on the lock screen.
-  It waits until you are back in another window.
+  It cannot act on permission prompts or on the lock screen, and in programs run as administrator
+  only after you press "Restart as administrator" on the bar and Windows asks you.
   On Windows 10 it gets no picture of some windows that have see-through parts.
   It may not recognise a terminal that a program draws itself, and then types there without asking.
 

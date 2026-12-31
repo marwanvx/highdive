@@ -1,49 +1,52 @@
 # Sources of the Gemini live fixtures
 
-One JSON message per file, copied from the maker's documents, SDK tests or CLI tests (read on 2026-12-27; nothing was run).
-Only two mechanical edits were made where the source is a Python literal: trailing commas removed and common indentation stripped. Keys and values are unchanged.
-"highdive-notes/live/docs/..." is the local copy of the maker's documents. The https files were downloaded as .md.txt; line numbers are of that download.
-`gemini-live-duplex-1` uses the same messages; no Duplex-only server example exists apart from media.standby/active.
+One JSON message per file, copied from the maker's documents, SDK tests or CLI tests (read on 2026-12-27; nothing was run). Only two mechanical edits were made where the source is a Python literal: trailing commas removed and common indentation stripped. Keys and values are unchanged. `gemini-live-duplex-1` uses the same messages; the only Duplex server examples are media.standby and media.active.
+
+In the table:
+
+- `T` is googleapis/python-genai@a758a472 (3.12.0), `google/genai/tests/interactions/test_live_interactions.py`;
+- `CLI` is google-gemini/gemini-api-cli@f1c3b2be, `internal/cli/custom/envruntime/events_test.go`, not Live-specific;
+- `docs:` marks the maker's documents, not kept in this repository, and `LI:n` is line n of `docs:gemini-live-api-live-interactions.md`. The https files were downloaded as .md.txt, and line numbers are of that download.
 
 | file | source (file:lines) | note |
 |---|---|---|
-| client-create-rest-body.json | highdive-notes/live/docs/gemini-live-api-live-interactions.md:394-404 | HTTP POST body, not a WebSocket frame |
-| client-connect.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:1795 |  |
-| client-input-text.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:165-168 |  |
-| client-input-image.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:673-680 | "BASE64_IMAGE" is the test placeholder, not real base64 |
-| client-function-result.json | google-gemini/gemini-api-cli@f1c3b2be internal/cli/custom/envruntime/events_test.go:292 | maker CLI (gemini-api-cli), not an SDK; key order as in source |
-| client-update-system-instruction.json | highdive-notes/live/docs/gemini-live-api-live-interactions.md:988-991 |  |
-| client-tool-declaration.json | highdive-notes/live/docs/gemini-live-api-live-interactions.md:898-909 | one entry of tools[], not a whole message |
-| client-complete.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:1792 |  |
-| client-cancel.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:1793 |  |
-| client-disconnect.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:1794 |  |
-| server-connected.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:1883-1886 | mock server in the SDK test; the doc (LI:1576) says the real event omits interaction_id |
-| server-batch-frame.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:1881-1896 | one frame carrying several events |
+| client-create-rest-body.json | docs:gemini-live-api-live-interactions.md:394-404 | HTTP POST body, not a WebSocket frame |
+| client-connect.json | T:1795 |  |
+| client-input-text.json | T:165-168 |  |
+| client-input-image.json | T:673-680 | "BASE64_IMAGE" is the test placeholder, not real base64 |
+| client-function-result.json | CLI:292 | key order as in source |
+| client-update-system-instruction.json | docs:gemini-live-api-live-interactions.md:988-991 |  |
+| client-tool-declaration.json | docs:gemini-live-api-live-interactions.md:898-909 | one entry of tools[], not a whole message |
+| client-complete.json | T:1792 |  |
+| client-cancel.json | T:1793 |  |
+| client-disconnect.json | T:1794 |  |
+| server-connected.json | T:1883-1886 | mock server in the SDK test; the doc (LI:1576) says the real event omits interaction_id |
+| server-batch-frame.json | T:1881-1896 | one frame carrying several events |
 | server-status-in-progress.json | https://aistudio.google.com/api-reference/interactions-api.md.txt:3607-3611 | from the unary/SSE Interactions reference, same event name |
-| server-status-idle.json | google-gemini/gemini-api-cli@f1c3b2be internal/cli/custom/envruntime/events_test.go:470 | gemini-api-cli (same wire protocol family, not Live-specific); no interaction_id |
-| server-audio-start.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2761-2765 |  |
-| server-audio-append.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2770-2774 | "AAA=" is 2 zero bytes |
-| server-audio-stop.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2779 |  |
-| server-transcript-start-user.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2784-2789 |  |
-| server-transcript-delta-interim.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2794-2799 | interim deltas are ignored for the final text |
-| server-transcript-stop.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2808 |  |
-| server-interrupted.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2823 |  |
-| server-requires-reconnection.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2828 |  |
-| server-function-call.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2833-2838 |  |
-| server-media-standby.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2813 |  |
-| server-media-active.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2818 |  |
-| server-step-start.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:115-119 | ignore this event |
-| server-completed.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:810-814 | status is an object here, a string in status_update |
-| server-cancelled.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:2233-2236 |  |
+| server-status-idle.json | CLI:470 | no interaction_id |
+| server-audio-start.json | T:2761-2765 |  |
+| server-audio-append.json | T:2770-2774 | "AAA=" is 2 zero bytes |
+| server-audio-stop.json | T:2779 |  |
+| server-transcript-start-user.json | T:2784-2789 |  |
+| server-transcript-delta-interim.json | T:2794-2799 | interim deltas are ignored for the final text |
+| server-transcript-stop.json | T:2808 |  |
+| server-interrupted.json | T:2823 |  |
+| server-requires-reconnection.json | T:2828 |  |
+| server-function-call.json | T:2833-2838 |  |
+| server-media-standby.json | T:2813 |  |
+| server-media-active.json | T:2818 |  |
+| server-step-start.json | T:115-119 | ignore this event |
+| server-completed.json | T:810-814 | status is an object here, a string in status_update |
+| server-cancelled.json | T:2233-2236 |  |
 | server-error-not-found.json | https://aistudio.google.com/docs/api-errors.md.txt:114-120 |  |
-| server-error-invalid-argument.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:1454-1457 |  |
+| server-error-invalid-argument.json | T:1454-1457 |  |
 | http-error-body.json | https://aistudio.google.com/docs/api-errors.md.txt:101-106 | HTTP error body |
-| usage-duration.json | googleapis/python-genai@a758a472 (3.12.0) google/genai/tests/interactions/test_live_interactions.py:3029-3034 | usage object only |
+| usage-duration.json | T:3029-3034 | usage object only |
 | usage-tokens-rest.json | https://aistudio.google.com/api-reference/interactions-api.md.txt:869-882 | usage object from a unary REST response, not from a live event |
-| server-error-too-many-requests.json | google-gemini/gemini-api-cli@f1c3b2be internal/cli/custom/envruntime/events_test.go:743 | gemini-api-cli parser test, not Live-specific |
-| server-error-authentication.json | google-gemini/gemini-api-cli@f1c3b2be internal/cli/custom/envruntime/events_test.go:748 | gemini-api-cli parser test, not Live-specific |
-| server-error-model-not-found.json | google-gemini/gemini-api-cli@f1c3b2be internal/cli/custom/envruntime/events_test.go:739 | gemini-api-cli parser test, not Live-specific |
-| server-error-numeric-code.json | google-gemini/gemini-api-cli@f1c3b2be internal/cli/custom/envruntime/events_test.go:731 | gemini-api-cli: numeric code; accept it |
+| server-error-too-many-requests.json | CLI:743 | parser test |
+| server-error-authentication.json | CLI:748 | parser test |
+| server-error-model-not-found.json | CLI:739 | parser test |
+| server-error-numeric-code.json | CLI:731 | numeric code; accept it |
 
 ## No maker example (no fixture; do not invent one)
 

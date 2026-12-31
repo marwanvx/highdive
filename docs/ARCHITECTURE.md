@@ -37,7 +37,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 | [ui](../crates/ui/) | The `highdive-ui` binary (QML through cxx-qt) |
 | [bench](../crates/bench/src/) | Replay latency budgets and the voice model benchmark |
 
-`core` depends on no other workspace crate, and `voice` only on `core`. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
+`core` depends on no other workspace crate, and `voice` only on `core` and `desktop`. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 
 ## Path of a request
 

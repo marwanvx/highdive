@@ -44,7 +44,7 @@ Change your mind while it works: "no, the other one", or "also add the weight". 
 - **Type, talk, or have a conversation.** Speech can be turned into text on your own computer. Pick a **live** Gemini or OpenAI model and it listens, answers, sees your screen and does the work while you talk.
 - **It shows you, too.** It can point and draw on your screen to explain where something is.
 - **Small and native.** Written in Rust and Qt, with no browser inside. The Windows installer is about 22 MB, and Highdive is made to run on older 64-bit computers too.
-- **Private by design.** No Highdive account and no tracking. Your keys stay in your system's own key store.
+- **Private by design.** No Highdive account and no tracking. Keys you save go into your system's own key store and are sent only to the company or server they are for.
 
 ## Highdive and Skydive
 
@@ -100,13 +100,13 @@ Highdive is the hands. The AI is the brain. A stronger model finishes harder job
 
 An **API key** is a long code that lets Highdive use your account with that company. Keep it secret, like a password.
 
-There is no spending limit at first. If you use an API key, set a daily limit in **Settings → Safety**. [It does not cover every company](docs/CONFIGURATION.md#provider-and-spending).
+There is no spending limit at first. If you use an API key, set a daily limit in **Settings → Safety**. For some companies it cannot count the cost, so [check their billing page too](docs/CONFIGURATION.md#provider-and-spending).
 
 ## You stay in control
 
 - **It asks before risky steps.** Before it sends, deletes or buys, it shows what it is about to do and waits for your **Allow**. It cannot recognize every risky step, so [some can be missed](docs/SAFETY.md#known-gaps).
 - **Stop it at any moment.** Press **Escape twice**, or click the Stop button beside the bar. Stop cannot undo what is already done.
-- **You choose who sees your screen.** Until you choose an AI, no request or picture of your screen leaves your computer. After that, the company you chose gets your requests, pictures of the window you are using (or of the whole screen, when no app is in front) and what the task needs, such as text it reads there. [See exactly what is sent](docs/PRIVACY.md).
+- **You choose who sees your screen.** Until you choose an AI, no request or picture of your screen leaves your computer. After that, the company you chose gets your requests, pictures of the window you are using (or of the whole screen, when no app is in front) and what the task needs, such as text it reads there or in your files. [See exactly what is sent](docs/PRIVACY.md).
 - **We get nothing.** Highdive does not send us your requests, your screen or your usage.
 
 AI makes mistakes, so check work that matters.
@@ -123,7 +123,7 @@ Yes, you can write to it in the language you use. The buttons and menus are in E
 
 ### Who hears my voice?
 
-That depends on what you choose. Speech can be turned into text on your own computer, so no recording leaves it. Online voice and live models send your voice to the company you chose. [More about voice and privacy](docs/PRIVACY.md).
+That depends on what you choose. Speech can be turned into text on your own computer, so no recording leaves it; the words go to the AI you chose, like typed ones. Online voice and live models send your voice to the company you chose. [More about voice and privacy](docs/PRIVACY.md).
 
 ### Can I use my computer while it works?
 

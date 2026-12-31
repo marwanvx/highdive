@@ -1,8 +1,8 @@
 # Sources
 
-Each file is one JSON block copied word for word. Documents are in `/home/marwan/highdive-notes/live/docs/`. Line numbers are those of the JSON lines (fences excluded). The `openai-ref-*` page is https://developers.openai.com/api/reference/resources/live/primary-websocket.md (fetched 2026-12-27).
+Each file is one JSON block copied word for word from OpenAI's documents, which are not kept in this repository. Line numbers are those of the JSON lines (fences excluded). The `openai-ref-*` page is https://developers.openai.com/api/reference/resources/live/primary-websocket.md (fetched 2026-12-27).
 
-`client.*` is what we send, `server.*` what we read. Examples ids are placeholders; `audio`/`delta` are tiny dummy samples.
+`client.*` is what we send, `server.*` what we read. Example ids are placeholders; `audio`/`delta` are tiny dummy samples.
 
 | fixture | source |
 |---|---|

@@ -1,7 +1,7 @@
 # Sources of the Gemini 4 Live (`BidiGenerateContent`) fixtures
 
 One JSON message per file, from Google's documents (read on 2026-12-28; nothing was run). `thinking.md` is the
-local copy of the Live API thinking guide, `bidi.md` of the API reference; comment lines are left out.
+Live API thinking guide and `bidi.md` the API reference, neither kept in this repository; comment lines are left out.
 
 | file | source (file:lines) | note |
 |---|---|---|

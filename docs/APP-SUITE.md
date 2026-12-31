@@ -1,6 +1,6 @@
 # Multi-app task suite
 
-`highdive bench --apps` measures whether the agent can operate ordinary desktop apps. Its tasks cover a text editor, a file manager, a calculator, a browser, Settings, an office suite, and two jobs over many files (renaming by a pattern, totalling a column) that need no app. Each task is a plain request ("rename old-name.txt to report-2026.txt") and a check of the real outcome: a file with the right text, a file moved or gone, a setting, or the answer the agent reported. The check never looks at which tools were used, so any engine, and any way of working, is scored the same. A pass also needs the run to end as an answer: `done` with success, or a text reply. A change to the agent is judged by this pass rate, not by one app.
+`highdive bench --apps` measures whether the agent can operate ordinary desktop apps: a text editor, a file manager, a calculator, a browser, Settings, an office suite, and two jobs over many files (renaming by a pattern, totalling a column) that need no app. Each task is a plain request ("rename old-name.txt to report-2026.txt") and a check of the real outcome: a file with the right text, a file moved or gone, a setting, or the answer the agent reported. The check never looks at which tools were used, so any engine and any way of working is scored the same. A pass also needs the run to end as an answer: `done` with success, or a text reply. A change to the agent is judged by this pass rate, not by one app.
 
 ## Run it
 
@@ -14,7 +14,7 @@ target/debug/highdive bench --apps --engine compatible --model <id>   # your com
 target/debug/highdive bench --apps --list                             # prints the tasks
 ```
 
-Output is one line per task (PASS, FAIL or SKIP with a short reason, and what its replies cost), then the total pass rate, the skipped count and the wall time. The same data is written as JSON to `target/bench-apps.json` (`--json <file>` changes the path; `target/` is not committed). The pass rate counts tasks that ran. With a real engine, a task is skipped, not failed, when a program it needs is not installed (the SKIP line names it); the fake engine needs no apps. `HIGHDIVE_BENCH_TRACE=1` prints every tool call and result; set to an existing folder it also saves each screenshot there.
+Output is one line per task (PASS, FAIL or SKIP with a short reason, and what its replies cost), then the pass rate of the tasks that ran, the skipped count and the wall time. The same data is written as JSON to `target/bench-apps.json` (`--json <file>` changes the path). With a real engine, a task is skipped when a program it needs is not installed; the fake engine needs no apps. `HIGHDIVE_BENCH_TRACE=1` prints every tool call and result; set to an existing folder, it also saves each screenshot there.
 
 **A real run costs money or quota**: `codex` uses your ChatGPT plan, `compatible` bills your endpoint account. Every task is a full conversation with screenshots and may run up to 5 minutes. Try `--only` on one or two tasks first. The fake engine costs nothing and is what CI runs (`--engine fake --strict`).
 
@@ -27,7 +27,7 @@ target/debug/highdive bench --apps --engine codex --only real            # all t
 target/debug/highdive bench --apps --engine codex --only real-book-find  # one
 ```
 
-They only read and search: no account, login, posting or purchase. The sites are sandboxes made for automation (toscrape.com, scrapethissite.com) or reference pages whose answers do not move (RFC 9110, python.org release dates, gov.uk 2027 holidays, NASA's fact sheet, Arabic Wikipedia), so the checks are fixed and make no requests. A failure after a site changed is a stale task: check the page first. Numbers may be spelled either way (7:45 or 07:45, 12,756 or 12756, Arabic digits).
+They only read and search: no account, login, posting or purchase. The sites are sandboxes made for automation (toscrape.com, scrapethissite.com) or reference pages whose answers do not move (RFC 9110, python.org release dates, gov.uk 2027 holidays, NASA's fact sheet, Arabic Wikipedia), so the checks are fixed and make no requests. If a task fails because a site changed, the task is stale: check the page first.
 
 ## What each reply cost
 
@@ -50,10 +50,10 @@ Every task runs alone, in a fresh session that `bench --apps` makes and removes:
 - a temporary HOME with fresh XDG config, data, cache, state and runtime folders, and the task's fixture files (Documents, Downloads, Desktop, ...);
 - GSettings in a key file inside that HOME, so a Settings task changes nothing on the user's desktop and the check reads the same file the app wrote;
 - no Wayland display, session manager, keyring or ssh agent of the user, and the default XDG data directories only;
-- a bare window manager inside the harness (`crates/agent/src/suite/wm.rs`), because Xvfb has none and the X11 backend lists, focuses and raises windows through EWMH;
+- a small window manager inside the harness (`crates/agent/src/suite/wm.rs`), because Xvfb has none and the X11 backend lists, focuses and raises windows through EWMH;
 - for a real engine, the user's own home folder is hidden under an empty one with bubblewrap (`bwrap`), keeping only this program and, for Codex, its login folder and the tree Codex is installed in, so an absolute path the model remembers cannot reach the user's files. Chrome's own sandbox cannot start inside bubblewrap, so `web` and `real` tasks run without this cover and can read your home folder. Every request ends with "(Your home folder is ...)" so the model does not guess;
-- the environment is set before the D-Bus session starts, so services the bus activates (many apps are D-Bus activated) inherit the session's HOME, X display and runtime folder, never the user's;
-- GTK portals off (`GTK_USE_PORTAL=0`), so a GTK app opens its own file dialog in-process. A GNOME desktop with a portal opens the dialog in another process; that path needs a real session and is not measured here;
+- the environment is set before the D-Bus session starts, so apps the bus activates get the session's HOME, display and runtime folder, never the user's;
+- GTK portals off (`GTK_USE_PORTAL=0`), so a GTK app opens its file dialog in-process. A GNOME desktop with a portal opens it in another process; that path is not measured here;
 - after the task, every process that still carries the session's marker is killed.
 
 The `--engine` flag is the consent. `codex` uses your signed-in Codex CLI: the session config names it and `CODEX_HOME` points at your login. `compatible --model <id>` uses the `base_url` from your own `config.toml` and your stored key, passed on standard input. The session also takes your default browser (`mimeapps.list`), the `codex` found on your `PATH` (not your `codex_path`), and every environment variable not listed above.
