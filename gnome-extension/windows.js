@@ -63,11 +63,11 @@ export const freshEscape = (event, C) => event?.type() === C.EventType.KEY_PRESS
     !(event.get_flags() & (C.EventFlags.FLAG_REPEATED | C.EventFlags.FLAG_SYNTHETIC));
 
 /**
- * Motion, a button or the wheel from a physical device. EIS virtual devices have no device node, so
- * the agent's own input never counts. `E` holds the Clutter event types, so this runs without the Shell.
+ * Whether a device is a mouse or touchpad of the user's (true) or an EIS virtual pointer such as the agent's, which has
+ * no device node (false); null for what is no pointer. `T` holds Clutter's device types, so this runs without the Shell.
  */
-export const physicalPointer = (event, E) => [E.MOTION, E.BUTTON_PRESS, E.SCROLL].includes(event.type()) &&
-    !!event.get_source_device()?.get_device_node();
+export const usersPointer = (device, T) => ([T.POINTER_DEVICE, T.TOUCHPAD_DEVICE].includes(device?.get_device_type())
+    ? !!device.get_device_node() : null);
 
 /** Only the process that owns TRUSTED_NAME right now may call. */
 export const isTrusted = (sender, owner) => !!sender && sender === owner;

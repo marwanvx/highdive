@@ -14,7 +14,7 @@ use std::{
     cell::RefCell,
     io,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
         mpsc,
     },
@@ -39,6 +39,7 @@ enum Seen {
     OtherKey,
     Talk(bool),
     Moved,
+    Touched,
     Lost,
 }
 
@@ -52,6 +53,7 @@ struct Counts {
     own_keys: AtomicU64,
     own_mouse: AtomicU64,
     pointer_held: AtomicBool,
+    touch_wanted: AtomicBool,
 }
 
 struct Hook {
@@ -149,6 +151,9 @@ impl Hook {
             return;
         }
         self.counts.touches.fetch_add(1, SeqCst);
+        if self.counts.touch_wanted.swap(false, SeqCst) {
+            let _ = self.seen.send(Seen::Touched);
+        }
     }
 }
 
@@ -309,8 +314,11 @@ impl Drop for Thread {
     }
 }
 
+type OnTouch = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 #[derive(Clone)]
 pub struct KeyWatch {
+    on_touch: OnTouch,
     thread: Arc<Thread>,
     counts: Arc<Counts>,
     seen: mpsc::Sender<Seen>,
@@ -340,6 +348,8 @@ impl KeyWatch {
         let id = started
             .recv()
             .map_err(|_| io::Error::other("the key watch thread ended"))??;
+        let on_touch = OnTouch::default();
+        let touched = on_touch.clone();
         thread::spawn(move || {
             let mut twice = EscapeTwice::new(Duration::ZERO);
             for event in events {
@@ -354,11 +364,18 @@ impl KeyWatch {
                     }
                     Seen::Talk(down) => notify(Notice::Talk(down)),
                     Seen::Moved => notify(Notice::TookOver),
+                    Seen::Touched => {
+                        let call = touched.lock().unwrap().take();
+                        if let Some(call) = call {
+                            call();
+                        }
+                    }
                     Seen::Lost => notify(Notice::Lost),
                 }
             }
         });
         Ok(Self {
+            on_touch,
             thread: Arc::new(Thread {
                 id,
                 requests,
@@ -408,6 +425,12 @@ impl KeyWatch {
     /// While held, a movement of the user's mouse is reported as taking over.
     pub fn hold_pointer(&self, held: bool) {
         self.counts.pointer_held.store(held, SeqCst);
+    }
+
+    /// Calls this once, when the user next moves, clicks or scrolls the mouse. A later call replaces it.
+    pub(super) fn when_touched(&self, call: impl FnOnce() + Send + 'static) {
+        *self.on_touch.lock().unwrap() = Some(Box::new(call));
+        self.counts.touch_wanted.store(true, SeqCst);
     }
 
     /// Windows removes a hook that answered too late without saying so. Sends a movement to where the pointer is

@@ -2,9 +2,10 @@
 // that currently owns io.github.marwanvx.Highdive on the session bus (the Highdive daemon).
 // Anyone else gets AccessDenied, and Changed is sent only to that owner, never broadcast.
 // Residual risk: another process of the same user that claims the name first.
-// PointerTakeover is the one thing seen of the mouse: physical pointer input while the agent is using
-// the one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. The user's
-// pointer is never hidden or replaced (Highdive draws its own beside it), and stays where the agent left it.
+// PointerTakeover is the one thing seen of the mouse: input from a physical one while the agent is using
+// the one seat pointer (between PointerAt and PointerRelease), sent to that same owner only. Under
+// Highdive's own pointer the user's is hidden from the agent's first movement to the user's next one, and it stays
+// where the agent left it.
 // EscapePressed is the one thing seen of the keyboard: a fresh Escape press, sent to that same owner only.
 // The focused app still gets the key. No other key is read or reported.
 // CommitText puts the agent's text into the focused text field, as the on-screen keyboard does.
@@ -20,7 +21,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 // With this file's own query, so an update replaces these too (see extension.js).
 const query = import.meta.url.match(/\?.*/)?.[0] ?? '';
 const {bounds, clip, lifetime, paint, paintPointer, parse, place, DRAW_MS, GLIDE_MS, MAX_MS, POINTER_BOX, RING_MS} = await import(`./overlay.js${query}`);
-const {IFACE, PATH, TRUSTED_NAME, XML, covered, find, freshEscape, isTrusted, listing, outward, physicalPointer, snapshot} = await import(`./windows.js${query}`);
+const {IFACE, PATH, TRUSTED_NAME, XML, covered, find, freshEscape, isTrusted, listing, outward, snapshot, usersPointer} = await import(`./windows.js${query}`);
 
 const DEBOUNCE_MS = 30;
 // An app reads one committed text at a time: a second one sent too soon replaces the first.
@@ -50,19 +51,33 @@ export default class HighdiveWindows {
         this._drawing = null;
         this._pointer = null;
         this._own = null;
+        this._seatHidden = false;
+        // Whether the user's mouse was the last to act; unknown at first.
+        this._users = null;
         this._daemon = Gio.bus_watch_name_on_connection(Gio.DBus.session, TRUSTED_NAME,
             Gio.BusNameWatcherFlags.NONE, null, () => {
                 this._clear();
                 this._removeOwnPointer();
                 this._release();
             });
-        global.stage.connectObject('captured-event', (_stage, event) => {
-            // Never consume the event or restore over the user's new position.
-            if (this._pointer && physicalPointer(event, Clutter.EventType)) {
+        // The stage sees no movement over an app's window, but the Shell says which device acted when it is another
+        // one than before. It says so a moment later than the pointer moves.
+        global.backend.connectObject('last-device-changed', (_backend, device) => {
+            const users = usersPointer(device, Clutter.InputDeviceType);
+            if (users === null)
+                return;
+            this._users = users;
+            // Never restore over the user's new position.
+            this._hideSeat(!users && !!this._own);
+            if (users && this._pointer) {
                 this._release();
                 this._emit('PointerTakeover', null);
             }
-            return Clutter.EVENT_PROPAGATE;
+        }, this);
+        this._tracker = global.backend.get_cursor_tracker?.() ?? Meta.CursorTracker.get_for_display(global.display);
+        this._tracker.connectObject('position-invalidated', () => {
+            if (this._own && this._users === false)
+                this._hideSeat(true);
         }, this);
         this._watchEscape();
     }
@@ -95,7 +110,7 @@ export default class HighdiveWindows {
             global.display.ungrab_accelerator(this._escape);
         Gio.bus_unwatch_name(this._daemon);
         for (const obj of [global.display, global.window_manager, global.backend.get_monitor_manager(), global.workspace_manager,
-            Main.overview, global.stage, ...this._windows])
+            Main.overview, global.backend, this._tracker, ...this._windows])
             obj.disconnectObject(this);
         if (this._timer)
             GLib.source_remove(this._timer);
@@ -292,7 +307,31 @@ export default class HighdiveWindows {
         });
     }
 
-    // Highdive's own pointer: a drawing, never the seat pointer, which stays the user's and on top of it.
+    // The compositor draws the seat pointer above everything, so it would cover Highdive's own.
+    _hideSeat(on) {
+        const changed = on !== this._seatHidden;
+        const backend = global.stage.context?.get_backend?.() ?? Clutter.get_default_backend();
+        // A hidden pointer is over no window: without this no click, ours or the user's, would arrive.
+        if (changed && on)
+            backend.get_default_seat().inhibit_unfocus();
+        const tracker = this._tracker;
+        if (!tracker.inhibit_cursor_visibility) {
+            // Before GNOME 49 the Shell shows it again by itself when another device moves it, so it is told each time.
+            if (on || changed)
+                tracker.set_pointer_visible(!on);
+        } else if (changed) {
+            // Counted, so each call needs its opposite.
+            if (on)
+                tracker.inhibit_cursor_visibility();
+            else
+                tracker.uninhibit_cursor_visibility();
+        }
+        if (changed && !on)
+            backend.get_default_seat().uninhibit_unfocus();
+        this._seatHidden = on;
+    }
+
+    // Highdive's own pointer: a drawing, never the seat pointer.
     PointAsync([x, y, ms, click], invocation) {
         this._trusted(invocation, () => {
             this._point(x, y, ms, click);
@@ -392,6 +431,7 @@ export default class HighdiveWindows {
     }
 
     _removeOwnPointer() {
+        this._hideSeat(false);
         const p = this._own;
         if (!p)
             return;

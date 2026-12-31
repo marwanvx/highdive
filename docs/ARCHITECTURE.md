@@ -20,7 +20,7 @@ Details are in four files:
 | `highdive-ui` | The bar, Settings and the drawing overlay. |
 | `highdive listen` | Microphone, speech recognition and reflexes. The bar's microphone button starts it. |
 | `highdive type-key` | Holds the type shortcut while the bar runs. |
-| `highdive release-guard` | Windows only: releases held keys and buttons if Highdive is killed. |
+| `highdive release-guard` | Windows only: hides and shows the user's pointer, and shows it and releases held keys and buttons if Highdive is killed. |
 | `codex app-server` | Child of the daemon, only when the provider is Codex. |
 
 They talk over a same-user Unix socket (a named pipe on Windows). The key-based engines call the provider from the daemon over HTTPS (HTTP only for an endpoint on this computer).

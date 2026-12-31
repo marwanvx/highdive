@@ -18,7 +18,7 @@ While you talk the bar says **Listening**. While a task runs it names what it is
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
-While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. You can click through it. There is only one real mouse pointer, so Highdive moves yours to each place it clicks and leaves it there. You can move it between steps.
+While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. You can click through it. There is only one real mouse pointer, so Highdive moves yours to each place it clicks and leaves it there, hidden under the orange one. Move the mouse and it is back. You can move it between steps.
 
 - Drag the drop or the pill to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
 - Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.

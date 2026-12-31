@@ -1,5 +1,6 @@
 //! The Linux desktop: X11, and Wayland through the portals and the GNOME Shell extension.
 pub mod capture;
+pub mod cursor;
 pub mod doctor;
 pub mod eis;
 pub mod elements;

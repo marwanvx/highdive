@@ -133,9 +133,15 @@ They draw themselves in half a second, or appear at once when the desktop asks f
 
 ## Highdive's pointer
 
-An orange arrow shows where the agent acts: accessibility actions and real clicks, drags and scrolls. It is a drawing, not a cursor: the user's pointer is never hidden for it, and clicks go through it. It glides to the next spot in 180 ms, or as long as `pointer_speed` says, and then the real pointer travels with it. It rings on a click, and leaves when the task ends, stops, pauses or waits for the user. The model cannot draw it: it is not a shape, but a separate [`Cue`](../../crates/core/src/overlay.rs) that the executor gates as display.
+An orange arrow shows where the agent acts: accessibility actions and real clicks, drags and scrolls. It is a drawing, not a cursor, and clicks go through it. It glides to the next spot in 180 ms, or as long as `pointer_speed` says, and then the real pointer travels with it. It rings on a click, and leaves when the task ends, stops, pauses or waits for the user. The model cannot draw it: it is not a shape, but a separate [`Cue`](../../crates/core/src/overlay.rs) that the executor gates as display.
 
-It is hidden while a picture is grabbed for the model (50 ms and the grab), because a mask would black out the control just used. The frames that only detect change mask the area of its last move instead. A toggle changes exactly there, so when nothing else has moved 150 ms after an input, the pointer is hidden once and what lies under it is compared with the model's last view. That needs a view with no earlier input since; otherwise such a change waits the full time. Samples that decide whether a batch goes on are taken with the pointer hidden.
+The system draws the user's pointer above everything, so after a click it would sit on the arrow. While the arrow is up, a movement of ours hides the user's pointer, and their next movement, click or scroll shows it again, as does the end of the arrow or of Highdive, however it ends:
+
+- **GNOME:** the extension, by which device acted last. A pointer hidden there is over no window, so no click would arrive: the extension holds the Shell's `inhibit_unfocus` as long. Before GNOME 49 the Shell shows it by itself now and then, and the next movement hides it again; this has not been run.
+- **X11:** [`cursor.rs`](../../crates/desktop/src/linux/cursor.rs) with XFixes on a connection of its own; the server shows the pointer when that closes.
+- **Windows:** `MagShowSystemCursor`, called by the `release-guard` process, which shows it when Highdive ends or is killed. Without that process it is never hidden.
+
+The arrow is hidden while a picture is grabbed for the model (50 ms and the grab), because a mask would black out the control just used. The frames that only detect change mask the area of its last move instead. A toggle changes exactly there, so when nothing else has moved 150 ms after an input, the pointer is hidden once and what lies under it is compared with the model's last view. That needs a view with no earlier input since; otherwise such a change waits the full time. Samples that decide whether a batch goes on are taken with the pointer hidden.
 
 The bar's overlay ([Overlay.qml](../../crates/ui/Overlay.qml)) draws it on X11 and Windows, the extension on GNOME Wayland. An extension older than version 11 is not asked, and tasks run without it. On X11 without a compositor no pointer is shown, because its window would be a black box.
 

@@ -7,7 +7,8 @@
 //! `--bare` (no controls or menu), `--no-activate`, `--click-through`, `--disabled`, `--composition`, `--alpha N`,
 //! `--color-key` (the grey is see-through), `--per-pixel W H` (opaque in that top-left part only), `--region W H`.
 //!
-//! With `--release-guard` alone it is instead the process that releases held keys after a kill.
+//! With `--release-guard` alone it is instead the process that releases held keys after a kill, and with
+//! `--guard-lines FILE` one that only writes down what that process is told.
 //!
 //! Commands: `freeze`, `thaw`, `hide` (from capture), `show`, `minimize`, `disable`, `enable`, `paint` (the background,
 //! grey or magenta), `fade` (half transparent), `solid`, `menu` (opens it), `cancel` (closes it), `state`, `close`.
@@ -18,9 +19,13 @@ mod window;
 
 fn main() {
     #[cfg(windows)]
-    if std::env::args().nth(1).as_deref() == Some("--release-guard") {
-        highdive_desktop::release_guard();
-    } else {
-        window::run();
+    match std::env::args().nth(1).as_deref() {
+        Some("--release-guard") => highdive_desktop::release_guard(),
+        Some("--guard-lines") => {
+            let file = std::env::args().nth(2).expect("--guard-lines FILE");
+            let mut file = std::fs::File::create(file).unwrap();
+            std::io::copy(&mut std::io::stdin(), &mut file).unwrap();
+        }
+        _ => window::run(),
     }
 }

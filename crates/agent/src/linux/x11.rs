@@ -16,6 +16,7 @@ use highdive_desktop::{
     adapters::{Capture, Input},
     capture::filter::{Rect, blank, denied},
     coords::{self, Limit, Stream},
+    cursor::Cursor,
     elements::{
         Element, Operability, Outcome,
         atspi::{Coords, Values},
@@ -41,6 +42,8 @@ pub struct X11Desktop {
     /// Where drawings go: the daemon shows them on the bar's Qt overlay.
     overlay: Option<Link>,
     pointer: Trail,
+    /// Keeps the user's pointer from covering Highdive's own, as long as that one is up.
+    cursor: Option<Cursor>,
     shown: Option<FrameTarget>,
     values: Values,
     pub limit: Option<Limit>,
@@ -52,6 +55,7 @@ impl X11Desktop {
             x11,
             overlay: None,
             pointer: Trail::default(),
+            cursor: None,
             shown: None,
             values: Values::default(),
             limit: None,
@@ -216,6 +220,10 @@ impl Desktop for X11Desktop {
         let cue = pointing(authorized)?;
         // Without a compositor the pointer's window would be a black box over what it points at.
         if self.x11.composited() {
+            // One that cannot be hidden is only in the way.
+            if self.overlay.is_some() && self.cursor.is_none() {
+                self.cursor = Cursor::start().ok();
+            }
             self.cue(cue);
         }
         Ok(())
@@ -226,6 +234,7 @@ impl Desktop for X11Desktop {
     }
 
     async fn remove_pointer(&mut self) {
+        self.cursor = None;
         self.cue(Cue::Gone);
     }
 

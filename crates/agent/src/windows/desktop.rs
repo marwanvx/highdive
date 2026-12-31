@@ -136,6 +136,11 @@ impl WindowsDesktop {
 
     fn cue(&mut self, cue: Cue) {
         self.pointer.cue(cue);
+        match cue {
+            Cue::Point { .. } => self.injector.arrow(true),
+            Cue::Hide { .. } => {}
+            Cue::Gone => self.injector.arrow(false),
+        }
         self.link.event(TaskEvent::Pointer { cue });
     }
 

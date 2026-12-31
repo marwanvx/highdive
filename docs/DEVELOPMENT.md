@@ -63,7 +63,7 @@ node --test crates/ui/tests/settings-readiness.test.cjs crates/ui/tests/pill.tes
 gjs -m gnome-extension/test.js
 ```
 
-`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test. After a change to `extension.js`, run `gnome-extension/test-update.sh`: it updates the extension inside a private GNOME Shell.
+`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test. After a change to `extension.js` or to how the user's pointer is hidden, run `gnome-extension/test-update.sh`: it updates the extension and moves two mice inside a private GNOME Shell.
 
 ## Isolate desktop tests
 
@@ -159,6 +159,7 @@ Processors without AVX are not emulated: [windows-package-cpu.ps1](../.github/wi
 | Covers | Command | Needs |
 |---|---|---|
 | Double Escape on X11 | `isolated cargo test --locked -p highdive-desktop --test keys -- --ignored` and `isolated cargo test --locked -p highdive-agent --lib double_escape -- --ignored` | |
+| Hiding the user's pointer on X11 | `cargo test --locked -p highdive-desktop --test cursor -- --ignored` | |
 | Setting values in real toolkits | `isolated cargo test --locked -p highdive-desktop --test set gtk3 -- --ignored` (or `gtk4`, one toolkit per run; see [set.rs](../crates/desktop/tests/set.rs) for the others) | the toolkit, at-spi2-core |
 | Element positions | `cargo build --locked -p highdive-cli`, then `isolated node crates/desktop/tests/manual/elements.mjs` | Chrome, GTK 4, Node |
 | Real Secret Service | `isolated sh -c 'echo x \| gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test --locked --lib a_real_keyring -- --ignored'` | gnome-keyring |

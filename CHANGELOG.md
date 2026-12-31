@@ -35,6 +35,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Settings show the thinking level that is really used for models without "Low". The text box takes 8,000 characters of any kind, also emoji.
 - A live voice sounds clean on a headset that plays only 16 kHz, very short words are less often dropped, and long news in Chinese or Japanese reaches GPT-Live.
 - When you name an app, the AI does the work in that app instead of making the result in code. The error for a script it wrote wrongly now shows where and how to write it.
+- Your mouse pointer no longer sits on top of Highdive's orange one: it is hidden while Highdive uses the mouse and back as soon as you move, click or scroll, or when the task ends. On GNOME this needs the new extension: log out and in once.
+- On GNOME, moving the mouse while Highdive is clicking, scrolling or dragging now stops the task over app windows too. Before, it did so only over the desktop and the top bar.
 
 ## [0.4.0] - 2026-12-30
 

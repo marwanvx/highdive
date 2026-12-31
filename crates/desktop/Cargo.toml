@@ -41,6 +41,7 @@ windows = { workspace = true, features = [
     "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Magnification",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -53,7 +54,7 @@ windows = { workspace = true, features = ["Win32_Security_Authorization", "Win32
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14.3", features = ["remote_desktop", "screencast", "global_shortcuts"] }
 reis = { version = "0.7.1", features = ["tokio"] }
-rustix = { workspace = true, features = ["time"] }
+rustix = { workspace = true, features = ["net", "time"] }
 futures-util.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -62,7 +63,7 @@ zbus.workspace = true
 pipewire = { version = "0.10.1", features = ["v0_3_65"] }
 libc.workspace = true
 xkbcommon-dl = "0.4.2"
-x11rb = { workspace = true, features = ["shm", "shape", "xtest", "randr", "xkb", "xinput"] }
+x11rb = { workspace = true, features = ["shm", "shape", "xtest", "randr", "xfixes", "xkb", "xinput"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 serde.workspace = true

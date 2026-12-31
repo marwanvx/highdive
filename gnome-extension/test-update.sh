@@ -1,7 +1,8 @@
 #!/bin/sh
 # Replaces the extension's files in a private, headless GNOME Shell, as an update does, and checks that the new
-# code runs without a login, that a broken file changes nothing and that turning it off leaves nothing behind.
-# Needs gnome-shell and gjs.
+# code runs without a login, that a broken file changes nothing, that turning it off leaves nothing behind and that
+# the user's pointer is hidden only under Highdive's own.
+# Needs gnome-shell, gjs and GTK 4.
 set -eu
 cd "$(dirname "$0")"
 n=$(mktemp -d)
@@ -58,6 +59,104 @@ loop.run();
 if (failure)
     throw failure;
 EOF
+# Two mice of Mutter's own remote desktop: the first to move is the agent's, the other stands for the user's.
+sed '/^async function run/,$d' "$n/off.js" >"$n/pointer.js"
+cat >>"$n/pointer.js" <<'EOF'
+Gio._promisify(Gio.Subprocess.prototype, 'wait_async');
+const mutter = (path, iface, method, args) => call('org.gnome.Mutter.RemoteDesktop', path, iface, method, args);
+const seen = async (want, when) => {
+    await wait(200);
+    const [v] = await call('org.gnome.Shell', '/io/github/marwanvx/Highdive/Windows', 'org.freedesktop.DBus.Properties', 'Get',
+        new GLib.Variant('(ss)', ['io.github.marwanvx.Highdive.Windows1', 'Version']));
+    const shown = v.deepUnpack() === 1101;
+    if (shown !== want)
+        throw new Error(`${when}: the user's pointer is ${shown ? 'shown' : 'hidden'}`);
+};
+
+async function run() {
+    const mouse = async () => {
+        const [path] = await mutter('/org/gnome/Mutter/RemoteDesktop', 'org.gnome.Mutter.RemoteDesktop', 'CreateSession', null);
+        const session = (method, args) => mutter(path, 'org.gnome.Mutter.RemoteDesktop.Session', method, args);
+        await session('Start', null);
+        return {
+            move: dx => session('NotifyPointerMotionRelative', new GLib.Variant('(dd)', [dx, 1])),
+            press: down => session('NotifyPointerButton', new GLib.Variant('(ib)', [272, down])),
+        };
+    };
+    const agent = await mouse();
+    const user = await mouse();
+    const point = () => windows('Point', new GLib.Variant('(iiub)', [600, 300, 0, false]));
+    const window = Gio.Subprocess.new(['gjs', '-m', `${ARGV[0]}/window.js`], Gio.SubprocessFlags.NONE);
+    await wait(3000);
+    // A new Shell starts in the overview.
+    await call('org.gnome.Shell', '/org/gnome/Shell', 'org.freedesktop.DBus.Properties', 'Set',
+        new GLib.Variant('(ssv)', ['org.gnome.Shell', 'OverviewActive', new GLib.Variant('b', false)]));
+    await wait(1000);
+    await agent.move(600);
+    await seen(true, 'moved without an arrow');
+    await point();
+    await seen(true, 'an arrow and no movement');
+    await agent.move(5);
+    await seen(false, 'the agent moved it');
+    // The window fills the screen and ends on a click.
+    const clicked = window.wait_async(null);
+    for (const down of [true, false])
+        await agent.press(down);
+    if (await Promise.race([clicked.then(() => false), wait(3000).then(() => true)]))
+        throw new Error('a click under the hidden pointer did not arrive');
+    await agent.move(5);
+    await windows('PointerRelease', null);
+    await seen(false, 'between steps');
+    await user.move(5);
+    await seen(true, 'the user moved it');
+    await user.move(5);
+    await seen(true, 'the user goes on');
+    await point();
+    await seen(true, 'the next arrow');
+    await agent.move(5);
+    await seen(false, 'the agent moved it again');
+    const taken = new Promise(resolve => bus.signal_subscribe(null, 'io.github.marwanvx.Highdive.Windows1', 'PointerTakeover',
+        null, null, Gio.DBusSignalFlags.NONE, resolve));
+    await windows('PointerAt', new GLib.Variant('(ii)', [10, 10]));
+    await user.press(true);
+    await user.press(false);
+    await seen(true, 'the user clicked');
+    if (await Promise.race([taken.then(() => false), wait(1000).then(() => true)]))
+        throw new Error('taking the mouse over a window was not told');
+    await agent.move(5);
+    await seen(false, 'and the agent moved it again');
+    await windows('RemovePointer', null);
+    await seen(true, 'the task ended');
+    await agent.move(5);
+    await seen(true, 'moved after the task');
+    await point();
+    await agent.move(5);
+    await seen(false, 'the next task');
+}
+
+let failure = null;
+const name = Gio.bus_own_name_on_connection(bus, 'io.github.marwanvx.Highdive', Gio.BusNameOwnerFlags.NONE,
+    () => run().then(async () => {
+        Gio.bus_unown_name(name);
+        await seen(true, 'the daemon is gone');
+    }).catch(e => (failure = e)).finally(() => loop.quit()), null);
+loop.run();
+if (failure)
+    throw failure;
+EOF
+cat >"$n/window.js" <<'EOF'
+import Gtk from 'gi://Gtk?version=4.0';
+import GLib from 'gi://GLib';
+
+Gtk.init();
+const window = new Gtk.Window({fullscreened: true});
+const click = new Gtk.GestureClick();
+const loop = new GLib.MainLoop(null, false);
+click.connect('pressed', () => loop.quit());
+window.add_controller(click);
+window.present();
+loop.run();
+EOF
 cat >"$n/check.sh" <<'EOF'
 gnome-shell --headless --wayland --virtual-monitor 1280x800 --wayland-display=nested >"$1/shell.log" 2>&1 &
 shell=$!
@@ -91,6 +190,13 @@ expect 1002
 replace shell.js 's/!!Main.inputMethod.currentFocus/true/; s/^const COMMIT_MS = 30;/const COMMIT_MS = 5000;/; s/return 1002;/return 1003;/'
 expect 1003
 gjs -m "$1/off.js" || exit 1
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell --method org.gnome.Shell.Extensions.EnableExtension \
+    highdive@marwanvx.github.io >/dev/null
+replace windows.js 's/!!device.get_device_node()/device !== (globalThis.agentsMouse ??= device)/'
+replace shell.js 's/return 1003;/return 1100 + Number((global.backend.get_cursor_tracker?.() ?? Meta.CursorTracker.get_for_display(global.display)).get_pointer_visible());/'
+# No mouse yet, so there is no pointer to show.
+expect 1100
+WAYLAND_DISPLAY=nested GDK_BACKEND=wayland gjs -m "$1/pointer.js" "$1" || exit 1
 echo ok
 EOF
 version=$(sed -n 's/.*"version": \([0-9]*\).*/\1/p' metadata.json)
