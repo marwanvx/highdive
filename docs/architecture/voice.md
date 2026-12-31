@@ -54,7 +54,7 @@ With the microphone on, a request ends when Flux's turn detection (`eot_threshol
 
 **`astra`** transcribes nothing ([`record.rs`](../../crates/voice/src/record.rs)). The gate, talk key and turn timing are the same; at the end of a turn the audio goes as a 16 kHz mono WAV, held in memory, over the control socket (a `voice` line followed by the bytes, at most five minutes) to the agent, which puts it in the same model request as the screen and the tools. No request precedes it. There are no words on this computer, so there are no partials and no spoken stop, yes or no, and a recording never answers a prompt. With the mic on, under 250 ms of speech is dropped. See [agent](agent.md#corrections).
 
-**Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz.
+**Audio capture** is mixed to mono and reduced to 16 kHz through a windowed-sinc low-pass ([`resample.rs`](../../crates/voice/src/resample.rs)): flat to 7 kHz, over 40 dB down from 9 kHz. A live voice goes through the same one to a speaker that plays only 16 kHz.
 
 ## From text to action
 

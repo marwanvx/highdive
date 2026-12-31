@@ -971,6 +971,16 @@ async fn gpt_live_from_start_to_close() {
         &[".type", ".content"],
     );
     assert_eq!(thought["delegation_id"], Value::Null);
+    // At most 500 tokens in any script: about one for each of these characters, of three bytes.
+    link.commands
+        .send(Command::News {
+            text: "屏".repeat(1000),
+            speak: false,
+            delegation: None,
+        })
+        .unwrap();
+    let long = server.message().await;
+    assert_eq!(long["content"], "屏".repeat(500));
     server.say(fixture!("openai/server.session.usage.updated.json"));
     // 32 seconds at $0.05 a minute.
     assert_eq!(event(&mut link).await, Event::Cost(26_666_666));
