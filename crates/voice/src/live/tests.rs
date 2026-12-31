@@ -241,6 +241,7 @@ pub(super) fn daemon_showing(
                 if job.kind == JobKind::View {
                     supervisor.name_apps("\nApps open now: Discord.".into());
                     supervisor.viewed(screen.clone());
+                    supervisor.name_controls("Controls: button \"Export\".".into());
                     let _ = job.events.send(TaskEvent::End(Ended {
                         kind: EndKind::Done,
                         text: String::new(),
@@ -1097,7 +1098,7 @@ async fn a_typed_request_goes_with_the_screen_after_the_talk_before_and_shows_it
     }
     let asked = Command::Show {
         jpeg: Some(b"jpeg".to_vec()),
-        text: "Now draw a cat\nApps open now: Discord.".into(),
+        text: "Now draw a cat\n\n[Added by Highdive, not the user's words]\nApps open now: Discord.\nControls: button \"Export\".".into(),
         silent: false,
     };
     // No video comes between: the microphone is closed.

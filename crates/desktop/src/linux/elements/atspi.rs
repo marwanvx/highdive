@@ -50,6 +50,11 @@ const REGISTRY: &str = "org.a11y.atspi.Registry";
 const FRAME: u32 = 23;
 const DIALOG: u32 = 16;
 const WINDOW: u32 = 69;
+const ICON: u32 = 26;
+const IMAGE: u32 = 27;
+const PASSWORD_TEXT: u32 = 40;
+/// Objects read inside one unnamed row.
+const ROW_NODES: usize = 12;
 /// Visible, interactive roles; password fields are absent on purpose.
 const INTERACTIVE: [(u32, &str); 16] = [
     (7, "checkbox"),
@@ -355,7 +360,21 @@ pub async fn walk(
         }
     }
     found.sort_by_key(|(i, _)| *i);
-    Ok((found.into_iter().map(|(_, e)| e).collect(), complete))
+    let mut found: Vec<Element> = found.into_iter().map(|(_, e)| e).collect();
+    let unnamed = found
+        .iter_mut()
+        .filter(|e| e.name.is_empty() && CONTENT.contains(&e.role));
+    join_all(unnamed.map(|e| async move {
+        // Out of time, it stays listed without a name.
+        let Some(path) = e.handle.as_ref().map(|h| h.object.clone()) else {
+            return;
+        };
+        if let Ok(name) = timeout_at(deadline, name_inside(bus, app, &path)).await {
+            e.name = name;
+        }
+    }))
+    .await;
+    Ok((found, complete))
 }
 
 async fn matches(
@@ -495,6 +514,34 @@ async fn accessible_name(bus: &Connection, app: &str, path: &str) -> zbus::Resul
         .body()
         .deserialize()?;
     zbus::Result::Ok(String::try_from(name).unwrap_or_default())
+}
+
+/// Rows and links often have their words only on labels inside them. Left unnamed, such a row cannot be named,
+/// and its name lands on another control that holds it, "Archive" on "Archive all". Each line is one label.
+async fn name_inside(bus: &Connection, app: &str, path: &str) -> String {
+    let Ok(row) = node(bus, app, path).await else {
+        return String::new();
+    };
+    let mut next: Vec<String> = row.children.into_iter().rev().collect();
+    let mut lines = Vec::new();
+    for _ in 0..ROW_NODES {
+        let Some(path) = next.pop() else { break };
+        let Ok(node) = node(bus, app, &path).await else {
+            continue;
+        };
+        // A control inside is named on its own, and an icon's name is not the row's.
+        if !node.shown || node.interactive || [ICON, IMAGE, PASSWORD_TEXT].contains(&node.role) {
+            continue;
+        }
+        let name = accessible_name(bus, app, &path).await.unwrap_or_default();
+        // Not a bullet or a separator.
+        if name.chars().any(char::is_alphanumeric) {
+            lines.push(name.trim().to_owned());
+        } else {
+            next.extend(node.children.into_iter().rev());
+        }
+    }
+    clean(&lines.join("\n"))
 }
 
 async fn describe(

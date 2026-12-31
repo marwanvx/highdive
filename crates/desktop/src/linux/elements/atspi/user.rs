@@ -9,7 +9,6 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-const PASSWORD_TEXT: u32 = 40;
 const TERMINAL: u32 = 60;
 /// A page or other document of a browser.
 const WEB_DOCUMENT: u32 = 95;

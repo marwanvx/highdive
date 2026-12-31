@@ -19,6 +19,7 @@ use highdive_core::engine::{
 use highdive_core::providers::{PROVIDERS, Provider};
 use highdive_core::recording::Recording;
 use highdive_core::{ProviderConsent, RequestSettings, memory::Store, task::ToolCall};
+use highdive_desktop::coords::Limit;
 use serde_json::{Value, json};
 use std::{io, sync::Arc};
 use tokio::{
@@ -813,6 +814,7 @@ async fn on_desktop(
         let (desktop, codex) = tokio::try_join!(
             async {
                 let mut desktop = portal(&link, shell).await?;
+                desktop.limit = Some(Limit::GPT);
                 let health = desktop.health();
                 let ready = health.during(desktop.ready()).await;
                 ready.map(|()| desktop).map_err(|e| e.to_string())
@@ -831,7 +833,9 @@ async fn on_desktop(
     let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
         .await
         .map_err(|e| e.to_string())?;
-    let tools = link.tools(x11(&link)?);
+    let mut desktop = x11(&link)?;
+    desktop.limit = Some(Limit::GPT);
+    let tools = link.tools(desktop);
     let session = CodexSession::new(codex, consent, tools, sharing, spend, about);
     Ok(Live::X11(One::Codex(Box::new(session))))
 }
@@ -844,7 +848,8 @@ async fn on_desktop(
     spend: Option<Spend>,
     about: About,
 ) -> Result<Live, String> {
-    let desktop = crate::windows::desktop::connect(&link)?;
+    let mut desktop = crate::windows::desktop::connect(&link)?;
+    desktop.limit = Some(Limit::GPT);
     let specs = tool_specs_offering(about.memory.is_some());
     let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
         .await

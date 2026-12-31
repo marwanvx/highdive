@@ -349,8 +349,8 @@ pub(crate) fn request_text(text: &str, view: &Option<View>) -> String {
 }
 
 /// The pictures the model's server shrinks, as each provider documents it (read 2026-12-24): the
-/// vision guides of Anthropic and OpenAI. Unlisted models, Gemini (its boxes are not pixels of a
-/// shrunk picture) and compatible endpoints get none.
+/// vision guides of Anthropic and OpenAI. Newer OpenAI models keep the size and get [`Limit::GPT`].
+/// Gemini (its boxes are not pixels of a shrunk picture) and compatible endpoints get none.
 fn picture_limit(provider: &Provider, model: &str) -> Option<Limit> {
     let tiles = |edge, short, patch, patches| Limit {
         edge,
@@ -374,15 +374,14 @@ fn picture_limit(provider: &Provider, model: &str) -> Option<Limit> {
             };
             Some(tiles(edge, edge, 28, patches))
         }
-        // We send detail "auto". Newer models than these keep the picture's size.
+        // We send detail "auto". Models not named here keep the picture's size.
         "openai" => match model.split("-20").next()? {
-            "gpt-5.5" => Some(tiles(6000, 6000, 32, 10_000)),
             "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.4-nano" => Some(tiles(2048, 2048, 32, 2500)),
             "gpt-5.2" | "gpt-4.1-mini" => Some(tiles(2048, 2048, 32, 6144)),
             "gpt-5.1" | "gpt-4.1" | "gpt-4o" | "gpt-4o-mini" => {
                 Some(tiles(2048, 768, 32, u32::MAX))
             }
-            _ => None,
+            _ => Some(Limit::GPT),
         },
         _ => None,
     }

@@ -12,7 +12,7 @@ use highdive_core::{
     Thinking,
     task::{Phase, Reply},
 };
-use highdive_desktop::x11::X11;
+use highdive_desktop::{coords::Limit, x11::X11};
 use serde_json::json;
 use std::{
     io,
@@ -79,6 +79,11 @@ pub trait Drive {
         tools: Tools<X11Desktop>,
         request: &str,
     ) -> impl Future<Output = io::Result<Outcome>>;
+
+    /// The largest picture the desktop gives it, as the daemon sets it.
+    fn limit(&self) -> Option<Limit> {
+        None
+    }
 }
 
 impl<E: Engine> Drive for E {
@@ -91,6 +96,10 @@ impl<E: Engine> Drive for E {
 pub struct CodexDrive(pub Thinking);
 
 impl Drive for CodexDrive {
+    fn limit(&self) -> Option<Limit> {
+        Some(Limit::GPT)
+    }
+
     async fn drive(self, tools: Tools<X11Desktop>, request: &str) -> io::Result<Outcome> {
         let consent = highdive_core::codex_consent()?
             .ok_or_else(|| io::Error::other("set engine = \"codex\" in config.toml"))?;
@@ -123,10 +132,11 @@ async fn on_x11(
     approvals: Arc<std::sync::atomic::AtomicUsize>,
     replies: &Replies,
 ) -> Result<io::Result<Outcome>, String> {
-    let desktop = match X11::connect() {
+    let mut desktop = match X11::connect() {
         Ok(x11) => X11Desktop::new(x11),
         Err(e) => return Err(format!("no X server: {e}")),
     };
+    desktop.limit = drive.limit();
     // The suite runs in a throwaway session and answers yes like an attentive user, counting the asks.
     let tools = Tools::new(desktop, move |_| {
         approvals.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

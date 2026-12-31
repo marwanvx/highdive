@@ -54,8 +54,8 @@ impl From<CoordError> for io::Error {
     }
 }
 
-/// The largest picture a model sees as sent. Its provider shrinks a larger one, and the model then
-/// answers in the shrunk picture's pixels.
+/// The largest picture a model is sent: what its provider does not shrink again, and no more than the
+/// model can aim on. The model answers in the sent picture's pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
     /// Longest and shortest side.
@@ -67,6 +67,15 @@ pub struct Limit {
 }
 
 impl Limit {
+    /// GPT models take a 4K picture whole and then misread positions past about 3200 pixels from the
+    /// left, so theirs is no wider than 2560.
+    pub const GPT: Self = Self {
+        edge: 2560,
+        short: 2560,
+        patch: 32,
+        patches: 10_000,
+    };
+
     fn holds(self, w: u32, h: u32) -> bool {
         w.max(h) <= self.edge
             && w.min(h) <= self.short

@@ -227,6 +227,39 @@ fn rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
 }
 
 #[tokio::test]
+async fn a_row_is_named_by_the_labels_inside_it() {
+    let row = |role, name, children| Node {
+        children,
+        ..node(role, name, (0, 0, 100, 20))
+    };
+    let nodes = [
+        window(&["/row", "/all"]),
+        ("/row", row(32, "", &["/box"])),
+        (
+            "/box",
+            row(39, "", &["/icon", "/dot", "/name", "/count", "/remove"]),
+        ),
+        ("/icon", row(27, "folder", &[])),
+        ("/dot", row(116, "\u{2022} ", &[])),
+        ("/name", row(29, "Archive", &[])),
+        ("/count", row(29, "12", &[])),
+        ("/remove", row(43, "Remove", &[])),
+        ("/all", node(43, "Archive all", (0, 40, 100, 20))),
+    ];
+    let bus = bus(&nodes, Some(vec![(APP, "/row"), (APP, "/all")])).await;
+    let (elements, _) = walk(&bus, APP, "/win", soon()).await.unwrap();
+    assert_eq!(elements[0].name, "Archive\n12");
+    let mut map = crate::elements::Elements::default();
+    map.replace(elements);
+    let id = map.named("Archive", false, true).unwrap();
+    assert_eq!(
+        map.centre(id).unwrap().1,
+        10.,
+        "the row, not \"Archive all\""
+    );
+}
+
+#[tokio::test]
 async fn collection_results_are_rechecked_for_state_size_role_and_owner() {
     let mut hidden = node(43, "Hidden", (1, 1, 5, 5));
     hidden.states = 0;

@@ -173,8 +173,8 @@ enum Note {
     Stops(Option<u64>),
 }
 
-/// A picture's number, its JPEG and the open apps.
-type Seen = (u64, Vec<u8>, String);
+/// A picture's number, its JPEG, the open apps and its controls by name.
+type Seen = (u64, Vec<u8>, String, String);
 
 enum Want {
     /// The next video frame.
@@ -1080,7 +1080,7 @@ impl State {
     }
 
     fn pictured(&mut self, picture: Option<Seen>, want: Want, ticket: u64) {
-        let apps = (picture.as_ref()).map_or_else(String::new, |(.., apps)| apps.clone());
+        let apps = (picture.as_ref()).map_or_else(String::new, |(_, _, apps, _)| apps.clone());
         let early = !self.link.stills && self.sent.is_some_and(|at| at.elapsed() < FRAME);
         match want {
             Want::Video => {
@@ -1114,7 +1114,16 @@ impl State {
                 }
             }
             Want::Again => self.show(picture, ticket, format!("{AGAIN}{apps}"), false),
-            Want::Typed(text) => self.show(picture, ticket, format!("{text}{apps}"), false),
+            Want::Typed(text) => {
+                // Without them the first click on an icon is a guess from its drawing.
+                let text = match &picture {
+                    Some((.., controls)) if !controls.is_empty() => format!(
+                        "{text}\n\n[Added by Highdive, not the user's words]{apps}\n{controls}"
+                    ),
+                    _ => format!("{text}{apps}"),
+                };
+                self.show(picture, ticket, text, false)
+            }
             Want::Silent => {
                 if picture.is_some() {
                     self.show(picture, ticket, apps.trim().into(), true);
@@ -1140,7 +1149,7 @@ impl State {
 
     /// One frame of video.
     fn video(&mut self, picture: Option<Seen>, ticket: u64) -> bool {
-        let Some((number, jpeg, _)) = picture else {
+        let Some((number, jpeg, ..)) = picture else {
             return false;
         };
         let sent = self.link.commands.send(Command::Picture(jpeg)).is_ok();
@@ -1156,7 +1165,7 @@ impl State {
 
     /// A full picture as a message of its own.
     fn show(&mut self, picture: Option<Seen>, ticket: u64, text: String, silent: bool) {
-        let jpeg = picture.map(|(number, jpeg, _)| {
+        let jpeg = picture.map(|(number, jpeg, ..)| {
             self.gave(number);
             self.seen_since(ticket);
             jpeg
@@ -1225,14 +1234,17 @@ impl State {
                 _ => ((room * 3).max(SHARP_LEAST), SHARP_SIDE),
             };
             if room > 0
-                && let Some((number, jpeg, apps)) =
-                    picture.take_if(|(_, jpeg, _)| jpeg.len() > most)
+                && let Some((number, jpeg, apps, controls)) =
+                    picture.take_if(|(_, jpeg, ..)| jpeg.len() > most)
             {
                 // Not on the thread that carries the voice.
                 let smaller = tokio::task::spawn_blocking(move || {
                     highdive_desktop::capture::fit_jpeg(&jpeg, most, side).unwrap_or(jpeg)
                 });
-                picture = smaller.await.ok().map(|jpeg| (number, jpeg, apps));
+                picture = smaller
+                    .await
+                    .ok()
+                    .map(|jpeg| (number, jpeg, apps, controls));
             }
             let _ = notes.send(Note::Picture(picture, want, ticket));
         });

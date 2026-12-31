@@ -40,6 +40,8 @@ struct Look {
     /// Pictures published so far; each one's number.
     count: u64,
     apps: String,
+    /// The controls in the picture above, by name.
+    controls: String,
 }
 
 /// How long after a request a view is still wanted, and how old a given one may be.
@@ -79,6 +81,7 @@ impl Supervisor {
     pub fn viewed(&self, jpeg: Vec<u8>) -> u64 {
         let mut look = self.look();
         look.count += 1;
+        look.controls.clear();
         let count = look.count;
         look.picture = Some((Instant::now(), count, Arc::new(jpeg)));
         count
@@ -91,6 +94,15 @@ impl Supervisor {
 
     pub fn apps(&self) -> String {
         self.look().apps.clone()
+    }
+
+    /// The names of the controls in the last view, as lines for the model.
+    pub fn name_controls(&self, controls: String) {
+        self.look().controls = controls;
+    }
+
+    pub fn controls(&self) -> String {
+        self.look().controls.clone()
     }
 
     pub fn views(&self) -> u64 {

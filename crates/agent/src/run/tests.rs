@@ -651,6 +651,18 @@ async fn live_call(
     crate::replay::run(t, highdive_core::task::ToolCall { name, args, view }).await
 }
 
+/// Most views are video frames, whose names reach no model: each view's list must still be complete.
+#[tokio::test(start_paused = true)]
+async fn every_view_names_all_its_controls() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Export", 100)]);
+    for _ in 0..2 {
+        crate::replay::view(&mut t).await.unwrap();
+        let export = r#"Controls (the app's own names): button "Export"."#;
+        assert_eq!(t.supervisor.controls(), export);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_live_model_chooses_between_two_windows_of_one_app_over_two_calls() {
     use crate::agent::Outcome;

@@ -391,7 +391,8 @@ async fn handle(
             }
             Ok(Request::View { fresh }) => {
                 let picture = events.view(&jobs, fresh).await;
-                door::write_picture(&mut writer, picture, events.supervisor.apps()).await?;
+                let named = (events.supervisor.apps(), events.supervisor.controls());
+                door::write_picture(&mut writer, picture, named).await?;
                 continue;
             }
             Ok(Request::Composing { open }) => {
