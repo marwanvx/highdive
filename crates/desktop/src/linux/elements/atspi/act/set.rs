@@ -5,7 +5,6 @@ use super::*;
 use crate::elements::Outcome;
 use highdive_core::action::ElementOp;
 use tokio::time::{Instant, sleep};
-use zbus::OwnedObjectPath;
 
 const SELECTED: u32 = 1 << 23;
 /// How long a sent change may take to show in what the element reports.
@@ -13,8 +12,6 @@ const SETTLE: Duration = Duration::from_millis(200);
 const POLL: Duration = Duration::from_millis(20);
 const MAX_CHOICES: usize = 500;
 const SELECTABLE_ROLES: [&str; 3] = ["listitem", "tab", "treeitem"];
-
-type Object = (String, OwnedObjectPath);
 
 #[derive(Default)]
 struct Progress {
@@ -82,13 +79,11 @@ async fn name(at: &At<'_>, path: &str) -> io::Result<String> {
 }
 
 async fn parent(at: &At<'_>, path: &str) -> io::Result<String> {
-    let value = property(at, path, "org.a11y.atspi.Accessible", "Parent").await?;
-    let (app, parent) = Object::try_from(value).map_err(io::Error::other)?;
     // Another application's object is never operated.
-    if app != at.app {
-        return Err(unsupported());
-    }
-    Ok(parent.to_string())
+    super::parent(at.bus, at.app, path)
+        .await
+        .map_err(io::Error::other)?
+        .ok_or_else(unsupported)
 }
 
 /// One look at the element: whether the result shows, and what it reads.

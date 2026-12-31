@@ -26,9 +26,9 @@ An `open` step that matches no app lists apps that declare the word as a role or
 
 The [batch handler](../../crates/agent/src/stream.rs) parses calls, runs them through the executor and decides when to attach a new view. A keyed engine's reply can hold up to 8 calls, each run as soon as its arguments are complete. Codex delivers one call at a time, under the same rules.
 
-[A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, a new window, or a large change around the target), later steps that aim at a position are skipped.
+[A group](../../crates/agent/src/run/group.rs) of `do` steps gets focus checks, a short settle and a "did the view move" check between steps, and one new view at the end. Each effect is still authorized separately. Once the view has moved (a scroll, a new window, or a large change around the target), later steps that aim at a position are skipped. A number is not a position: until the next view it stays the control it was shown on.
 
-After a change of over a fifth of the view, a position counts only where something distinct looks exactly as before, such as a tool beside a canvas that was just filled. What a drag painted does not stop another drag, but it does stop a click there, because a drop may have opened a dialog.
+After a change of over a fifth of the view, a position counts only where something distinct looks exactly as before, such as a tool beside a canvas that was just filled, or where the app still reports the same control in the same place with nothing drawn over it. What a drag painted does not stop another drag, but it does stop a click there, because a drop may have opened a dialog.
 
 A click or drag that changed nothing visible says so, because a miss would otherwise read like a hit. Between the steps of a group it says nothing: the wait there is too short to tell.
 
@@ -122,7 +122,7 @@ A plain left click on an element id, and typing into one, use the element's acce
 
 - **Decide from what the element exposes now, never from the app.** Its role and name must still match what the model saw, or the call fails with "look again".
 - **Same executor path as pointer input.** Approval for send, delete, pay and hidden password fields, the focus check, stale-id refusal and settling all apply.
-- **Check for cover first** ([cover.rs](../../crates/desktop/src/linux/elements/atspi/act/cover.rs)), because accessibility can reach what a person cannot. The element must be enabled up to its window, be returned by the window's hit test at its centre, and have no later sibling over it or modal. Unsure means covered.
+- **Check for cover first** ([cover.rs](../../crates/desktop/src/linux/elements/atspi/act/cover.rs)), because accessibility can reach what a person cannot. The element must be enabled up to its window, be returned by the window's hit test at its centre, and have no later sibling over it or modal. Unsure means covered. In an open menu the hit test is not asked: the menu is on top, and GTK 4 answers there with the item above.
 - **Web documents are different.** A busy browser guesses hit tests, so only the enabled check applies. In exchange, no click action and no tab or list selection runs there, since either would run the page's handler on a covered element. Text, focus, numbers and combo items are still sent.
 - **Fall back only when nothing was sent.** A refused action, or a lookup that misses its 500 ms budget, goes to the pointer. On Linux an action that times out fails the call, because it may still apply. A sent but unconfirmed value is reported and never retried, because it could apply twice.
 

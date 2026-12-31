@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     capture::filter::Rect,
     control_types::{self as kind, LISTED, clean},
-    elements::{Handle, MAX_ELEMENTS},
+    elements::{CONTENT, Handle, MAX_ELEMENTS, beside, first_line, is_field, unpunctuated},
 };
 use ::windows::Win32::{
     Foundation::RECT,
@@ -17,6 +17,9 @@ use ::windows::Win32::{
 
 const DIALOG_CHARS: usize = 1000;
 const DIALOG_TEXTS: i32 = 20;
+/// Labels read inside one unnamed control, and objects looked at before an unnamed field.
+const LABELS: usize = 12;
+const BEFORE: usize = 6;
 const RETRY: Duration = Duration::from_millis(100);
 
 fn equals(
@@ -261,9 +264,91 @@ pub(super) fn map(
             if pages.chromium {
                 s.settled.insert(window);
             }
+            name_the_unnamed(s, deadline, out);
             return Ok(());
         }
         std::thread::sleep(RETRY);
+    }
+}
+
+/// What a control without a name of its own is called, in the order of the Linux side (`names.rs`): the label
+/// for it, its tooltip, the words inside it. Windows itself takes the label before a classic field.
+fn borrowed(s: &Session, element: &IUIAutomationElement, of: &Element) -> String {
+    let words = |label: &str| clean(unpunctuated(label));
+    // SAFETY: a live call; most elements have no label and give none.
+    let linked = unsafe { element.CurrentLabeledBy().and_then(|l| l.CurrentName()) }
+        .map(|name| words(&name.to_string()))
+        .unwrap_or_default();
+    if !linked.is_empty() {
+        return linked;
+    }
+    let field = is_field(of.role);
+    if field {
+        let mut at = element.clone();
+        for _ in 0..BEFORE {
+            // SAFETY: the walker and request are the session's own.
+            match unsafe {
+                s.walker
+                    .GetPreviousSiblingElementBuildCache(&at, &s.listing)
+            } {
+                Ok(before) => at = before,
+                Err(_) => break,
+            }
+            // What stands before another control is that one's.
+            if LISTED.contains(&control_type(&at)) {
+                break;
+            }
+            if control_type(&at) == kind::TEXT {
+                if beside(bounds(&at), of.rect) {
+                    return words(&name(&at));
+                }
+                break;
+            }
+        }
+    }
+    // SAFETY: a cached property of the listing request.
+    let tip = unsafe { element.CachedHelpText() }.map_or_else(|_| String::new(), |t| t.to_string());
+    let tip = clean(first_line(&tip));
+    // A row's tooltip says less than the row, and the words inside a field are its value.
+    if field || !tip.is_empty() && !CONTENT.contains(&of.role) {
+        return tip;
+    }
+    // SAFETY: the condition and request are the session's own.
+    let labels = equals(&s.uia, UIA_ControlTypePropertyId, VARIANT::from(kind::TEXT)).and_then(
+        |text| unsafe { element.FindAllBuildCache(TreeScope_Descendants, &text, &s.listing) },
+    );
+    let labels = labels.as_ref().map(all).unwrap_or_default();
+    let lines: Vec<String> = (labels.iter().take(LABELS).map(name))
+        .filter(|line| line.chars().any(char::is_alphanumeric))
+        .collect();
+    clean(&lines.join("\n"))
+}
+
+fn name_the_unnamed(s: &Session, deadline: Instant, out: &Mutex<Vec<Element>>) {
+    // Not held during the calls: a caller that has run out of time takes what is there.
+    let unnamed: Vec<Element> = (out.lock().unwrap().iter())
+        .filter(|e| e.name.trim().is_empty())
+        .cloned()
+        .collect();
+    for of in unnamed {
+        if Instant::now() >= deadline {
+            return;
+        }
+        let Some((element, _)) = of.handle.as_ref().and_then(|h| s.found.get(&h.object)) else {
+            continue;
+        };
+        let name = borrowed(s, element, &of);
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(e) = out
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e.handle == of.handle)
+        {
+            (e.name, e.borrowed) = (name, true);
+        }
     }
 }
 

@@ -173,5 +173,5 @@ Start with `highdive doctor`.
 ## Limits
 
 - A result can be partial; the reply says what is left.
-- Some apps expose little to accessibility, which makes them harder to operate. On Linux, **See buttons and text in apps** in Settings → Permissions must be on, as it is after a new install: browsers and many others share nothing without it. Restart apps that were open when it was turned on. Chrome and apps built on it, such as VS Code, also need to be started with `--force-renderer-accessibility`.
+- Some apps expose little to accessibility, which makes them harder to operate. On Linux, **See buttons and text in apps** in Settings → Permissions must be on, as it is after a new install: browsers and many others share nothing without it. Restart apps that were open when it was turned on. If an app built on Chrome still shares nothing, start it with `--force-renderer-accessibility`.
 - What each desktop supports is in [Compatibility](COMPATIBILITY.md).

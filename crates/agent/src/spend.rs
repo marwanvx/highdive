@@ -266,8 +266,7 @@ impl Meter {
                     // A 5-minute cache write costs 1.25 times the input rate on every Claude model, and any
                     // cache write does on OpenAI.
                     .saturating_add(
-                        used.cache_written
-                            .saturating_mul(price.input + price.input / 4),
+                        (used.cache_written.saturating_mul(price.input)).saturating_mul(5) / 4,
                     )
                     .saturating_add(used.output.saturating_mul(price.output));
                 delta.paid_requests = 1;

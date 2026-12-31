@@ -108,6 +108,11 @@ fn encode_jpeg(width: u32, height: u32, bgr: &[u8]) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Rounded down, but not from 1366 to 1365 because `1366 / 2117 * 2117` falls a hair short.
+fn scaled(length: u32, scale: f64) -> u32 {
+    (f64::from(length) * scale + 1e-6) as u32
+}
+
 /// A JPEG made to about `most` bytes, for a line too slow for the whole one: fewer pixels and a
 /// lower quality, but never under `side` pixels on its longer side. Here for the same reason.
 pub fn fit_jpeg(jpeg: &[u8], most: usize, side: u32) -> io::Result<Vec<u8>> {
@@ -120,7 +125,7 @@ pub fn fit_jpeg(jpeg: &[u8], most: usize, side: u32) -> io::Result<Vec<u8>> {
     let scale = (most as f64 * 1.5 / jpeg.len() as f64)
         .sqrt()
         .clamp(least, 1.);
-    let to = |length: u32| ((f64::from(length) * scale) as u32).max(1);
+    let to = |length: u32| scaled(length, scale).max(1);
     let (width, height, rgb) = if scale < 1. {
         let small = (to(width), to(height));
         (
@@ -150,7 +155,7 @@ pub fn jpeg_to_i420(jpeg: &[u8], most: u32, side: u32) -> io::Result<(Vec<u8>, u
         .sqrt()
         .min(f64::from(side) / f64::from(width.max(height)))
         .min(1.);
-    let even = |length: u32| (((f64::from(length) * scale) as u32) & !1).max(2);
+    let even = |length: u32| (scaled(length, scale) & !1).max(2);
     let to = (even(width), even(height));
     // An odd last row or column is cut off, not resampled: that would blur all the text.
     let (rgb, row) = if scale < 1. || width < 2 || height < 2 {
@@ -327,6 +332,10 @@ mod tests {
             assert_eq!(pixels(&joined), pixels(&whole), "{width}x{height}");
         }
         assert!(bgr_to_jpeg(0, 0, &[]).is_err());
+        for from in 1367..8000 {
+            let scale = 1366. / f64::from(from);
+            assert_eq!(scaled(from, scale), 1366, "{from}");
+        }
         // For a slow line it gets fewer pixels, but no fewer than the caller can read.
         let noise: Vec<u8> = (0..2000 * 1000 * 3usize)
             .map(|n| (n.wrapping_mul(2654435761) >> 24) as u8)

@@ -53,8 +53,6 @@ const WINDOW: u32 = 69;
 const ICON: u32 = 26;
 const IMAGE: u32 = 27;
 const PASSWORD_TEXT: u32 = 40;
-/// Objects read inside one unnamed row.
-const ROW_NODES: usize = 12;
 /// Visible, interactive roles; password fields are absent on purpose.
 const INTERACTIVE: [(u32, &str); 16] = [
     (7, "checkbox"),
@@ -74,10 +72,12 @@ const INTERACTIVE: [(u32, &str); 16] = [
     (88, "link"),
     (91, "treeitem"),
 ];
+const NULL: &str = "/org/a11y/atspi/null";
 const ACTIVE: u32 = 1 << 1;
 pub(crate) const SHOWING_AND_VISIBLE: u32 = 1 << 25 | 1 << 30;
 
-type Objects = Vec<(String, OwnedObjectPath)>;
+type Object = (String, OwnedObjectPath);
+type Objects = Vec<Object>;
 type Extents = (i32, i32, i32, i32);
 
 macro_rules! call {
@@ -97,6 +97,7 @@ macro_rules! call {
 
 mod act;
 mod heard;
+mod names;
 mod user;
 mod value;
 pub use value::{Coords, Values};
@@ -127,7 +128,12 @@ pub struct Win {
     /// What the toolkit claims in screen coordinates; only trusted when it matches the window system.
     screen: (i32, i32),
     active: bool,
+    /// It was only now asked for what is in it: see `app_windows`.
+    woken: bool,
 }
+
+/// What a woken window holds arrives in parts, some 20 ms apart.
+const PARTS: Duration = Duration::from_millis(40);
 
 /// How long one application may take to list its windows, well inside every caller's budget.
 pub(crate) const APP_BUDGET: Duration = Duration::from_millis(200);
@@ -164,7 +170,7 @@ pub(crate) async fn listed(
         if only.is_some_and(|only| only != pid) {
             return Ok((pid, Ok(Ok(vec![]))));
         }
-        let wins = app_windows(bus, app, pid);
+        let wins = app_windows(bus, app, pid, only.is_some());
         let wins = match limit {
             Some(limit) => tokio::time::timeout(limit, wins).await,
             None => Ok(wins.await),
@@ -184,7 +190,9 @@ pub(crate) async fn listed(
     Ok((windows, silent))
 }
 
-async fn app_windows(bus: &Connection, app: &str, pid: u32) -> zbus::Result<Vec<Win>> {
+/// `wake`: the windows are about to be read. Chromium hands over what is in a window only after somebody asked for
+/// an object's attributes, as every screen reader does; its other answers do not show that anything is missing.
+async fn app_windows(bus: &Connection, app: &str, pid: u32, wake: bool) -> zbus::Result<Vec<Win>> {
     let children: Objects = call!(bus, app, ROOT, "Accessible", "GetChildren", &());
     let found = join_all(
         children
@@ -202,6 +210,16 @@ async fn app_windows(bus: &Connection, app: &str, pid: u32) -> zbus::Result<Vec<
                 let states = async || -> zbus::Result<Vec<u32>> {
                     Ok(call!(bus, app, path, "Accessible", "GetState", &()))
                 };
+                let attributes = async || -> zbus::Result<HashMap<String, String>> {
+                    Ok(call!(bus, app, path, "Accessible", "GetAttributes", &()))
+                };
+                let mut woken = false;
+                if wake {
+                    let inside: Objects = call!(bus, app, path, "Accessible", "GetChildren", &());
+                    woken = inside.iter().any(|(_, child)| child.as_str() == NULL);
+                    // Each time: a browser stops again when nobody asks for a while.
+                    let _ = attributes().await;
+                }
                 let (local, screen, states) =
                     tokio::try_join!(extents(WINDOW_COORDS), extents(0), states())?;
                 Ok(Some(Win {
@@ -211,6 +229,7 @@ async fn app_windows(bus: &Connection, app: &str, pid: u32) -> zbus::Result<Vec<
                     size: (local.2, local.3),
                     screen: (screen.0, screen.1),
                     active: states.first().is_some_and(|s| s & ACTIVE != 0),
+                    woken,
                 }))
             }),
     )
@@ -275,13 +294,18 @@ pub async fn map(
     let win =
         locate(windows, top).ok_or_else(|| io::Error::other("no accessible window matches"))?;
     let (dx, dy) = origin(top, win.size).ok_or_else(|| io::Error::other("window size differs"))?;
-    let (mut elements, complete) = walk(
-        bus,
-        &win.app,
-        &win.path,
-        Instant::now() + highdive_core::budget::scaled(BUDGET),
-    )
-    .await?;
+    let deadline = Instant::now() + highdive_core::budget::scaled(BUDGET);
+    let (mut elements, mut complete) = walk(bus, &win.app, &win.path, deadline).await?;
+    if win.woken {
+        loop {
+            tokio::time::sleep(PARTS).await;
+            let more = walk(bus, &win.app, &win.path, deadline).await?;
+            if more.0.len() <= elements.len() {
+                break;
+            }
+            (elements, complete) = more;
+        }
+    }
     for e in &mut elements {
         e.rect.x = e
             .rect
@@ -361,15 +385,13 @@ pub async fn walk(
     }
     found.sort_by_key(|(i, _)| *i);
     let mut found: Vec<Element> = found.into_iter().map(|(_, e)| e).collect();
-    let unnamed = found
-        .iter_mut()
-        .filter(|e| e.name.is_empty() && CONTENT.contains(&e.role));
+    let unnamed = found.iter_mut().filter(|e| e.name.trim().is_empty());
     join_all(unnamed.map(|e| async move {
         // Out of time, it stays listed without a name.
         let Some(path) = e.handle.as_ref().map(|h| h.object.clone()) else {
             return;
         };
-        if let Ok(name) = timeout_at(deadline, name_inside(bus, app, &path)).await {
+        if let Ok(name) = timeout_at(deadline, names::borrowed(bus, app, &path, e)).await {
             e.borrowed = !name.is_empty();
             e.name = name;
         }
@@ -493,6 +515,23 @@ async fn breadth_first(
     found
 }
 
+/// The parent inside the same application.
+async fn parent(bus: &Connection, app: &str, path: &str) -> zbus::Result<Option<String>> {
+    let value: OwnedVariant = bus
+        .call_method(
+            Some(app),
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &("org.a11y.atspi.Accessible", "Parent"),
+        )
+        .await?
+        .body()
+        .deserialize()?;
+    let (owner, parent) = Object::try_from(value)?;
+    Ok((owner == app && parent.as_str() != NULL).then(|| parent.to_string()))
+}
+
 fn clean(name: &str) -> String {
     name.chars()
         .filter(|c| *c == '\n' || !c.is_control())
@@ -503,46 +542,22 @@ fn clean(name: &str) -> String {
 }
 
 async fn accessible_name(bus: &Connection, app: &str, path: &str) -> zbus::Result<String> {
+    text(bus, app, path, "Name").await
+}
+
+async fn text(bus: &Connection, app: &str, path: &str, property: &str) -> zbus::Result<String> {
     let name: OwnedVariant = bus
         .call_method(
             Some(app),
             path,
             Some("org.freedesktop.DBus.Properties"),
             "Get",
-            &("org.a11y.atspi.Accessible", "Name"),
+            &("org.a11y.atspi.Accessible", property),
         )
         .await?
         .body()
         .deserialize()?;
     zbus::Result::Ok(String::try_from(name).unwrap_or_default())
-}
-
-/// Rows and links often have their words only on labels inside them. Left unnamed, such a row cannot be named,
-/// and its name lands on another control that holds it, "Archive" on "Archive all". Each line is one label.
-async fn name_inside(bus: &Connection, app: &str, path: &str) -> String {
-    let Ok(row) = node(bus, app, path).await else {
-        return String::new();
-    };
-    let mut next: Vec<String> = row.children.into_iter().rev().collect();
-    let mut lines = Vec::new();
-    for _ in 0..ROW_NODES {
-        let Some(path) = next.pop() else { break };
-        let Ok(node) = node(bus, app, &path).await else {
-            continue;
-        };
-        // A control inside is named on its own, and an icon's name is not the row's.
-        if !node.shown || node.interactive || [ICON, IMAGE, PASSWORD_TEXT].contains(&node.role) {
-            continue;
-        }
-        let name = accessible_name(bus, app, &path).await.unwrap_or_default();
-        // Not a bullet or a separator.
-        if name.chars().any(char::is_alphanumeric) {
-            lines.push(name.trim().to_owned());
-        } else {
-            next.extend(node.children.into_iter().rev());
-        }
-    }
-    clean(&lines.join("\n"))
 }
 
 async fn describe(

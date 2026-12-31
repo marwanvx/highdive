@@ -9,7 +9,7 @@ use ::windows::Win32::{
     Foundation::POINT,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
-use highdive_core::action::{Authorized, Effect};
+use highdive_core::action::{Authorized, Effect, MOST_NOTCHES};
 use std::{
     hash::{BuildHasher, RandomState},
     io::{self, Error, ErrorKind},
@@ -213,7 +213,7 @@ impl Win32 {
                 return Ok(Some(held));
             }
             InputEvent::Scroll { dx, dy } => {
-                if dx.unsigned_abs().max(dy.unsigned_abs()) > 120 {
+                if dx.unsigned_abs().max(dy.unsigned_abs()) > MOST_NOTCHES {
                     return Err(ErrorKind::InvalidInput.into());
                 }
                 // Windows counts up as positive, Highdive down. One event carries all the notches: of several sent in

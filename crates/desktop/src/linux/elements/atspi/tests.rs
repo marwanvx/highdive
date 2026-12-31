@@ -21,6 +21,9 @@ struct Node {
     default: bool,
     destructive: bool,
     xterm: bool,
+    tip: &'static str,
+    labelled_by: &'static str,
+    sleepy: bool,
 }
 
 fn node(role: u32, name: &'static str, extents: Extents) -> Node {
@@ -37,15 +40,26 @@ fn node(role: u32, name: &'static str, extents: Extents) -> Node {
         default: false,
         destructive: false,
         xterm: false,
+        tip: "",
+        labelled_by: "",
+        sleepy: false,
     }
 }
 
-struct Accessible(Node);
+struct Accessible(Node, std::sync::OnceLock<Instant>);
 #[interface(name = "org.a11y.atspi.Accessible")]
 impl Accessible {
     #[zbus(property)]
     fn name(&self) -> String {
         self.0.name.into()
+    }
+    #[zbus(property)]
+    fn description(&self) -> String {
+        self.0.tip.into()
+    }
+    fn get_relation_set(&self) -> Vec<(u32, Objects)> {
+        let label = OwnedObjectPath::try_from(self.0.labelled_by);
+        label.map_or_else(|_| vec![], |l| vec![(2, vec![(APP.into(), l)])])
     }
     #[zbus(property)]
     fn parent(&self) -> (String, OwnedObjectPath) {
@@ -70,6 +84,7 @@ impl Accessible {
         }
     }
     fn get_attributes(&self) -> HashMap<String, String> {
+        self.1.get_or_init(Instant::now);
         [
             (self.0.destructive, "destructive-action"),
             (self.0.xterm, "xterm-helper-textarea"),
@@ -80,8 +95,15 @@ impl Accessible {
         .collect()
     }
     fn get_children(&self) -> Objects {
-        self.0
-            .children
+        // Like Chromium: nothing until asked for attributes, and the page a little after the toolbar.
+        let children = match (self.0.sleepy, self.1.get()) {
+            (true, None) => &[NULL][..],
+            (true, Some(asked)) if asked.elapsed() < Duration::from_millis(25) => {
+                &self.0.children[..1]
+            }
+            _ => self.0.children,
+        };
+        children
             .iter()
             .map(|p| (APP.to_owned(), OwnedObjectPath::try_from(*p).unwrap()))
             .collect()
@@ -115,15 +137,16 @@ impl Text {
     }
 }
 
-struct Component(Extents, Duration);
+/// The last: a window, which is also asked where it is on the screen.
+struct Component(Extents, Duration, bool);
 #[interface(name = "org.a11y.atspi.Component")]
 impl Component {
     async fn get_extents(&self, coordinates: u32) -> Extents {
         if !self.1.is_zero() {
             tokio::time::sleep(self.1).await;
         }
-        assert_eq!(
-            coordinates, WINDOW_COORDS,
+        assert!(
+            self.2 || coordinates == WINDOW_COORDS,
             "positions must be window-relative"
         );
         self.0
@@ -179,8 +202,8 @@ async fn bus_with_bounds_delay(
     let mut server = Builder::unix_stream(a).p2p().server(zbus::Guid::generate());
     for (path, n) in nodes {
         server = server
-            .serve_at(*path, Accessible(n.clone()))
-            .serve_at(*path, Component(n.extents, bounds_delay));
+            .serve_at(*path, Accessible(n.clone(), Default::default()))
+            .serve_at(*path, Component(n.extents, bounds_delay, n.role == FRAME));
         if let Some(text) = n.text {
             server = server.serve_at(*path, Text(text, n.selection));
         }
@@ -213,6 +236,9 @@ fn window(children: &'static [&'static str]) -> (&'static str, Node) {
             default: false,
             destructive: false,
             xterm: false,
+            tip: "",
+            labelled_by: "",
+            sleepy: false,
         },
     )
 }
@@ -257,6 +283,162 @@ async fn a_row_is_named_by_the_labels_inside_it() {
         10.,
         "the row, not \"Archive all\""
     );
+}
+
+#[tokio::test]
+async fn a_control_without_a_name_is_called_what_a_person_would_call_it() {
+    let at = |role, x, y, width| node(role, "", (x, y, width, 20));
+    let inside = |parent, n| Node { parent, ..n };
+    let label = |name, x, y| node(29, name, (x, y, 40, 20));
+    let tip = |tip, n| Node { tip, ..n };
+    let nodes = [
+        window(&[]),
+        ("/save", tip("Save\nShortcut key: Ctrl+S", at(43, 0, 0, 20))),
+        // A row: "Hue", a slider in a box of its own, and its number.
+        (
+            "/row",
+            Node {
+                children: &["/hue", "/box", "/number"],
+                ..at(39, 0, 40, 300)
+            },
+        ),
+        ("/hue", inside("/row", label("Hue:", 0, 40))),
+        (
+            "/box",
+            inside(
+                "/row",
+                Node {
+                    children: &["/slider"],
+                    ..at(39, 40, 40, 100)
+                },
+            ),
+        ),
+        ("/slider", inside("/box", at(51, 40, 40, 100))),
+        ("/number", inside("/row", at(79, 140, 40, 40))),
+        // The label before the button is the button's, and one far above is nobody's.
+        (
+            "/bar",
+            Node {
+                children: &["/zoom", "/out", "/size", "/title", "/page"],
+                ..at(39, 0, 80, 300)
+            },
+        ),
+        ("/zoom", inside("/bar", label("Zoom", 0, 80))),
+        ("/out", inside("/bar", tip("Zoom out", at(43, 40, 80, 20)))),
+        ("/size", inside("/bar", at(11, 60, 80, 40))),
+        ("/title", inside("/bar", label("Notes", 0, 100))),
+        ("/page", inside("/bar", node(61, "", (0, 180, 300, 100)))),
+        // The app says which label is whose, wherever that is.
+        (
+            "/linked",
+            Node {
+                labelled_by: "/zoom",
+                ..at(79, 200, 0, 40)
+            },
+        ),
+        // A label outside the tree that has only a text; what is typed in a field is no label.
+        (
+            "/fill",
+            Node {
+                labelled_by: "/hidden",
+                ..at(35, 100, 120, 100)
+            },
+        ),
+        (
+            "/hidden",
+            Node {
+                states: 0,
+                text: Some("Fill Shape"),
+                ..node(0, "", (0, 0, 0, 0))
+            },
+        ),
+        (
+            "/odd",
+            Node {
+                labelled_by: "/typed",
+                ..at(35, 200, 120, 100)
+            },
+        ),
+        (
+            "/typed",
+            Node {
+                text: Some("hunter2"),
+                ..at(40, 0, 0, 20)
+            },
+        ),
+        // The words inside a menu item are its name.
+        (
+            "/item",
+            Node {
+                children: &["/words"],
+                ..at(35, 0, 120, 100)
+            },
+        ),
+        (
+            "/words",
+            inside("/item", label("Fill Shape and more", 0, 120)),
+        ),
+    ];
+    let listed = [
+        "/save", "/slider", "/number", "/out", "/size", "/page", "/linked", "/fill", "/odd",
+        "/item",
+    ];
+    let found = listed.map(|path| (APP, path)).to_vec();
+    let bus = bus(&nodes, Some(found)).await;
+    let (elements, complete) = walk(&bus, APP, "/win", soon()).await.unwrap();
+    assert!(complete);
+    let names: Vec<_> = elements.iter().map(|e| (e.role, e.name.as_str())).collect();
+    assert_eq!(
+        names,
+        [
+            ("button", "Save"),
+            ("slider", "Hue"),
+            ("textbox", "Hue"),
+            ("button", "Zoom out"),
+            ("combobox", ""),
+            ("textbox", ""),
+            ("textbox", "Zoom"),
+            ("menuitem", "Fill Shape"),
+            ("menuitem", ""),
+            ("menuitem", "Fill Shape and more"),
+        ]
+    );
+    assert!(
+        elements[0].borrowed && elements[0].still_named("") && !elements[0].still_named("Open")
+    );
+}
+
+#[tokio::test]
+async fn a_browser_that_waits_to_be_asked_is_read_with_its_page() {
+    let (path, sleeping) = window(&["/back", "/search"]);
+    let nodes = [
+        (
+            ROOT,
+            Node {
+                children: &["/win"],
+                ..node(75, "", (0, 0, 0, 0))
+            },
+        ),
+        (
+            path,
+            Node {
+                sleepy: true,
+                ..sleeping
+            },
+        ),
+        ("/back", node(43, "Back", (0, 0, 20, 20))),
+        ("/search", node(79, "Search", (0, 40, 100, 20))),
+    ];
+    let bus = bus(&nodes, None).await;
+    let top = top(true);
+    let left_alone = app_windows(&bus, APP, 10, false).await.unwrap();
+    assert!(map(&bus, &left_alone, &top).await.unwrap().0.is_empty());
+    let asked = app_windows(&bus, APP, 10, true).await.unwrap();
+    assert!(asked[0].woken);
+    let (elements, complete) = map(&bus, &asked, &top).await.unwrap();
+    let names: Vec<_> = elements.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!((names, complete), (vec!["Back", "Search"], true));
+    assert!(!app_windows(&bus, APP, 10, true).await.unwrap()[0].woken);
 }
 
 #[tokio::test]
@@ -396,6 +578,7 @@ fn win(app: &str, size: (i32, i32), screen: (i32, i32), active: bool) -> Win {
         size,
         screen,
         active,
+        woken: false,
     }
 }
 

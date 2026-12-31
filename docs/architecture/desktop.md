@@ -82,7 +82,9 @@ The scan has 500 ms. One that takes longer or fails (a lost bus, a full result p
 
 **X11** ([`agent/src/linux/x11.rs`](../../crates/agent/src/linux/x11.rs); focus, masking and refusal rules in [`filter/x11.rs`](../../crates/desktop/src/linux/capture/filter/x11.rs)) copies the visible pixels of the focused window onto a black canvas the size of the monitors it touches, and masks windows above it (again keeping its own menus) and Highdive's windows. It has **no password or notification masks** and no element numbers. A focused desktop or panel gives the whole screen, with only Highdive's windows masked.
 
-X11 refuses a frame without real focus, with shaped or unmapped ancestors, with a 32-bit window while a compositor runs (the server could blend in what is behind), or when Highdive's windows cannot be listed. A change in what covers the window is retried twice.
+The window that holds the focus counts with the window around it: GTK 3 keeps it on one pixel beside the window people see, and then the whole window is the picture. X11 refuses a frame without real focus, with shaped or unmapped ancestors, with a 32-bit window while a compositor runs (the server could blend in what is behind), or when Highdive's windows cannot be listed. A change in what covers the window is retried twice.
+
+A position means the middle of a pixel, in every picture: pixel 0 of a picture shrunk to a third is the middle one of three on the screen ([`coords.rs`](../../crates/desktop/src/coords.rs)). What is under a point is asked for the pixel the pointer goes to, the nearest one.
 
 Pointer input is refused on a masked point, when the window or its size differs from the last frame shown, and, on X11, when the window moved. Highdive's own pointer, drawn after the frame, does not block the click.
 
@@ -96,7 +98,9 @@ Pointer input is refused on a masked point, when the window or its size differs 
 - Chrome, Electron and other toolkits with AT-SPI `Collection` are asked for 60 matches: Chrome walks its whole tree when it has fewer matches than requested. GTK4 and Qt are walked breadth-first, at most 2000 nodes.
 - Positions are asked in window coordinates, because GTK4 reports 0,0 for screen coordinates and Wayland clients cannot know theirs. The window system supplies the origin. The accessible window must belong to the same process and match its size within 3 px; a tie or mismatch gives no map, and the model aims by screenshot.
 
-Browsers, Electron and other toolkits share nothing until `org.a11y.Status` `IsEnabled` is true. A new install sets it once, at its first start; after that only `highdive setup controls` and the switch in Settings change it. `ScreenReaderEnabled` stays untouched, because GNOME starts a screen reader with it. Chromium lists only its window even then, unless it runs with `--force-renderer-accessibility`.
+Browsers, Electron and other toolkits share nothing until `org.a11y.Status` `IsEnabled` is true. A new install sets it once, at its first start; after that only `highdive setup controls` and the switch in Settings change it. `ScreenReaderEnabled` stays untouched, because GNOME starts a screen reader with it. Chromium lists only its window even then, until a client asks for an object's attributes, as screen readers do; its pages follow some 20 ms later. So the window about to be read is asked for them each time, and one that was still empty is read again until its list stops growing. Other windows are left alone, because a page's list costs the browser work. Seen with Chrome 159; an app built on an older Chromium may still need `--force-renderer-accessibility`.
+
+A control's own name comes first. One without gets, as in a screen reader, the label the app links to it (GTK 4 keeps those of menu items out of its tree, with only a text); for a row, the words inside it; for a field, the label just before it in its row or right above it; then the first line of its tooltip; then the words inside. A label's final colon is no part of the name. Windows follows the same order with `LabeledBy` and `HelpText`.
 
 The model sees ids 1..n with role and name. Before an id is used, the map is read again and the element found by role and name, plus the same accessibility object or an identical entry; after a rebuild, only a unique non-empty name counts. So ids survive scrolling and small layout changes. An element that is gone or ambiguous, or a changed window, is refused as stale.
 
@@ -136,7 +140,7 @@ It is hidden while a picture is grabbed for the model (50 ms and the grab), beca
 The bar's overlay ([Overlay.qml](../../crates/ui/Overlay.qml)) draws it on X11 and Windows, the extension on GNOME Wayland. An extension older than version 11 is not asked, and tasks run without it. On X11 without a compositor no pointer is shown, because its window would be a black box.
 
 - **GNOME:** the extension draws them. They also disappear when a watched window moves, resizes, minimizes or closes, or the daemon goes away. If the daemon cannot learn where they are, the frame fails.
-- **X11 and Windows:** the bar process draws them in its own window ([`Overlay.qml`](../../crates/ui/Overlay.qml)); on Windows a frame blacks out all of that window, the box around every shape. It needs a compositor, or the area shows black, and assumes a device pixel ratio of 1.
+- **X11 and Windows:** the bar process draws them in its own window ([`Overlay.qml`](../../crates/ui/Overlay.qml)); on Windows a frame blacks out all of that window, the box around every shape. It needs a compositor, or the area shows black. Positions come in the screen's own pixels, which Qt scales from each monitor's corner.
 
 ## Pointer and keys
 

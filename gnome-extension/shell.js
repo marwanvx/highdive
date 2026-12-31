@@ -20,7 +20,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 // With this file's own query, so an update replaces these too (see extension.js).
 const query = import.meta.url.match(/\?.*/)?.[0] ?? '';
 const {bounds, clip, lifetime, paint, paintPointer, parse, place, DRAW_MS, GLIDE_MS, MAX_MS, POINTER_BOX, RING_MS} = await import(`./overlay.js${query}`);
-const {IFACE, PATH, TRUSTED_NAME, XML, covered, find, freshEscape, isTrusted, listing, physicalPointer, snapshot} = await import(`./windows.js${query}`);
+const {IFACE, PATH, TRUSTED_NAME, XML, covered, find, freshEscape, isTrusted, listing, outward, physicalPointer, snapshot} = await import(`./windows.js${query}`);
 
 const DEBOUNCE_MS = 30;
 // An app reads one committed text at a time: a second one sent too soon replaces the first.
@@ -165,7 +165,7 @@ export default class HighdiveWindows {
                 display: global.display,
                 actors: global.get_window_actors(),
                 overview: covered(Main.overview.visible, Main.actionMode, Shell.ActionMode),
-                banner: width > 0 ? {x: Math.floor(x), y: Math.floor(y), width: Math.ceil(width), height: Math.ceil(height)} : null,
+                banner: width > 0 ? outward({x, y, width, height}) : null,
                 generation: this._generation,
             });
             invocation.return_value(new GLib.Variant('(tba(iiii)a(iiiid)a(tu(iiii)(iiii)(iiii)ibyu))', result));
@@ -441,6 +441,6 @@ export default class HighdiveWindows {
     }
 
     get Version() {
-        return 12;
+        return 13;
     }
 }

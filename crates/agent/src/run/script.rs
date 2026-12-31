@@ -242,6 +242,7 @@ impl<D: Desktop> Tools<D> {
         for (_, call) in calls {
             if *first {
                 footing.seen = self.clean_sample().await;
+                footing.controls = self.elements.items().to_vec();
             }
             self.ready(&call, footing, *first)
                 .await

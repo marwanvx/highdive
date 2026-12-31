@@ -1,6 +1,6 @@
 // Run: gjs -m gnome-extension/test.js
 import {MAX_LABEL, MAX_MS, POINTER_BOX, STROKE, at, bounds, clip, lifetime, paint, paintPointer, parse, place} from './overlay.js';
-import {XML, clientRect, covered, find, freshEscape, isTrusted, listing, physicalPointer, snapshot} from './windows.js';
+import {XML, clientRect, covered, find, freshEscape, isTrusted, listing, outward, physicalPointer, snapshot} from './windows.js';
 
 const eq = (a, b, what) => {
     if (JSON.stringify(a) !== JSON.stringify(b))
@@ -33,6 +33,7 @@ eq(['NONE', 'NORMAL', 'SYSTEM_MODAL', 'POPUP'].map(m => covered(false, modes[m],
     'a Shell popup or modal dialog covers the windows');
 eq(covered(true, modes.OVERVIEW, modes), true, 'the overview covers the windows');
 eq(notifications, [[1, 2, 3, 4]], 'banner');
+eq(outward(r(-0.5, 10.5, 20, 100)), r(-1, 10, 21, 101), 'a mask covers every pixel its banner touches');
 eq(monitors, [[0, 0, 1920, 1080, 1], [1920, 0, 1280, 800, 2]], 'monitors');
 eq(windows.map(w => w[0]), [3, 1, 2], 'bottom to top, hidden window dropped');
 eq(windows.map(w => w[6]), [false, false, true], 'focus');

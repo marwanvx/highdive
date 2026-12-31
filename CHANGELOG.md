@@ -20,8 +20,20 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - The AI is no longer told that a click changed nothing when it was not watched long enough or a window opened, and with ChatGPT through Codex it always gets the new picture after a wait.
 - When the AI draws or drags along a path, the app now gets every corner. Before, corners came out cut, so mountains turned into a flat hill.
 - When the AI fills in a field and presses Enter, the Enter now goes to that field. Before, it could press another button, and some apps ignored the new value.
+- **On Linux, the AI now sees the buttons and fields of web pages in Chrome** without starting it with a special option. Before, it had only the picture and had to guess positions.
+- Icon buttons, menu items and fields that an app gives no name of their own now get the name of their label or tooltip, so the AI can press "Save", "Undo" or "Fill Shape" and fill in "Hex" by name.
+- Menu items in GTK apps are pressed directly. Before, the click could land on the item above.
+- A step that aims at a button by its number is no longer skipped because the picture changed.
+- A step the AI writes slightly differently, such as Enter as a step of its own or a plan line that is too long, now runs instead of failing.
 - On screens wider than 1920 pixels, the numbers drawn on the AI's picture no longer hide the buttons they belong to.
 - Opening a web address now waits up to 3 seconds for a slow page to show, so the AI less often takes an empty window for a broken site.
+- Clicks land up to one and a half pixels closer to where the AI aims, most of all on 4K and rotated screens. On a rotated screen the edge can be reached too.
+- On X11, GTK 3 apps that keep the keyboard focus on a hidden window of their own can be seen by the AI.
+- A scroll by many pages in a large window no longer fails on Windows and X11.
+- The daily limit now counts the thinking of xAI's models too.
+- On scaled X11 screens the bar keeps clear of the panel and the dock. On Windows and X11 with several scaled monitors it goes to the one the AI draws on, and an arrow on a monitor left of or above the main one starts beside its target.
+- Settings show the thinking level that is really used for models without "Low". The text box takes 8,000 characters of any kind, also emoji.
+- A live voice sounds clean on a headset that plays only 16 kHz, very short words are less often dropped, and long news in Chinese or Japanese reaches GPT-Live.
 - When you name an app, the AI does the work in that app instead of making the result in code. The error for a script it wrote wrongly now shows where and how to write it.
 
 ## [0.4.0] - 2026-12-30

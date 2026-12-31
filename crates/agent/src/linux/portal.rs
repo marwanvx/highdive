@@ -7,7 +7,7 @@ use crate::{
     },
     image::Image,
     linux::elements::{
-        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+        field_text, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
     },
 };
 use highdive_core::{
@@ -726,24 +726,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         &mut self,
         query: highdive_desktop::elements::FieldQuery<'_>,
     ) -> io::Result<Option<highdive_desktop::elements::FieldSample>> {
-        use highdive_desktop::elements::FieldQuery;
-        if matches!(query, FieldQuery::After(None)) {
-            return self.values.focused(None, query).await;
-        }
-        let id = self.focused_window().await;
-        if let FieldQuery::After(Some(target)) = query
-            && id != Some(target.window())
-        {
-            return Ok(None);
-        }
-        let top = self.scenes.toplevels().await.ok().and_then(field_toplevel);
-        let sample = self.values.focused(id.zip(top), query).await?;
-        if sample.as_ref().is_some_and(|value| value.target.is_some())
-            && self.focused_window().await != id
-        {
-            return Ok(None);
-        }
-        Ok(sample)
+        field_text!(self, self.scenes.toplevels().await.ok(), query)
     }
 
     async fn listen(&mut self) {

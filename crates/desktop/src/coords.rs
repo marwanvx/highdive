@@ -153,6 +153,12 @@ impl Stream {
         }
     }
 
+    /// Between two sizes of one picture, pixel centre to pixel centre: pixel 0 of a picture shrunk to a third is
+    /// the middle one of three. Kept on the picture, whose last pixel is `to - 1`.
+    fn resized(at: f64, from: f64, to: f64) -> f64 {
+        ((at + 0.5) * to / from - 0.5).clamp(0., to - 1.)
+    }
+
     /// Logical point to displayed-image pixels relative to this monitor.
     fn to_display(self, x: f64, y: f64) -> Result<(f64, f64), CoordError> {
         let l = self.logical;
@@ -168,18 +174,14 @@ impl Stream {
         let (dw, dh) = self.display();
         let (bx, by) = match self.rotation {
             Rotation::None => (dx, dy),
-            Rotation::Cw90 => (dh - dy, dx),
-            Rotation::Cw180 => (dw - dx, dh - dy),
-            Rotation::Cw270 => (dy, dw - dx),
+            Rotation::Cw90 => (dh - 1. - dy, dx),
+            Rotation::Cw180 => (dw - 1. - dx, dh - 1. - dy),
+            Rotation::Cw270 => (dy, dw - 1. - dx),
         };
-        // A rotation puts one logical edge just past the buffer.
-        let (bw, bh) = (f64::from(self.buffer.0), f64::from(self.buffer.1));
-        if !Rect::new(0., 0., bw, bh).contains(bx, by) {
-            return Err(CoordError::Outside);
-        }
+        let (b, m) = (self.buffer, self.model);
         Ok((
-            bx * f64::from(self.model.0) / bw,
-            by * f64::from(self.model.1) / bh,
+            Self::resized(bx, b.0.into(), m.0.into()),
+            Self::resized(by, b.1.into(), m.1.into()),
         ))
     }
 
@@ -189,15 +191,15 @@ impl Stream {
             return Err(CoordError::Outside);
         }
         let (bx, by) = (
-            mx * f64::from(self.buffer.0) / f64::from(m.0),
-            my * f64::from(self.buffer.1) / f64::from(m.1),
+            Self::resized(mx, m.0.into(), self.buffer.0.into()),
+            Self::resized(my, m.1.into(), self.buffer.1.into()),
         );
         let (dw, dh) = self.display();
         let (dx, dy) = match self.rotation {
             Rotation::None => (bx, by),
-            Rotation::Cw90 => (by, dh - bx),
-            Rotation::Cw180 => (dw - bx, dh - by),
-            Rotation::Cw270 => (dw - by, bx),
+            Rotation::Cw90 => (by, dh - 1. - bx),
+            Rotation::Cw180 => (dw - 1. - bx, dh - 1. - by),
+            Rotation::Cw270 => (dw - 1. - by, bx),
         };
         let l = self.logical;
         Ok((dx * l.w / dw + l.x, dy * l.h / dh + l.y))
@@ -400,8 +402,54 @@ mod tests {
     fn rotation_moves_the_right_corner() {
         let s = stream(Rect::new(0., 0., 200., 100.), (100, 200), Rotation::Cw90);
         // Displayed top-left lands at the buffer's top-right.
-        assert_eq!(s.to_model(0.5, 0.5).unwrap(), (99.5, 0.5));
-        assert_eq!(s.to_logical(99.5, 0.5).unwrap(), (0.5, 0.5));
+        assert_eq!(s.to_model(0., 0.).unwrap(), (99., 0.));
+        assert_eq!(s.to_logical(99., 0.).unwrap(), (0., 0.));
+    }
+
+    #[test]
+    fn every_pixel_of_a_rotated_picture_is_the_one_shown_there() {
+        let (w, h) = (6, 4);
+        for rotation in [
+            Rotation::None,
+            Rotation::Cw90,
+            Rotation::Cw180,
+            Rotation::Cw270,
+        ] {
+            // Turn a numbered picture a quarter at a time: the new column 0 is the old last row.
+            let mut rows: Vec<Vec<(u32, u32)>> =
+                (0..h).map(|y| (0..w).map(|x| (x, y)).collect()).collect();
+            for _ in 0..rotation as u32 {
+                rows = (0..rows[0].len())
+                    .map(|x| rows.iter().rev().map(|row| row[x]).collect())
+                    .collect();
+            }
+            let buffer = (rows[0].len() as u32, rows.len() as u32);
+            let s = stream(Rect::new(-6., 10., 6., 4.), buffer, rotation);
+            for (by, row) in rows.iter().enumerate() {
+                for (bx, &(x, y)) in row.iter().enumerate() {
+                    let (on_screen, sent) = (
+                        (f64::from(x) - 6., f64::from(y) + 10.),
+                        (bx as f64, by as f64),
+                    );
+                    assert_eq!(s.to_logical(sent.0, sent.1), Ok(on_screen), "{rotation:?}");
+                    assert_eq!(
+                        s.to_model(on_screen.0, on_screen.1),
+                        Ok(sent),
+                        "{rotation:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_on_a_shrunk_picture_is_the_middle_of_what_it_shows() {
+        let mut s = stream(Rect::new(0., 0., 90., 30.), (90, 30), Rotation::None);
+        s.model = (30, 10);
+        assert_eq!(s.to_logical(0., 0.), Ok((1., 1.)));
+        assert_eq!(s.to_logical(29., 9.), Ok((88., 28.)));
+        // Not a whole pixel, and past the middle of the last one: still on the screen.
+        assert_eq!(s.to_logical(29.9, 9.9), Ok((89., 29.)));
     }
 
     #[test]
@@ -568,8 +616,9 @@ mod tests {
                 let (x, y) = s.to_logical(mx, my).unwrap();
                 let (bx, by) = s.to_model(x, y).unwrap();
                 assert!((bx - mx).abs() < 1e-9 && (by - my).abs() < 1e-9);
-                let along = (x - logical.x) / logical.w;
-                assert!((along - mx / f64::from(s.model.0)).abs() < 1e-9);
+                // From here to there is the same part of the screen as of the picture.
+                let along = ((x - logical.x) * 2. + 0.5) / f64::from(buffer.0);
+                assert!((along - (mx + 0.5) / f64::from(s.model.0)).abs() < 1e-9);
             }
             assert!(s.to_logical(f64::from(s.model.0), 0.).is_err());
         }

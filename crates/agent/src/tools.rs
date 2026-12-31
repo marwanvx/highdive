@@ -277,10 +277,10 @@ pub(crate) enum Policy {
 }
 
 impl Call {
-    /// Every position in it, as x and y or width and height.
-    fn positions(&mut self) -> Vec<(&mut f64, &mut f64)> {
+    /// Every point in it, or its region.
+    fn positions(&mut self) -> (Vec<&mut Point>, Option<&mut Region>) {
         use Call::*;
-        let (points, region) = match self {
+        match self {
             Move { at, .. } | Click { at, .. } | Scroll { at, .. } => {
                 (at.iter_mut().collect(), None)
             }
@@ -292,30 +292,23 @@ impl Call {
             Zoom { region } => (vec![], Some(region)),
             ReadText { region, .. } => (vec![], region.as_mut()),
             _ => (vec![], None),
-        };
-        let mut all: Vec<_> = points
-            .into_iter()
-            .map(|p: &mut Point| (&mut p.x, &mut p.y))
-            .collect();
-        if let Some(r) = region {
-            all.extend([(&mut r.x, &mut r.y), (&mut r.w, &mut r.h)]);
         }
-        all
     }
 
     /// Turn positions given as 0 to 1000 across the last picture, of this size, into its pixels. One
     /// above 1000 stays outside the picture, where the usual check refuses it.
     pub(crate) fn ungrid(&mut self, size: Option<(u32, u32)>) -> Result<(), String> {
-        for (x, y) in self.positions() {
-            let (width, height) = size.ok_or("take a screenshot first")?;
-            for (at, length) in [(x, width), (y, height)] {
-                let pixel = *at / 1000. * f64::from(length);
-                *at = if *at <= 1000. {
-                    pixel.min(f64::from(length.saturating_sub(1)))
-                } else {
-                    pixel
-                };
-            }
+        let (points, region) = self.positions();
+        if points.is_empty() && region.is_none() {
+            return Ok(());
+        }
+        let (width, height) = size.ok_or("take a screenshot first")?;
+        for p in points {
+            (p.x, p.y) = (grid_pixel(p.x, width), grid_pixel(p.y, height));
+        }
+        if let Some(r) = region {
+            (r.x, r.y) = (grid_length(r.x, width), grid_length(r.y, height));
+            (r.w, r.h) = (grid_length(r.w, width), grid_length(r.h, height));
         }
         Ok(())
     }
@@ -453,6 +446,8 @@ pub const MAX_TEXT: usize = 4096;
 pub const MAX_SCROLL: f64 = 10.;
 pub const MAX_KEYS: usize = 8;
 const MAX_PATH: usize = 100;
+/// Characters of one step of a plan.
+const MAX_MILESTONE: usize = 60;
 pub use highdive_core::overlay::{MAX_LABEL, MAX_SECONDS};
 use highdive_core::subtitle::{MAX_SIZE, MIN_SIZE, PALETTE, palette};
 
@@ -525,7 +520,6 @@ static CATALOGUE: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         "level": {"type": "integer", "minimum": 0, "maximum": 100},
         "shape": {"enum": ["circle", "arrow", "highlight", "text"]},
         "seconds": count(MAX_SECONDS),
-        "name": string(), "value": string(), "source": string(),
     });
     let group = spec(
         GROUP,
@@ -554,7 +548,7 @@ fn base_catalogue() -> Vec<ToolSpec> {
             "Only for long work with distinct milestones: show 2-6 and the current 1-based step. Skip it for simple tasks. No private data or reasoning.",
             object(
                 json!({
-                    "steps":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"string","maxLength":60}},
+                    "steps":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"string","maxLength":MAX_MILESTONE}},
                     "current":{"type":"integer","minimum":1,"maximum":6}
                 }),
                 &["steps", "current"],
@@ -654,6 +648,21 @@ fn bad(tool: &str, why: impl Into<String>) -> Reject {
     }
 }
 
+/// 0 to 1000 across `length` pixels, as a distance from the edge.
+fn grid_length(at: f64, length: u32) -> f64 {
+    at / 1000. * f64::from(length)
+}
+
+/// The same as a pixel, whose middle is half a pixel further on. One above 1000 stays outside.
+fn grid_pixel(at: f64, length: u32) -> f64 {
+    let along = grid_length(at, length);
+    if at <= 1000. {
+        (along - 0.5).clamp(0., f64::from(length.max(1) - 1))
+    } else {
+        along
+    }
+}
+
 /// Turn every position in a live model's arguments, 0 to 1000 across a picture of this size, into
 /// its pixels.
 pub(crate) fn ungrid(args: &mut Value, (width, height): (u32, u32)) -> Result<(), String> {
@@ -664,6 +673,7 @@ pub(crate) fn ungrid(args: &mut Value, (width, height): (u32, u32)) -> Result<()
             }
         }
         Value::Object(map) => {
+            let region = map.contains_key("w");
             for (key, value) in map {
                 let length = match key.as_str() {
                     "x" | "w" => width,
@@ -675,8 +685,8 @@ pub(crate) fn ungrid(args: &mut Value, (width, height): (u32, u32)) -> Result<()
                 };
                 let at = value.as_f64().filter(|at| (0. ..=1000.).contains(at));
                 let at = at.ok_or("x and y go from 0 to 1000 across the picture")?;
-                let last = f64::from(length.saturating_sub(1));
-                *value = (at / 1000. * f64::from(length)).min(last).into();
+                let from_grid = if region { grid_length } else { grid_pixel };
+                *value = from_grid(at, length).into();
             }
         }
         _ => {}
@@ -725,7 +735,12 @@ pub(crate) fn step(
     step: &serde_json::Map<String, Value>,
 ) -> Result<(&'static str, Expanded), Reject> {
     let mut args = step.clone();
-    let op = args.remove("op");
+    let mut op = args.remove("op");
+    // The field of `type`, written as a step of its own.
+    if op.as_ref().is_some_and(|op| op == "enter") {
+        op = Some("key".into());
+        args.insert("keys".into(), json!(["enter"]));
+    }
     let op = op
         .as_ref()
         .and_then(Value::as_str)
@@ -741,6 +756,13 @@ pub(crate) fn step(
         args.insert("at".into(), at);
     }
     if let Some(n) = args.get("element").and_then(Value::as_u64) {
+        args.insert("element".into(), json!(n.to_string()));
+    }
+    // "Its number" given as one.
+    if op != "set"
+        && !args.contains_key("element")
+        && let Some(n) = args.remove("number")
+    {
         args.insert("element".into(), json!(n.to_string()));
     }
     // Fields that slipped inside the point belong to the step.
@@ -769,6 +791,15 @@ pub(crate) fn step(
         rename(&mut args, "text", "value");
         args.entry("name").or_insert("note".into());
         args.entry("source").or_insert("the screen".into());
+    }
+    if op == "set"
+        && let Some(value) = args.remove("value")
+    {
+        let number = value
+            .as_f64()
+            .or_else(|| value.as_str().and_then(|v| v.trim().parse().ok()));
+        let (field, value) = number.map_or(("item", value), |n| ("number", json!(n)));
+        args.entry(field).or_insert(value);
     }
     let mut before = vec![];
     let mut enter = false;
@@ -932,6 +963,16 @@ pub(crate) fn tidy(name: &str, args: &mut Value) {
             }
         }
     }
+    // Only shown on the bar: a long line is cut there, not a reason to refuse the call.
+    if name == "plan"
+        && let Some(steps) = map.get_mut("steps").and_then(Value::as_array_mut)
+    {
+        for step in steps {
+            if let Some(long) = step.as_str().filter(|s| s.chars().count() > MAX_MILESTONE) {
+                *step = long.chars().take(MAX_MILESTONE).collect::<String>().into();
+            }
+        }
+    }
     if name == "press_keys"
         && let Some(keys) = map.get_mut("keys")
         && let Some(chord) = keys.as_str()
@@ -985,7 +1026,10 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
             let mut actions = 0;
             for (i, s) in steps.iter().enumerate() {
                 let (_, calls) = step(s).map_err(|e| bad(tool, format!("step {}: {e}", i + 1)))?;
-                actions += calls.len();
+                // The rest is not run, and the result names it.
+                if i < MAX_STEPS {
+                    actions += calls.len();
+                }
             }
             if actions > MAX_ACTIONS {
                 return Err(bad(
@@ -1042,7 +1086,7 @@ fn check(call: &Call, tool: &str) -> Result<(), Reject> {
                 || !(1..=steps.len()).contains(current)
                 || steps.iter().any(|s| {
                     s.trim().is_empty()
-                        || s.chars().count() > 60
+                        || s.chars().count() > MAX_MILESTONE
                         || s.chars().any(|c| {
                             c.is_control()
                                 || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')

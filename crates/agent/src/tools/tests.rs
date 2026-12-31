@@ -259,6 +259,34 @@ fn sloppy_step_shapes_mean_what_they_say() {
         expanded(r#"{"op":"drag","path":[{"x":1,"y":2},{"x":3,"y":4},{"x":5,"y":6}]}"#),
         expanded(r#"{"op":"drag","at":{"x":1,"y":2},"path":[{"x":3,"y":4}],"to":{"x":5,"y":6}}"#)
     );
+    // A step that means one thing is not a reason to refuse all the others.
+    assert_eq!(
+        expanded(r#"{"op":"enter"}"#),
+        expanded(r#"{"op":"key","keys":["enter"]}"#)
+    );
+    assert_eq!(
+        expanded(r#"{"op":"click","number":4}"#),
+        expanded(r#"{"op":"click","element":"4"}"#)
+    );
+    let many = vec![json!({"op":"key","keys":["a"]}); 70];
+    assert!(parse("do", &json!({"steps": many}).to_string()).is_ok());
+    for (value, field) in [
+        (r#""20""#, r#""number":20"#),
+        ("20", r#""number":20"#),
+        (r#""Large""#, r#""item":"Large""#),
+    ] {
+        assert_eq!(
+            expanded(&format!(
+                r#"{{"op":"set","element":"Size","value":{value}}}"#
+            )),
+            expanded(&format!(r#"{{"op":"set","element":"Size",{field}}}"#))
+        );
+    }
+    let long = format!(r#"{{"steps":["{}","b"],"current":1}}"#, "é".repeat(90));
+    let Ok(Call::Plan { steps, .. }) = parse("plan", &long) else {
+        panic!("a long milestone is cut")
+    };
+    assert_eq!(steps[0].chars().count(), 60);
     for (chord, keys) in [
         ("ctrl+s", r#"["ctrl","s"]"#),
         ("ctrl++", r#"["ctrl","+"]"#),
@@ -351,22 +379,27 @@ fn every_position_of_a_call_is_taken_from_the_grid() {
         (
             "drag",
             r#"{"from":{"x":0,"y":100},"to":{"x":500,"y":1000},"path":[{"x":250,"y":200}]}"#,
-            r#"{"from":{"x":0,"y":80},"to":{"x":800,"y":799},"path":[{"x":400,"y":160}]}"#,
+            r#"{"from":{"x":0,"y":79.5},"to":{"x":799.5,"y":799},"path":[{"x":399.5,"y":159.5}]}"#,
         ),
         (
             "scroll",
             r#"{"direction":"down","at":{"x":500,"y":500}}"#,
-            r#"{"direction":"down","at":{"x":800,"y":400}}"#,
+            r#"{"direction":"down","at":{"x":799.5,"y":399.5}}"#,
         ),
         (
             "annotate",
             r#"{"shape":"circle","at":{"x":100,"y":100},"to":{"x":200,"y":200}}"#,
-            r#"{"shape":"circle","at":{"x":160,"y":80},"to":{"x":320,"y":160}}"#,
+            r#"{"shape":"circle","at":{"x":159.5,"y":79.5},"to":{"x":319.5,"y":159.5}}"#,
         ),
         (
             "read_text",
             r#"{"region":{"x":100,"y":100,"w":50,"h":50}}"#,
             r#"{"region":{"x":160,"y":80,"w":80,"h":40}}"#,
+        ),
+        (
+            "zoom",
+            r#"{"region":{"x":0,"y":0,"w":1000,"h":1000}}"#,
+            r#"{"region":{"x":0,"y":0,"w":1600,"h":800}}"#,
         ),
         ("click", r#"{"element":"7"}"#, r#"{"element":"7"}"#),
     ] {

@@ -89,8 +89,9 @@ fn focused_element(s: &Session) -> io::Result<IUIAutomationElement> {
 
 fn hit(s: &Session, x: f64, y: f64) -> io::Result<IUIAutomationElement> {
     let at = POINT {
-        x: x as i32,
-        y: y as i32,
+        // The pixel a click goes to.
+        x: x.round() as i32,
+        y: y.round() as i32,
     };
     // SAFETY: as above.
     unsafe { s.uia.ElementFromPointBuildCache(at, &s.acting) }.map_err(failed)

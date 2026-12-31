@@ -419,6 +419,60 @@ async fn only_a_step_that_may_use_the_keyboard_or_pointer_waits_for_a_late_dialo
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_large_change_elsewhere_does_not_stop_a_click_on_a_control_that_is_still_there() {
+    let image = |changed: &dyn Fn(usize, usize) -> bool| Image {
+        width: 1280,
+        height: 720,
+        bgr: (0..720 * 1280)
+            .flat_map(|i| [if changed(i % 1280, i / 1280) { 200 } else { 30 }; 3])
+            .collect(),
+    };
+    // The canvas below is filled, and the tool is no longer drawn as the chosen one.
+    let filled = image(&|x, y| y >= 300 || (16..64).contains(&x) && (16..26).contains(&y));
+    let page = image(&|_, _| true);
+    let (point, number) = (r#""at":{"x":40,"y":40}"#, r#""element":"1""#);
+    for (aim, after, listed, clicks) in [
+        (point, &filled, true, true),
+        (point, &filled, false, false),
+        // Something else is drawn over it.
+        (point, &page, true, false),
+        // A number is the control, wherever that is.
+        (number, &page, true, true),
+        (number, &page, false, false),
+    ] {
+        let (mut t, s) = tools(false);
+        s.operable.lock().unwrap().number = true;
+        let tool = reachable("button", "Rectangle", 100);
+        let size = Element {
+            handle: Some(highdive_desktop::elements::Handle::new(":1.1", "/size")),
+            ..named("slider", "Size", 300)
+        };
+        offer(&s, vec![tool, size.clone()]);
+        assert!(run_async(&mut t, "elements", "{}").await.ok);
+        *s.fixture.lock().unwrap() = Some(image(&|_, _| false));
+        t.frame().await.unwrap();
+        let (app, after) = (s.clone(), after.clone());
+        tokio::spawn(async move {
+            while app.sets.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            *app.fixture.lock().unwrap() = Some(after);
+            if !listed {
+                offer(&app, vec![size]);
+            }
+        });
+        let steps = format!(
+            r#"[{{"op":"set","element":"2","number":3}},{{"op":"wait","ms":300}},{{"op":"click",{aim}}}]"#
+        );
+        let steps: Vec<serde_json::Map<String, serde_json::Value>> =
+            serde_json::from_str(&steps).unwrap();
+        let r = t.group("1", &steps).await;
+        assert_eq!(r.ok, clicks, "{aim} {listed}: {}", r.text);
+        assert_eq!(sent(&s).contains(&InputEvent::Click(Button::Left)), clicks);
+    }
+}
+
 #[test]
 fn of_too_many_steps_the_first_run_and_the_rest_is_named() {
     let (mut t, s) = tools(true);

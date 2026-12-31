@@ -26,9 +26,7 @@ use highdive_core::{
 use highdive_desktop::elements::{Controls, FieldQuery, FieldTarget, NOT_RECEIVED, new_names};
 use highdive_desktop::{
     capture::{filter::Rect as Bounds, moved},
-    elements::{
-        Element, Elements, IdError, MAX_NAME, Operability, Outcome, TEXT, TOLD_NAME, first_line,
-    },
+    elements::{Element, Elements, IdError, MAX_NAME, Operability, Outcome, TEXT, told_name},
     open_windows::Window,
 };
 use serde_json::json;
@@ -1276,10 +1274,7 @@ impl<D: Desktop> Tools<D> {
         if matches!(event, InputEvent::Click(_) | InputEvent::DoubleClick(_)) {
             self.hit = (context.element.as_ref())
                 .filter(|e| !e.name.trim().is_empty())
-                .map(|e| {
-                    let name: String = e.name.trim().chars().take(TOLD_NAME).collect();
-                    format!("{} {name:?}", e.role)
-                });
+                .map(|e| format!("{} {:?}", e.role, told_name(&e.name)));
         }
         let is_text = matches!(
             event,
@@ -2360,12 +2355,7 @@ impl<D: Desktop> Tools<D> {
 
     fn some_names(&self) -> String {
         let names: Vec<String> = (self.elements.items().iter())
-            .map(|e| {
-                first_line(&e.name)
-                    .chars()
-                    .take(TOLD_NAME)
-                    .collect::<String>()
-            })
+            .map(|e| told_name(&e.name))
             .filter(|name| !name.is_empty())
             .take(60)
             .collect();
@@ -2402,10 +2392,7 @@ impl<D: Desktop> Tools<D> {
             .items()
             .iter()
             .filter(|e| !e.name.trim().is_empty())
-            .map(|e| {
-                let name: String = e.name.trim().chars().take(TOLD_NAME).collect();
-                format!("{} {name:?}", e.role)
-            })
+            .map(|e| format!("{} {:?}", e.role, told_name(&e.name)))
             .collect();
         (self.elements.window(), names)
     }
@@ -2499,10 +2486,10 @@ impl<D: Desktop> Tools<D> {
             Direction::Up | Direction::Down => to.1 - from.1,
             Direction::Left | Direction::Right => to.0 - from.0,
         };
-        // Rounded down, for the overlap; also the largest window and page count stay small.
+        // Rounded down, for the overlap.
         ((length * 0.8 / NOTCH).floor().max(1.) * pages)
             .round()
-            .clamp(1., 200.) as i32
+            .clamp(1., f64::from(highdive_core::action::MOST_NOTCHES)) as i32
     }
 
     async fn move_onto(&mut self, spot: (f64, f64), on: Option<RiskElement>) -> Result<(), String> {
@@ -2718,8 +2705,8 @@ impl<D: Desktop> Tools<D> {
                         .await
                         .map_err(|e| e.to_string())?;
                     Bounds {
-                        x: x.min(end_x) as i32,
-                        y: y.min(end_y) as i32,
+                        x: x.min(end_x).round() as i32,
+                        y: y.min(end_y).round() as i32,
                         width: ((x - end_x).abs() as i32).max(1),
                         height: ((y - end_y).abs() as i32).max(1),
                     }
@@ -2730,8 +2717,8 @@ impl<D: Desktop> Tools<D> {
                         (64, 64)
                     };
                     Bounds {
-                        x: x as i32 - width / 2,
-                        y: y as i32 - height / 2,
+                        x: x.round() as i32 - width / 2,
+                        y: y.round() as i32 - height / 2,
                         width,
                         height,
                     }
@@ -2752,8 +2739,8 @@ impl<D: Desktop> Tools<D> {
                 // From up and to the left, pointing at the middle of the left edge.
                 let (tx, ty) = (x - 4, y + h / 2);
                 vec![Shape::Arrow {
-                    x: (tx - ARROW).max(0),
-                    y: (ty - ARROW).max(0),
+                    x: tx - ARROW,
+                    y: ty - ARROW,
                     tx,
                     ty,
                 }]

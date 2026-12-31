@@ -104,6 +104,12 @@ export function covered(overview, actionMode, ActionMode) {
     return overview || (actionMode & (ActionMode.POPUP | ActionMode.SYSTEM_MODAL)) !== 0;
 }
 
+/** The whole pixels a rectangle touches: its far edge rounded up, not its size, or a mask ends too early. */
+export function outward({x, y, width, height}) {
+    const [left, top] = [Math.floor(x), Math.floor(y)];
+    return {x: left, y: top, width: Math.ceil(x + width) - left, height: Math.ceil(y + height) - top};
+}
+
 /**
  * Windows are bottom to top, visible ones only (other workspaces and minimized
  * windows are hidden actors). Rectangles are global logical pixels. `client`

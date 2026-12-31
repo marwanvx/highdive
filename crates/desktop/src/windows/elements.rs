@@ -170,6 +170,7 @@ impl Session {
             for property in [
                 UIA_ControlTypePropertyId,
                 UIA_NamePropertyId,
+                UIA_HelpTextPropertyId,
                 UIA_BoundingRectanglePropertyId,
                 UIA_IsPasswordPropertyId,
                 UIA_ProcessIdPropertyId,

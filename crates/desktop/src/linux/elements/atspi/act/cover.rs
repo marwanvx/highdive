@@ -2,19 +2,18 @@
 //! under a modal dialog, popover or overlay, and toolkits run some changes on a disabled control.
 //! Anything unsure answers no, and the pointer, which lands on whatever is on top, is used.
 use super::*;
-use zbus::OwnedObjectPath;
 
 /// Roles of a web page's root. A browser answers hit tests from a copy of the page that lags while
 /// the page is busy, and a guess cannot be told from a real answer, so covers are not looked for.
 const WEB_DOCUMENT: [u32; 2] = [82, 95];
 const APPLICATION: u32 = 75;
+/// An open menu and a pop-up menu: over its window, and what takes the clicks. The window's hit test knows nothing
+/// of it, and GTK 4's own test there answers with the item above.
+const MENU: [u32; 2] = [33, 41];
 const MODAL: u32 = 1 << 16;
-const NULL: &str = "/org/a11y/atspi/null";
 /// Web pages nest deeply.
 const MAX_DEPTH: usize = 200;
 const MAX_SIBLINGS: usize = 500;
-
-type Object = (String, OwnedObjectPath);
 
 async fn role(bus: &Connection, app: &str, path: &str) -> zbus::Result<u32> {
     Ok(call!(bus, app, path, "Accessible", "GetRole", &()))
@@ -36,23 +35,6 @@ async fn extents(bus: &Connection, app: &str, path: &str) -> zbus::Result<Extent
     ))
 }
 
-/// The parent inside the same application.
-async fn parent(bus: &Connection, app: &str, path: &str) -> zbus::Result<Option<String>> {
-    let value: OwnedVariant = bus
-        .call_method(
-            Some(app),
-            path,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &("org.a11y.atspi.Accessible", "Parent"),
-        )
-        .await?
-        .body()
-        .deserialize()?;
-    let (owner, parent) = Object::try_from(value)?;
-    Ok((owner == app && parent.as_str() != NULL).then(|| parent.to_string()))
-}
-
 pub(super) enum Reach {
     /// Disabled, covered or unsure: the pointer's job.
     No,
@@ -61,15 +43,18 @@ pub(super) enum Reach {
     Yes,
 }
 
-/// The element and everything around it up to its window, and whether that includes a web page.
-/// None when any of them is disabled.
-async fn chain(
-    bus: &Connection,
-    app: &str,
-    path: &str,
-) -> zbus::Result<Option<(Vec<String>, bool)>> {
+struct Around {
+    /// The element and everything around it up to its window, or the open menu it is in.
+    chain: Vec<String>,
+    menu: bool,
+    web: bool,
+}
+
+/// None when the element or anything around it up to its window is disabled.
+async fn around(bus: &Connection, app: &str, path: &str) -> zbus::Result<Option<Around>> {
     let mut chain: Vec<String> = vec![];
     let mut web = false;
+    let mut menu = None;
     let mut at = Some(path.to_owned());
     while let Some(here) = at {
         if chain.len() == MAX_DEPTH {
@@ -91,8 +76,16 @@ async fn chain(
         web |= WEB_DOCUMENT.contains(&role);
         at = up?;
         chain.push(here);
+        if menu.is_none() && chain.len() > 1 && MENU.contains(&role) {
+            menu = Some(chain.len());
+        }
     }
-    Ok((!chain.is_empty()).then_some((chain, web)))
+    chain.truncate(menu.unwrap_or(chain.len()));
+    Ok((!chain.is_empty()).then_some(Around {
+        chain,
+        menu: menu.is_some(),
+        web,
+    }))
 }
 
 /// The deepest object the window reports at the point is the element or something inside it.
@@ -174,7 +167,7 @@ async fn under_a_sibling(
 
 pub(super) async fn reach(bus: &Connection, app: &str, path: &str) -> Reach {
     let found: zbus::Result<Reach> = async {
-        let Some((chain, web)) = chain(bus, app, path).await? else {
+        let Some(Around { chain, menu, web }) = around(bus, app, path).await? else {
             return Ok(Reach::No);
         };
         if web {
@@ -187,7 +180,7 @@ pub(super) async fn reach(bus: &Connection, app: &str, path: &str) -> Reach {
         );
         let window = chain.last().map_or(path, String::as_str);
         let (hit, under) = tokio::join!(
-            hit(bus, app, path, window, centre),
+            async { zbus::Result::Ok(menu || hit(bus, app, path, window, centre).await?) },
             under_a_sibling(bus, app, &chain, centre)
         );
         Ok(if hit? && !under? {

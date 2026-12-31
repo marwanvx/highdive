@@ -9,6 +9,32 @@ pub(crate) fn field_toplevel(toplevels: Vec<Toplevel>) -> Option<Toplevel> {
     (top.pid.is_some() && focused.next().is_none()).then_some(top)
 }
 
+/// `Desktop::field_text` for both adapters, which differ in how they list the windows: nothing from a
+/// window that did not have the focus from beginning to end.
+macro_rules! field_text {
+    ($desktop:ident, $toplevels:expr, $query:ident) => {{
+        use highdive_desktop::elements::FieldQuery;
+        if matches!($query, FieldQuery::After(None)) {
+            return $desktop.values.focused(None, $query).await;
+        }
+        let id = $desktop.focused_window().await;
+        if let FieldQuery::After(Some(target)) = $query
+            && id != Some(target.window())
+        {
+            return Ok(None);
+        }
+        let top = $toplevels.and_then($crate::linux::elements::field_toplevel);
+        let sample = $desktop.values.focused(id.zip(top), $query).await?;
+        if sample.as_ref().is_some_and(|value| value.target.is_some())
+            && $desktop.focused_window().await != id
+        {
+            return Ok(None);
+        }
+        Ok(sample)
+    }};
+}
+pub(crate) use field_text;
+
 /// The focused window when it is the user's to be read: what is in Highdive's own text box never is.
 pub(crate) fn users_toplevel(
     toplevels: Vec<Toplevel>,

@@ -39,6 +39,8 @@ fn lock_screen() -> Option<MutexGuard<'static, ()>> {
 
 struct Ui {
     _screen: Option<MutexGuard<'static, ()>>,
+    /// A private X server forgets the panel when its last client leaves.
+    _panel: RustConnection,
     child: Child,
     _runtime: tempfile::TempDir,
     config: tempfile::TempDir,
@@ -151,7 +153,7 @@ impl Ui {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("keyfile"), settings).unwrap();
         }
-        set_work_area(PANEL);
+        let panel = set_work_area(PANEL);
         let mut child = Command::new(binary)
             .envs(env.iter().copied())
             .env("XDG_RUNTIME_DIR", runtime.path())
@@ -175,6 +177,7 @@ impl Ui {
         stream.write_all(b"{\"status\":\"running\"}\n").unwrap();
         Self {
             _screen: screen,
+            _panel: panel,
             child,
             _runtime: runtime,
             config: home,
@@ -216,7 +219,7 @@ fn x_connect() -> (RustConnection, usize) {
 }
 
 /// What a desktop's panel does: say where windows may go (_NET_WORKAREA), as Qt reads it for the bar.
-fn set_work_area(top: u32) {
+fn set_work_area(top: u32) -> RustConnection {
     let (c, screen) = x_connect();
     let s = &c.setup().roots[screen];
     let (root, w, h) = (
@@ -244,6 +247,7 @@ fn set_work_area(top: u32) {
     c.flush().unwrap();
     // The bar reads it when it starts: be sure the server has it.
     c.get_input_focus().unwrap().reply().unwrap();
+    c
 }
 
 fn connect() -> (RustConnection, Window, u16, u16) {
@@ -453,6 +457,18 @@ fn a_drawing_lands_on_its_pixels_on_a_scaled_screen() {
         (60..=100).contains(&g.0) && (150..=190).contains(&(g.0 + g.2 as i16)),
         "{g:?}"
     );
+}
+
+/// The desktop says where its panel ends in the screen's own pixels, on a scaled screen too.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_bar_is_right_below_the_panel_on_a_scaled_screen() {
+    let _ui = Ui::start_with("", &[("QT_SCALE_FACTOR", "2")]);
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    until("it to be right below the panel", || {
+        (whole(&c, bar).1 == PANEL as i16).then_some(())
+    });
 }
 
 /// Highdive's own pointer: its tip where it was sent, orange, click-through, masked like any drawing,
@@ -3756,6 +3772,20 @@ fn the_text_box_grows_to_six_lines_keeps_line_breaks_and_says_when_it_cuts() {
         "nothing older is lost"
     );
     assert_eq!(text.chars().count(), 8000);
+    // Counted as characters, not as the two units Qt keeps an emoji in: 5000 fit.
+    clipboard(&"🙂".repeat(5000));
+    press_control(&c, u32::from(b'v'));
+    // So that what is read back is the box's and not what was put there.
+    type_keys(&c, &text_keys("x"));
+    until("all of them in the box", || {
+        press_control(&c, u32::from(b'a'));
+        press_control(&c, u32::from(b'c'));
+        let held = Command::new("xclip")
+            .args(["-selection", "clipboard", "-o"])
+            .output()
+            .unwrap();
+        (String::from_utf8(held.stdout).unwrap().chars().count() == 5001).then_some(())
+    });
 }
 
 #[test]

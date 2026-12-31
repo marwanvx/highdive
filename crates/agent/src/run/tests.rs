@@ -67,8 +67,8 @@ fn positions_from_0_to_1000_land_on_the_same_spots_as_pixels() {
     assert!(!early.ok, "nothing was shown yet");
     run(&mut t, "screenshot", "{}");
     events(&s);
-    // The middle of 1280x720 is pixel (640, 360): logical (100 + 640 / 2, 50 + 360 / 2).
-    let (x, y) = (420., 230.);
+    // The middle of 1280x720 lies between two pixels, at (639.5, 359.5): logical (100 + 639.5 / 2, 50 + 359.5 / 2).
+    let (x, y) = (419.75, 229.75);
     assert!(run(&mut t, "move", r#"{"at":{"x":500,"y":500}}"#).ok);
     assert_eq!(events(&s), [InputEvent::Move { x, y }]);
     // The far corner is the last pixel, not one past it.
@@ -877,7 +877,7 @@ async fn a_live_models_position_is_on_the_picture_it_got_and_passes_the_same_che
         let shown = layout.generation();
         layout
             .to_logical(&highdive_desktop::coords::ModelPoint::new(
-                shown, 0, 640., 719.,
+                shown, 0, 639.5, 719.,
             ))
             .unwrap()
     };
@@ -1726,9 +1726,10 @@ fn annotate_draws_on_an_element_or_a_point_sends_no_input_and_goes_with_the_next
         drawn(&s),
         Some((
             vec![
+                // Up and to the left whatever is there: another monitor can be. The desktop cuts it to its screens.
                 Shape::Arrow {
                     x: 6,
-                    y: 0,
+                    y: -20,
                     tx: 96,
                     ty: 70
                 },

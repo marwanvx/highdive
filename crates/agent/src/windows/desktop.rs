@@ -460,7 +460,7 @@ impl Desktop for WindowsDesktop {
         }
         // On the whole screen, as from the taskbar, the point can be on another program's window.
         let under = at
-            .and_then(|(x, y)| self.win32.window_at(x as i32, y as i32))
+            .and_then(|(x, y)| self.win32.window_at(x.round() as i32, y.round() as i32))
             .filter(|&under| self.win32.owner(under) != self.win32.owner(id));
         ctx.element = self.values.target(under.unwrap_or(id), at).await;
         if self.context(at).await.window.map(|w| w.id) != Some(id) {
