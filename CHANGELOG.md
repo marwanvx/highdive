@@ -18,6 +18,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - With ChatGPT through Codex, the first request starts sooner: Codex starts when you open the text box or hold the talk key.
 - The AI no longer stops at a button because a list in the window, such as the last actions, repeats its name.
 - The AI is no longer told that a click changed nothing when it was not watched long enough or a window opened, and with ChatGPT through Codex it always gets the new picture after a wait.
+- When the AI draws or drags along a path, the app now gets every corner. Before, corners came out cut, so mountains turned into a flat hill.
 - When the AI fills in a field and presses Enter, the Enter now goes to that field. Before, it could press another button, and some apps ignored the new value.
 - On screens wider than 1920 pixels, the numbers drawn on the AI's picture no longer hide the buttons they belong to.
 - Opening a web address now waits up to 3 seconds for a slow page to show, so the AI less often takes an empty window for a broken site.

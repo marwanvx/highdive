@@ -145,7 +145,7 @@ There is one real pointer, so you see Highdive move it. Actions done through acc
 - **GNOME Wayland:** this needs extension 7. Physical mouse input stops the task from the moment a click, scroll or drag is at its target until that step is over, not on the way there or between steps.
 - **Windows and X11:** nothing starts while you hold a mouse button (after 5 s it fails). The pointer moves to the target, waits 15 ms (100 ms before a scroll, which Chrome may otherwise count twice), goes back there if your hand moved it, sends the input and stays at least 30 ms. On Windows, moving the mouse during a drag stops the task. X11 has no takeover.
 
-Every step of an animated move passes the executor, and a drag takes at least 200 ms because applications need intermediate motion to see it.
+Every step of an animated move passes the executor, and a drag takes at least 200 ms because applications need intermediate motion to see it. It stays on every point of its path for more than a frame of a 60 Hz screen: applications read the pointer once a frame, so a corner left sooner is lost.
 
 On Linux, text is typed as key events resolved against the active keyboard layout. For text with a character the layout lacks, GNOME puts the whole text into the focused field through the extension, as its on-screen keyboard does. It does not switch the layout: the Shell delivers keys late, so an app would read some of them in the wrong one. Sensitive text, an app that takes no text this way and X11 text outside every layout end in an error: nothing is approximated or pasted. Live input-method composition is not detected. A successful send only means the events were delivered to the desktop; the next frame shows the effect.
 

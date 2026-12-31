@@ -2478,6 +2478,30 @@ async fn the_real_pointer_jumps_to_its_target_at_every_pointer_speed() {
     assert!(went.last().unwrap().ends_with(" 200ms"), "{went:?}");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_drag_stays_on_every_point_of_its_path_for_a_whole_frame() {
+    let (mut t, s) = tools(true);
+    run_async(&mut t, "screenshot", "{}").await;
+    let (app, seen) = (s.clone(), Arc::new(std::sync::Mutex::new(vec![])));
+    let frames = seen.clone();
+    // What an app that reads the pointer once a frame gets to see.
+    let reader = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_micros(16_667)).await;
+            frames.lock().unwrap().push(last_move(&app));
+        }
+    });
+    let corners = [(100., 300.), (200., 100.), (204., 100.), (300., 300.)];
+    let each = Duration::from_millis(32);
+    t.follow(&corners, each).await.unwrap();
+    reader.abort();
+    let seen = seen.lock().unwrap();
+    for (x, y) in corners {
+        let corner = (x as i32, y as i32);
+        assert!(seen.contains(&corner), "{corner:?} was lost: {seen:?}");
+    }
+}
+
 #[test]
 fn keyboard_cannot_follow_a_different_known_window() {
     let (mut t, s) = tools(true);

@@ -155,6 +155,8 @@ const GLIDE_WHOLE: f64 = 800.;
 const GLIDE_STEP_MS: u128 = 16;
 /// The least a drag takes: apps need moves in between to see one.
 const DRAG: Duration = Duration::from_millis(200);
+/// How long a drag stays on each point of its path: more than one frame of a 60 Hz screen.
+const CORNER: Duration = Duration::from_millis(20);
 /// A process-wide sequence keeps an old conversation token from aliasing a new request's handle.
 static NEXT_WINDOW_HANDLE: AtomicU64 = AtomicU64::new(1);
 const MAX_APP_ID: usize = 96;
@@ -2608,6 +2610,11 @@ impl<D: Desktop> Tools<D> {
             self.input(Target::Pointer, InputEvent::Move { x, y }, Some((x, y)))
                 .await?;
             self.pointer = Some((x, y));
+            // Apps read the pointer once a frame: a corner left sooner is never seen.
+            tokio::select! {
+                _ = self.supervisor.stopped() => return Err("interrupted during pointer movement".into()),
+                _ = tokio::time::sleep(CORNER) => {}
+            }
         }
         Ok(())
     }
