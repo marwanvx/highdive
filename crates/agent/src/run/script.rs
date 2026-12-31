@@ -330,6 +330,23 @@ fn end(why: impl Into<String>) -> Fail {
     ))
 }
 
+/// Models slip into JavaScript, and the parser's own words do not say what to write instead.
+const SYNTAX: &str = "This is Rhai, not JavaScript: text goes in \"...\" or backticks ('a' is a single character), a loop is for x in list { }, a function is |x| x + 1 and a map is #{a: 1}";
+
+/// The code around an error: a line can be thousands of characters long.
+fn near(code: &str, at: Position) -> String {
+    let (Some(line), Some(column)) = (at.line(), at.position()) else {
+        return String::new();
+    };
+    let line = code.lines().nth(line - 1).unwrap_or_default();
+    let part: String = line
+        .chars()
+        .skip(column.saturating_sub(21))
+        .take(40)
+        .collect();
+    format!(", near `{}`", part.trim())
+}
+
 fn interpret(code: &str, host: Host) {
     let tx = host.tx.clone();
     let host = Rc::new(host);
@@ -373,12 +390,13 @@ fn interpret(code: &str, host: Host) {
     returning_text(&mut engine);
     register(&mut engine, &host);
     let error = engine.run(code).err().map(|mut error| {
-        let line = error.take_position().line();
+        let at = error.take_position();
         let why = match *error {
             EvalAltResult::ErrorTerminated(why, _) => why.to_string(),
+            EvalAltResult::ErrorParsing(..) => format!("{error}{}. {SYNTAX}", near(code, at)),
             other => other.to_string(),
         };
-        (why, line)
+        (why, at.line())
     });
     let output = output.borrow().0.clone();
     let _ = tx.send(Ask::Done { output, error });
