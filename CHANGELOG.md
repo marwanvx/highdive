@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- On GNOME with Wayland, the text box no longer stays invisible after a request of two lines or more was sent or dropped with Escape.
 - **The bar has a new look**: a small drop of water with two eyes that shows what Highdive is doing and reacts when you carry or poke it, over a pill only as wide as its words.
 - **Live models work quietly.** Gemini Live and Gemini 4 Live no longer comment on every step: what they say just before the next step is neither shown nor played.
 - The report of a failed live step, a block of commands and button names, can no longer appear on the screen.

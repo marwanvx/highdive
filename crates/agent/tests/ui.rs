@@ -1028,6 +1028,52 @@ fn a_typed_yes_that_answered_nothing_is_said() {
     until("the reply", || window(&c, root, "Highdive reply"));
 }
 
+/// GNOME never draws an XWayland window again that shrank as it was hidden (mutter issue 5080), so every
+/// later text box was invisible. No private X screen shows that, but it shows the order of the two.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_text_box_is_not_resized_as_it_closes() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Listening);
+    for end in [ESCAPE, RETURN] {
+        let (x, y) = at_bar(
+            &c,
+            until("the bar", || window(&c, root, "Highdive")),
+            0,
+            DROP_Y,
+        );
+        click(&c, root, x, y);
+        let input = until("the text box", || window(&c, root, "Highdive input"));
+        let g = geometry(&c, input);
+        click(&c, root, g.0 + 100, g.1 + 20);
+        type_keys(&c, &text_keys(&"two lines ".repeat(8)));
+        until("a second line", || (whole(&c, input).3 > g.3).then_some(()));
+        pause(300);
+        let tall = whole(&c, input).3;
+        let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        c.change_window_attributes(input, &watch)
+            .unwrap()
+            .check()
+            .unwrap();
+        // What the box did when it closed the last time is still queued.
+        while c.poll_for_event().unwrap().is_some() {}
+        type_keys(&c, &[end]);
+        until("the box to close", || {
+            while let Some(event) = c.poll_for_event().unwrap() {
+                match event {
+                    x11rb::protocol::Event::ConfigureNotify(e) if e.window == input => {
+                        assert_eq!(e.height, tall, "resized while still shown, key {end:#x}");
+                    }
+                    x11rb::protocol::Event::UnmapNotify(e) if e.window == input => return Some(()),
+                    _ => {}
+                }
+            }
+            None
+        });
+    }
+}
+
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {

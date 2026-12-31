@@ -57,11 +57,13 @@ Window {
         }
     }
 
+    // The box hides first and is emptied after: GNOME never shows an XWayland window again that shrank as it was
+    // hidden (mutter issue 5080).
     function send() {
         const text = field.text.trim()
         if (!text || field.inputMethodComposing) return
-        field.clear()
         submitted(text)
+        field.clear()
     }
 
     // What does not fit is cut where it was put in, before the cursor, so that nothing older is lost.
@@ -158,7 +160,7 @@ Window {
                 }
                 Keys.onTabPressed: nextItemInFocusChain(true).forceActiveFocus()
                 Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus()
-                Keys.onEscapePressed: { field.clear(); box.dismissed() }
+                Keys.onEscapePressed: { box.dismissed(); field.clear() }
 
                 Text {
                     // Hidden once a letter is typed, and while an input method is composing one.
