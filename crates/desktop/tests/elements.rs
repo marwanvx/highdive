@@ -809,6 +809,8 @@ async fn a_frozen_app_ends_in_time_and_piles_nothing_up() {
     let _notepad = App(Command::new("notepad.exe").arg(&file).spawn().unwrap());
     fine = window_titled(&desktop, "measure");
     desktop.focus(fine).await.unwrap();
+    // Its window is there before it answers.
+    mapped(&mut values, fine, &[]).await;
     for _ in 0..50 {
         values.map(fine).await.unwrap();
     }
