@@ -68,10 +68,10 @@ pub struct Limit {
 
 impl Limit {
     /// GPT models take a 4K picture whole and then misread positions past about 3200 pixels from the
-    /// left, so theirs is no wider than 2560.
+    /// left, so theirs is no wider than 3200. At 2560 they read small text clearly worse.
     pub const GPT: Self = Self {
-        edge: 2560,
-        short: 2560,
+        edge: 3200,
+        short: 3200,
         patch: 32,
         patches: 10_000,
     };
