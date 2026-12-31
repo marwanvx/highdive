@@ -16,6 +16,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - A dragged reply or bar no longer runs past the pointer on a busy PC.
 - On 4K and wide screens, Codex and OpenAI models no longer click beside things on the right.
 - With ChatGPT through Codex, the first request starts sooner: Codex starts when you open the text box or hold the talk key.
+- Opening a web address now waits up to 3 seconds for a slow page to show, so the AI less often takes an empty window for a broken site.
 
 ## [0.4.0] - 2026-12-30
 

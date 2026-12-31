@@ -76,7 +76,7 @@ A launch receipt only means the system accepted it. If the window takes no focus
 
 ### Waiting and settling
 
-After input, frames are watched for up to 500 ms, ending early once the window has been still for 100 ms (a blinking caret does not count) or a new frame is late (a still Wayland screen sends none unless it is [asked to repaint](desktop.md#pipewire-frames)). Seeing no change is not an error. A launched window gets up to 3 s to draw anything, then a short time to hold still. A `wait` step lasts until the window has changed and then held still for 500 ms (a blinking caret does not count), for 1.5 s by default and at most 10 s; something that keeps moving ends it at that limit.
+After input, frames are watched for up to 500 ms, ending early once the window has been still for 100 ms (a blinking caret does not count) or a new frame is late (a still Wayland screen sends none unless it is [asked to repaint](desktop.md#pipewire-frames)). Seeing no change is not an error. A launched window gets up to 3 s to draw anything, then a short time to hold still. A browser draws its bars long before a slow page, so for an address the window has drawn nothing while it is one colour under its top quarter and still changing above, as with a turning spinner. A `wait` step lasts until the window has changed and then held still for 500 ms (a blinking caret does not count), for 1.5 s by default and at most 10 s; something that keeps moving ends it at that limit.
 
 ### Limits
 

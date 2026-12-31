@@ -3438,7 +3438,7 @@ async fn a_window_that_holds_still_while_loading_is_waited_for() {
         *app.fixture.lock().unwrap() = Some(flat(Some((700, 300))));
     });
     let started = VerificationTime::now();
-    t.await_paint().await;
+    t.await_paint(false).await;
     assert!(started.elapsed() >= Duration::from_millis(900));
     assert!(started.elapsed() < Duration::from_millis(1200));
 }
@@ -3503,7 +3503,7 @@ async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
         _ => with_caret(Some((700, 300))),
     });
     let began = VerificationTime::now();
-    t.await_paint().await;
+    t.await_paint(false).await;
     // Seen drawn at 800 or one poll later, then still for LATE.
     assert!(began.elapsed() >= Duration::from_millis(800) + LATE);
     assert!(began.elapsed() <= Duration::from_millis(900) + LATE);
@@ -3511,8 +3511,29 @@ async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
     let (mut t, s) = tools(true);
     animate(&s, |n| flat(Some((200 + 300 * (n % 3), 300))));
     let began = VerificationTime::now();
-    t.await_paint().await;
+    t.await_paint(false).await;
     assert_eq!(began.elapsed(), PAINT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_is_waited_for_while_only_the_spinner_in_its_bars_moves() {
+    let (mut t, s) = tools(true);
+    animate(&s, |n| match n {
+        0..50 if n % 2 == 0 => flat(Some((100, 20))),
+        0..50 => with_caret(Some((100, 20))),
+        _ => flat(Some((700, 300))),
+    });
+    let began = VerificationTime::now();
+    t.await_paint(true).await;
+    assert!(began.elapsed() >= Duration::from_secs(2) + LATE);
+    assert!(began.elapsed() < BLANK);
+
+    // A page with little on it holds still, and is not held up.
+    let (mut t, s) = tools(true);
+    *s.fixture.lock().unwrap() = Some(flat(Some((100, 20))));
+    let began = VerificationTime::now();
+    t.await_paint(true).await;
+    assert!(began.elapsed() <= LATE + POLL);
 }
 
 /// Shows each frame from its time on, in milliseconds.

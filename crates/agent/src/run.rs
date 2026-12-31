@@ -1779,7 +1779,8 @@ impl<D: Desktop> Tools<D> {
         let status = if let Some(window) = selected {
             self.shown_window = Some(window.id);
             self.launched_window = Some(window.id);
-            self.await_paint().await;
+            self.await_paint(matches!(launch.target, Open::Url(_)))
+                .await;
             self.phase(Phase::FocusConfirmed);
             format!("focused {}", safe_app_id(&window.app))
         } else {
@@ -1823,7 +1824,15 @@ impl<D: Desktop> Tools<D> {
 
     /// A new window can hold focus before it has drawn anything. Wait, briefly, until it shows
     /// something and holds still, so the launch result carries a view the model can act on.
-    async fn await_paint(&mut self) {
+    /// A browser draws its bars long before a slow `page`, and only its spinner moves meanwhile.
+    async fn await_paint(&mut self, page: bool) {
+        let empty = move |image: &Image| {
+            if page {
+                image.is_bare_below_bars()
+            } else {
+                image.is_blank()
+            }
+        };
         let began = VerificationTime::now();
         let mut deadline = began + BLANK;
         let mut last: Option<(Image, VerificationTime)> = None;
@@ -1841,15 +1850,23 @@ impl<D: Desktop> Tools<D> {
             if !now.has_tight_rows() {
                 return;
             }
-            if !now.is_blank() && last.as_ref().is_none_or(|(image, _)| image.is_blank()) {
+            if page && empty(&now) {
+                deadline = began + BLANK;
+            } else if !empty(&now) && last.as_ref().is_none_or(|(image, _)| empty(image)) {
                 deadline = (began + PAINT).max(VerificationTime::now() + LATE);
             }
             // Still means nothing but a caret or the like moved for a while: a window that says
             // it is loading can hold still for a moment before its content arrives.
+            // A still page with little on it is done; while a spinner above it turns, it is loading.
+            let same = |image: &Image| {
+                if page && empty(&now) {
+                    *image == now
+                } else {
+                    image.share_changed(&now) < MOVING && empty(image) == empty(&now)
+                }
+            };
             match &last {
-                Some((image, since))
-                    if image.share_changed(&now) < MOVING && image.is_blank() == now.is_blank() =>
-                {
+                Some((image, since)) if same(image) => {
                     if !now.is_blank() && since.elapsed() >= LATE {
                         return;
                     }
