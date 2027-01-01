@@ -17,8 +17,6 @@ You choose the AI.
 
 <img src="docs/screenshots/demo.gif" width="860" alt="You type: Open weavesilk.com and draw a big glowing butterfly in several colours. Highdive opens the page in Chrome, picks the colours and draws the wings, the body and the antennae with the mouse, then says it is done.">
 
-<sub>A real recording, sped up.</sub>
-
 </div>
 
 ## Give it the whole job
