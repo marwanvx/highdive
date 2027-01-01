@@ -2,7 +2,7 @@
 # $dry: everything but sending the task, to check the screen before spending a real run.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$dry = $true
+$dry = $false
 $prompt = 'Open weavesilk.com and draw a big glowing phoenix with its wings spread, in fire colours'
 $out = $env:HIGHDIVE_SHOTS
 New-Item $out -ItemType Directory -Force | Out-Null
