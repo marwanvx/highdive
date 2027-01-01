@@ -4,6 +4,10 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+### Windows
+
+- **Highdive can now control apps that run as administrator.** With such an app in front, the bar offers **Restart as administrator**; before, the installed version never showed it. Starting Highdive with **Run as administrator** now also works while it is already running; before, that only opened the text box of the one without the rights.
+
 ## [0.5.0] - 2027-01-01
 
 - **Use your Claude plan, without an API key.** Choose **Claude plan** under **Settings → AI provider and key**. It runs the Claude Code you are signed in to, on Linux and Windows. Nobody has tried it on a real Windows PC yet.
