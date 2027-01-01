@@ -16,7 +16,7 @@ target/debug/highdive bench --apps --list                             # prints t
 
 Output is one line per task (PASS, FAIL or SKIP with a short reason, and what its replies cost), then the pass rate of the tasks that ran, the skipped count and the wall time. The same data is written as JSON to `target/bench-apps.json` (`--json <file>` changes the path). With a real engine, a task is skipped when a program it needs is not installed; the fake engine needs no apps. `HIGHDIVE_BENCH_TRACE=1` prints every tool call and result; set to an existing folder, it also saves each screenshot there.
 
-**A real run costs money or quota**: `codex` uses your ChatGPT plan, `compatible` bills your endpoint account. Every task is a full conversation with screenshots and may run up to 5 minutes. Try `--only` on one or two tasks first. The fake engine costs nothing and is what CI runs (`--engine fake --strict`).
+**A real run costs money or quota**: `codex` uses your ChatGPT plan, `claude` your Claude plan, `compatible` bills your endpoint account. Every task is a full conversation with screenshots and may run up to 5 minutes. Try `--only` on one or two tasks first. The fake engine costs nothing and is what CI runs (`--engine fake --strict`).
 
 ## Tasks on public sites
 
@@ -51,12 +51,12 @@ Every task runs alone, in a fresh session that `bench --apps` makes and removes:
 - GSettings in a key file inside that HOME, so a Settings task changes nothing on the user's desktop and the check reads the same file the app wrote;
 - no Wayland display, session manager, keyring or ssh agent of the user, and the default XDG data directories only;
 - a small window manager inside the harness (`crates/agent/src/suite/wm.rs`), because Xvfb has none and the X11 backend lists, focuses and raises windows through EWMH;
-- for a real engine, the user's own home folder is hidden under an empty one with bubblewrap (`bwrap`), keeping only this program and, for Codex, its login folder and the tree Codex is installed in, so an absolute path the model remembers cannot reach the user's files. Chrome's own sandbox cannot start inside bubblewrap, so `web` and `real` tasks run without this cover and can read your home folder. Every request ends with "(Your home folder is ...)" so the model does not guess;
+- for a real engine, the user's own home folder is hidden under an empty one with bubblewrap (`bwrap`), keeping only this program and, for a plan, the login folder of its program and the tree that is installed in, so an absolute path the model remembers cannot reach the user's files. Chrome's own sandbox cannot start inside bubblewrap, so `web` and `real` tasks run without this cover and can read your home folder. Every request ends with "(Your home folder is ...)" so the model does not guess;
 - the environment is set before the D-Bus session starts, so apps the bus activates get the session's HOME, display and runtime folder, never the user's;
 - GTK portals off (`GTK_USE_PORTAL=0`), so a GTK app opens its file dialog in-process. A GNOME desktop with a portal opens it in another process; that path is not measured here;
 - after the task, every process that still carries the session's marker is killed.
 
-The `--engine` flag is the consent. `codex` uses your signed-in Codex CLI: the session config names it and `CODEX_HOME` points at your login. `compatible --model <id>` uses the `base_url` from your own `config.toml` and your stored key, passed on standard input. The session also takes your default browser (`mimeapps.list`), the `codex` found on your `PATH` (not your `codex_path`), and every environment variable not listed above.
+The `--engine` flag is the consent. `codex` uses your signed-in Codex CLI: the session config names it and `CODEX_HOME` points at your login. `claude` does the same with Claude Code. `compatible --model <id>` uses the `base_url` from your own `config.toml` and your stored key, passed on standard input. The session also takes your default browser (`mimeapps.list`), the `codex` or `claude` found on your `PATH` (not your `codex_path`), and every environment variable not listed above.
 
 ## Limits to know before reading a number
 

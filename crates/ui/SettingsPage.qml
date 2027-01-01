@@ -180,7 +180,7 @@ Window {
 
     // Choosing a provider is what allows requests to go to it.
     readonly property bool chosen: config.engine !== ""
-    readonly property bool usesKey: chosen && config.engine !== "codex"
+    readonly property bool usesKey: chosen && !provider.program
     // The core's table of providers, and the chosen one's row.
     property var providers: []
     property var liveModels: []

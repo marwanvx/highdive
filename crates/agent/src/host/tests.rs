@@ -3,7 +3,10 @@ use crate::{
     fake::{Fake, Shared, tools},
     spend::Meter,
 };
-use highdive_core::action::{Button, InputEvent, Text};
+use highdive_core::{
+    action::{Button, InputEvent, Text},
+    engine::codex::Codex,
+};
 use serde_json::json;
 use std::sync::{
     Arc,
@@ -1024,5 +1027,14 @@ async fn an_empty_codex_turn_is_asked_for_once_more() {
         assert_eq!(ended, Outcome::Said(said.into()));
         let inputs = server.await.unwrap();
         assert_eq!(inputs[1][0]["text"], highdive_core::engine::EMPTY_REPLY);
+    }
+}
+
+/// Claude Code cuts a longer tool description without a word.
+#[test]
+fn no_tool_description_is_cut_on_the_way() {
+    for tool in tool_specs_offering(true) {
+        let length = tool.description.chars().count();
+        assert!(length <= 4000, "{}: {length}", tool.name);
     }
 }

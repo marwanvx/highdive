@@ -24,7 +24,7 @@ What a daily limit covers:
 - It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
 - Most providers are counted with the prices from [models.dev](https://models.dev) that came with your version of Highdive. A model that is not listed is counted at that provider's highest listed rate.
 - OpenRouter, Vercel AI Gateway, OpenCode Go, Ollama Cloud, Poe and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Set a limit with that company too. Servers on this computer are not capped.
-- With the ChatGPT plan (Codex) the limit stops nothing; your plan's own limits apply.
+- With the ChatGPT or Claude plan the limit stops nothing; your plan's own limits apply.
 - The limit does not cover Deepgram, which charges for speech itself.
 
 ### Providers
@@ -32,6 +32,7 @@ What a daily limit covers:
 | `engine` | Default model | Key variable | Protocol and address |
 |---|---|---|---|
 | `codex` | Codex's own | none | The `codex` program, on your ChatGPT plan |
+| `claude-code` | Claude Code's own | none | The `claude` program, on your Claude plan, found on `PATH` or in the usual install folders |
 | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` | OpenAI Responses |
 | `anthropic` | `claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `gemini` | `gemini-helium` | `GEMINI_API_KEY` | Gemini |
@@ -115,7 +116,7 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `listen` | Run the voice client in the terminal. It uses the microphone. |
 | `doctor` | Read-only health check. Opens no permission dialog. |
 | `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
-| `setup codex` | Open Codex's own sign-in in the browser. |
+| `setup codex`, `setup claude` | Open the own sign-in of Codex or Claude Code in the browser. |
 | `setup extension` | Turn on the GNOME extension. If GNOME loads it only at a login, its log out dialog opens, and Highdive opens once after that login. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
 | `setup controls [on\|off]` | Turn the desktop's accessibility support on or off, so that apps list their buttons and share their text. Without a word: print which it is. |

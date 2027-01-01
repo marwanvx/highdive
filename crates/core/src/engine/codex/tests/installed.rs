@@ -2,10 +2,8 @@
 //! sent. No model is called and the user's Codex folder is not read:
 //! cargo test installed_codex -- --ignored
 use super::*;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-};
+use crate::engine::transcript::{PNG, post};
+use tokio::{io::AsyncWriteExt, net::TcpListener};
 
 async fn provider(
     listener: TcpListener,
@@ -15,40 +13,11 @@ async fn provider(
     replies.reverse();
     loop {
         let (mut socket, _) = listener.accept().await.unwrap();
-        let mut got = Vec::new();
-        let body = loop {
-            let mut chunk = [0; 4096];
-            let n = socket.read(&mut chunk).await.unwrap();
-            got.extend_from_slice(&chunk[..n]);
-            let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
-                assert!(n > 0, "request cut short");
-                continue;
-            };
-            let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
-            if !head.starts_with("post") {
-                break None;
-            }
-            let length: usize = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .map_or(0, |v| v.trim().parse().unwrap());
-            if got.len() >= end + 4 + length {
-                break Some(got[end + 4..].to_vec());
-            }
-        };
-        let Some(body) = body else {
-            // Codex tries a WebSocket first and falls back to plain requests.
-            let _ = socket
-                .write_all(
-                    b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                )
-                .await;
+        // Codex tries a WebSocket first and falls back to plain requests.
+        let Some(body) = post(&mut socket).await else {
             continue;
         };
-        asked
-            .lock()
-            .unwrap()
-            .push(serde_json::from_slice(&body).unwrap());
+        asked.lock().unwrap().push(body);
         let item = replies.pop().unwrap_or_else(|| {
             json!({"type": "message", "role": "assistant", "id": "m", "content": [{"type": "output_text", "text": "ok"}]})
         });
@@ -73,7 +42,6 @@ struct Pictured(Host);
 
 impl ToolHost for Pictured {
     async fn call(&mut self, name: &str, args: Value) -> super::super::super::ToolOutput {
-        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\xdac\x64\xf8\xcf\x50\x0f\0\x03\x86\x01\x80\x5a\x34\x7d\x6b\0\0\0\0IEND\xaeB\x60\x82";
         let mut out = self.0.call(name, args).await;
         if let Some(image) = &mut out.image {
             image.bytes = PNG.to_vec();

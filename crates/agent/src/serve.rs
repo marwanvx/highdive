@@ -269,11 +269,11 @@ impl Link {
             let phase = match error {
                 EngineError::NoConsent | EngineError::SharingChanged => Phase::SharingDenied,
                 EngineError::DesktopUnavailable(_) => Phase::DesktopUnavailable,
-                EngineError::Launch(_) => Phase::EngineLaunchFailed,
-                EngineError::NotSignedIn => Phase::SignInRequired,
-                EngineError::Forbidden(_) => Phase::ForbiddenTool,
-                EngineError::Protocol(_) => Phase::ProtocolError,
-                EngineError::Failed(_) => Phase::EngineFailed,
+                EngineError::Launch(..) => Phase::EngineLaunchFailed,
+                EngineError::NotSignedIn(_) => Phase::SignInRequired,
+                EngineError::Forbidden(..) => Phase::ForbiddenTool,
+                EngineError::Protocol(..) => Phase::ProtocolError,
+                EngineError::Failed(..) => Phase::EngineFailed,
             };
             self.event(TaskEvent::Progress { phase });
         }

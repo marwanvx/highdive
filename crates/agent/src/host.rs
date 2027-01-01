@@ -1,4 +1,4 @@
-//! The Codex route. Codex runs the conversation on its warm thread and calls the catalogue tools
+//! The plan route. The user's own Codex or Claude Code runs the conversation and calls the catalogue tools
 //! through [`Host`], which gives every call the same treatment as any other engine: parse against
 //! the fixed schemas, the executor, verification, the step limit and fresh frames after desktop actions.
 use crate::{
@@ -15,10 +15,9 @@ use crate::{
 use highdive_core::engine::{
     ANSWER_SHOWN, EMPTY_REPLY, EngineError, ToolHost, ToolOutput, ToolSpec as WireSpec, UNFINISHED,
 };
-use highdive_core::{engine::codex::Codex, memory::Entry, recording::Recording};
+use highdive_core::{engine::plan::PlanEngine, memory::Entry, recording::Recording};
 use serde_json::Value;
 use std::time::SystemTime;
-use tokio::io::{AsyncRead, AsyncWrite};
 
 /// How [`INSTRUCTIONS`] tell the model to give positions, and what a model that counts from 0 to 1000
 /// is told instead.
@@ -129,7 +128,7 @@ fn specs_for(offered: &[crate::tools::ToolSpec]) -> Vec<WireSpec> {
         .collect()
 }
 
-/// Codex's side of the registry. One call is one round trip.
+/// The plan engine's side of the registry. One call is one round trip.
 pub struct Host<D> {
     tools: Tools<D>,
     pub(crate) sharing: Option<Sharing>,
@@ -368,18 +367,13 @@ impl<D: Desktop> ToolHost for Host<D> {
     }
 }
 
-/// One request on Codex's warm thread. A request after a pause ("continue") is just another call
-/// with a fresh step budget; the thread keeps the context.
-pub async fn ask<R, W, D>(
-    codex: &mut Codex<R, W>,
+/// One request in a plan engine's warm conversation. A request after a pause ("continue") is just
+/// another call with a fresh step budget; the conversation keeps the context.
+pub async fn ask<D: Desktop>(
+    engine: &mut impl PlanEngine,
     host: &mut Host<D>,
     request: &str,
-) -> Result<Outcome, EngineError>
-where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-    D: Desktop,
-{
+) -> Result<Outcome, EngineError> {
     if host.supervisor().state() == State::Stopped {
         return Ok(Outcome::Stopped);
     }
@@ -422,7 +416,7 @@ where
     request.push('\n');
     request.push_str(&capability);
     host.tools.phase(highdive_core::task::Phase::Round);
-    let reply = codex.run(&request, view.as_ref(), host).await;
+    let reply = engine.run(&request, view.as_ref(), host).await;
     host.tools.release_marks().await;
     let reply = reply.inspect_err(|_| host.tools.invalidate_view())?;
     if let Some(outcome) = host.tools.outcome() {

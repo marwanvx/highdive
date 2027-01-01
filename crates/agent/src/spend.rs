@@ -56,7 +56,7 @@ pub struct Tokens {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Billing {
-    /// The user's ChatGPT plan through Codex, or a server on this computer: no money moves, so
+    /// The user's ChatGPT or Claude plan, or a server on this computer: no money moves, so
     /// requests are counted, never priced.
     Plan,
     Paid {
@@ -128,7 +128,7 @@ pub struct Day {
     pub day: u32,
     pub nano_usd: u64,
     pub paid_requests: u64,
-    /// Turns sent through the ChatGPT plan: counted, never priced.
+    /// Turns sent through a plan: counted, never priced.
     pub plan_turns: u64,
 }
 

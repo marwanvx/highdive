@@ -1535,7 +1535,7 @@ fn the_end_of_the_model_list_leads_to_another_provider_by_keyboard() {
     shift_tab(&c);
     type_keys(&c, &[RETURN]);
     pause(600);
-    type_keys(&c, &[TAB, TAB, RETURN]);
+    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
     saved(&ui, r#"engine = "openai""#);
 }
 
@@ -1568,8 +1568,8 @@ fn a_new_install_has_no_provider_until_one_is_picked() {
     open_settings(&mut ui, &c, root);
     pause(500);
     assert!(ui.config_text().is_empty(), "opening chooses nothing");
-    // Without a provider, Model leads straight to the providers. The second one.
-    type_keys(&c, &[TAB, RETURN, TAB, TAB, RETURN]);
+    // Without a provider, Model leads straight to the providers. The third one.
+    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB, RETURN]);
     until("the picked provider", || {
         ui.config_text()
             .contains(r#"engine = "openai""#)
@@ -2861,13 +2861,22 @@ fn an_old_setting_and_a_file_that_is_gone_are_said_on_the_voice_page() {
 /// Why no model could be listed is for the user to fix, so the page says how.
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
-    for (name, why) in [
-        ("codex-missing", "codex not found; install it"),
-        ("codex-signed-out", "sign in to Codex with ChatGPT first"),
+fn a_missing_or_signed_out_program_is_explained_on_the_ai_page() {
+    for (name, engine, why) in [
+        ("codex-missing", "codex", "codex not found; install it"),
+        (
+            "codex-signed-out",
+            "codex",
+            "sign in to Codex with ChatGPT first",
+        ),
+        (
+            "claude-missing",
+            "claude-code",
+            "could not start Claude Code: claude not found; install Claude Code",
+        ),
     ] {
         let stub = format!("#!/bin/sh\necho 'highdive: {why}' >&2\nexit 1\n");
-        let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", &stub);
+        let (_dir, mut ui) = bar_with_stub(&format!("engine = \"{engine}\"\n"), &stub);
         let (c, root, w, h) = connect();
         let page = open_settings(&mut ui, &c, root);
         pause(750);
@@ -2882,31 +2891,42 @@ fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn a_signed_out_codex_is_signed_in_with_one_button() {
-    let stub = r#"#!/bin/sh
-if [ "$*" = "setup codex --json-progress" ]; then touch "$XDG_RUNTIME_DIR/signed-in"; exit 0; fi
-if [ -e "$XDG_RUNTIME_DIR/signed-in" ]; then echo gpt-test; exit 0; fi
-echo 'highdive: sign in to Codex with ChatGPT first' >&2
+fn a_signed_out_program_is_signed_in_with_one_button() {
+    for (engine, command, why) in [
+        ("codex", "codex", "sign in to Codex with ChatGPT first"),
+        (
+            "claude-code",
+            "claude",
+            "sign in to Claude Code with your Claude plan first",
+        ),
+    ] {
+        let stub = format!(
+            r#"#!/bin/sh
+if [ "$*" = "setup {command} --json-progress" ]; then touch "$XDG_RUNTIME_DIR/signed-in"; exit 0; fi
+if [ -e "$XDG_RUNTIME_DIR/signed-in" ]; then echo a-model; exit 0; fi
+echo 'highdive: {why}' >&2
 exit 1
-"#;
-    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", stub);
-    let (c, root, w, h) = connect();
-    let page = open_settings(&mut ui, &c, root);
-    pause(750);
-    type_keys(&c, &[TAB, TAB, RETURN]);
-    let g = geometry(&c, page);
-    until("the notice", || {
-        (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
-    });
-    shoot_page(&c, root, page, "codex-sign-in");
-    // Past "Change provider" to "Sign in".
-    type_keys(&c, &[TAB, TAB]);
-    type_keys(&c, &text_keys(" "));
-    let done = ui._runtime.path().join("signed-in");
-    until("the sign-in", || done.exists().then_some(()));
-    until("the notice to go", || {
-        (reddish(&screen(&c, root, w, h), w, g) < 5).then_some(())
-    });
+"#
+        );
+        let (_dir, mut ui) = bar_with_stub(&format!("engine = \"{engine}\"\n"), &stub);
+        let (c, root, w, h) = connect();
+        let page = open_settings(&mut ui, &c, root);
+        pause(750);
+        type_keys(&c, &[TAB, TAB, RETURN]);
+        let g = geometry(&c, page);
+        until("the notice", || {
+            (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
+        });
+        shoot_page(&c, root, page, &format!("{command}-sign-in"));
+        // Past "Change provider" to "Sign in".
+        type_keys(&c, &[TAB, TAB]);
+        type_keys(&c, &text_keys(" "));
+        let done = ui._runtime.path().join("signed-in");
+        until("the sign-in", || done.exists().then_some(()));
+        until("the notice to go", || {
+            (reddish(&screen(&c, root, w, h), w, g) < 5).then_some(())
+        });
+    }
 }
 
 #[test]
@@ -3114,9 +3134,9 @@ fn a_finished_guide_runs_the_first_task_with_one_button() {
     let (_dir, mut ui) = bar_with_stub("show_guide = true\n", &stub);
     let (c, root, _, _) = connect();
     let page = settings_window(&c, root);
-    // The four most have, then "More providers", where typing finds the others.
+    // The five most have, then "More providers", where typing finds the others.
     shoot_page(&c, root, page, "guide-providers");
-    type_keys(&c, &[TAB; 5]);
+    type_keys(&c, &[TAB; 6]);
     type_keys(&c, &[RETURN]);
     shoot_page(&c, root, page, "guide-more-providers");
     type_keys(&c, &"openr".chars().map(u32::from).collect::<Vec<_>>());

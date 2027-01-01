@@ -6,7 +6,7 @@ use highdive_agent::{
     engine::keyed::{Key, Keyed},
     host::INSTRUCTIONS,
     suite::{
-        CodexDrive, Options,
+        Options, PlanDrive,
         apps::{AppTask, Reference, run_session, selected},
         report,
     },
@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex|compatible] [--model <id>] [--thinking low|medium|high] [--only <id>] [--repeat <n>] [--json <file>] [--strict] [--list]";
+const USAGE: &str = "Usage: highdive bench --apps [--engine fake|codex|claude|compatible] [--model <id>] [--thinking low|medium|high] [--only <id>] [--repeat <n>] [--json <file>] [--strict] [--list]";
 
 struct Args {
     engine: String,
@@ -81,9 +81,12 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         }
     }
     out.one = id.zip(result);
-    if !matches!(out.engine.as_str(), "fake" | "codex" | "compatible") {
+    if !matches!(
+        out.engine.as_str(),
+        "fake" | "codex" | "claude" | "compatible"
+    ) {
         return Err(format!(
-            "--engine {:?} is not fake, codex or compatible",
+            "--engine {:?} is not fake, codex, claude or compatible",
             out.engine
         ));
     }
@@ -145,7 +148,13 @@ fn one(engine: &str, thinking: Thinking, id: &str, result: &Path) -> ExitCode {
                     std::process::exit(2);
                 }
             },
-            _ => run_session(task, CodexDrive(thinking), &options).await,
+            _ => match highdive_core::plan_consent() {
+                Ok(Some(plan)) => run_session(task, PlanDrive(plan, thinking), &options).await,
+                _ => {
+                    eprintln!("highdive: no plan in the session's config.toml");
+                    std::process::exit(2);
+                }
+            },
         }
     });
     match fs::write(result, report(engine, &[row]).to_string()) {
@@ -197,25 +206,36 @@ fn on_path(program: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Codex keeps its login in its own home; the session shares that folder and nothing else of the user's.
-fn codex_home() -> Result<PathBuf, String> {
-    let home = env::var_os("CODEX_HOME")
+/// A plan's program keeps its login in a folder of its own, named by this variable; the session shares
+/// that folder and nothing else of the user's.
+fn login_folder(program: &str) -> Result<(&'static str, PathBuf), String> {
+    let (var, usual) = match program {
+        "codex" => ("CODEX_HOME", ".codex"),
+        _ => ("CLAUDE_CONFIG_DIR", ".claude"),
+    };
+    env::var_os(var)
         .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")))
-        .filter(|p| p.is_dir());
-    home.ok_or_else(|| "no Codex home: sign in with `codex login` first".into())
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(usual)))
+        .filter(|p| p.is_dir())
+        .map(|folder| (var, folder))
+        .ok_or_else(|| format!("{program} has no login: sign in to it first"))
+}
+
+/// The engines of the suite that are a plan's program, by the name of that program.
+fn plan(engine: &str) -> Option<&str> {
+    Some(engine).filter(|e| matches!(*e, "codex" | "claude"))
 }
 
 /// `bwrap` options that put an empty folder over the user's home, except this program (read-only) and,
-/// for Codex, its login folder (writable) and the tree its program is installed in (read-only).
-fn hide_home(exe: &Path, codex: bool) -> Result<Vec<OsString>, String> {
+/// for a plan, its program's login folder (writable) and the tree its program is installed in (read-only).
+fn hide_home(exe: &Path, program: Option<&str>) -> Result<Vec<OsString>, String> {
     let real = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
     let mut keep = vec![("--ro-bind", exe.to_path_buf())];
-    if codex {
-        keep.push(("--bind", codex_home()?));
+    if let Some(program) = program {
+        keep.push(("--bind", login_folder(program)?.1));
     }
-    if let Some(top) = on_path("codex")
-        .filter(|_| codex)
+    if let Some(top) = program
+        .and_then(on_path)
         .and_then(|c| c.strip_prefix(&real).ok().map(Path::to_path_buf))
         .and_then(|rel| rel.components().next().map(|c| real.join(c)))
     {
@@ -299,11 +319,11 @@ fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value 
         );
     }
     // A real engine could reach the user's own files by an absolute path, so their home is hidden from the
-    // session; only what Codex itself needs from it stays.
+    // session; only what a plan's program needs from it stays.
     // Chrome's own sandbox cannot start inside bubblewrap, so browser tasks go without that cover and rely on
     // the home folder the request names.
     let hide = (engine != "fake" && !matches!(task.category, "web" | "real"))
-        .then(|| hide_home(exe, engine == "codex"));
+        .then(|| hide_home(exe, plan(engine)));
     let mut command = Command::new(if hide.is_some() { "bwrap" } else { "xvfb-run" });
     match hide {
         Some(Ok(args)) => drop(command.args(args).arg("xvfb-run")),
@@ -352,20 +372,21 @@ fn session(exe: &Path, task: &AppTask, args: &Args, key: Option<&Key>) -> Value 
             "GSETTINGS_BACKEND=keyfile",
         ])
         .arg("HIGHDIVE_BENCH_XVFB=1");
-    if engine == "codex" {
-        let codex = codex_home().and_then(|home| {
-            let path =
-                on_path("codex").map(|p| format!("codex_path = {:?}\n", p.display().to_string()));
-            let config = format!("engine = \"codex\"\n{}", path.unwrap_or_default());
-            fs::write(
-                base.path().join("home/.config/highdive/config.toml"),
-                config,
-            )
-            .map(|()| home)
-            .map_err(|e| e.to_string())
+    if let Some(program) = plan(engine) {
+        let login = login_folder(program).and_then(|login| {
+            let config = if program == "codex" {
+                let path = on_path("codex")
+                    .map(|p| format!("codex_path = {:?}\n", p.display().to_string()));
+                format!("engine = \"codex\"\n{}", path.unwrap_or_default())
+            } else {
+                "engine = \"claude-code\"\n".into()
+            };
+            fs::write(home.join(".config/highdive/config.toml"), config)
+                .map(|()| login)
+                .map_err(|e| e.to_string())
         });
-        match codex {
-            Ok(codex) => command.arg(var("CODEX_HOME", &codex)),
+        match login {
+            Ok((name, folder)) => command.arg(var(name, &folder)),
             Err(e) => return failed(task, e),
         };
     }

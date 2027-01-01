@@ -39,10 +39,10 @@ mod doctor;
 pub use config::{
     Approvals, LiveSettings, MAX_INSTRUCTIONS, POINTER_SPEEDS, Personal, ProviderConsent,
     RequestSettings, Thinking, VoiceSettings, WHISPER_SIZES, change_settings,
-    change_subtitle_style, codex_consent, daily_spend_cap_cents, debug_log_on, double_escape,
-    engine_ids, engine_name, is_loopback, live_settings, personal_settings, phrases,
-    plan_audio_models, provider_consent, put_in_place, reply_place, request_settings,
-    save_chats_on, settings_json, sign_in_to_codex, subtitle_style, voice_settings, while_held,
+    change_subtitle_style, daily_spend_cap_cents, debug_log_on, double_escape, engine_ids,
+    engine_name, is_loopback, live_settings, personal_settings, phrases, plan_audio_models,
+    plan_consent, provider_consent, put_in_place, reply_place, request_settings, save_chats_on,
+    settings_json, sign_in, subtitle_style, voice_settings, while_held,
 };
 #[cfg(any(target_os = "linux", windows))]
 pub use doctor::doctor;

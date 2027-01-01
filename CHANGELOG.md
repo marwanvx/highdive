@@ -4,6 +4,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- **Use your Claude plan, without an API key.** Choose **Claude plan** under **Settings → AI provider and key**. It runs the Claude Code you are signed in to, on Linux and Windows.
 - **Chats are saved on your computer**, so you can see what was asked, what the AI said and did when something goes wrong. On unless you switch off **Settings → Save chats**; never pictures, sound, keys or what goes into a password box. [What is saved](docs/PRIVACY.md#saved-chats).
 - On GNOME with Wayland, the text box no longer stays invisible after a request of two lines or more was sent or dropped with Escape.
 - **The bar has a new look**: a small drop of water with two eyes that shows what Highdive is doing and reacts when you carry or poke it, over a pill only as wide as its words.

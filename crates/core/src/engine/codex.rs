@@ -4,7 +4,7 @@
 //! only the catalogue registered as dynamic tools, and anything else the model reaches
 //! for is refused and cancels the turn. MCP servers from the user's config are switched off
 //! on the app-server itself (a thread cannot), and the refusal below is the second layer.
-use super::{EngineError, Image, STEERED, ToolHost, ToolSpec};
+use super::{EngineError, Image, Program, STEERED, ToolHost, ToolSpec};
 use crate::recording::Recording;
 use crate::task::{Phase, Reply};
 use serde_json::{Value, json};
@@ -29,20 +29,8 @@ pub struct Consent {
 }
 
 /// Let the user sign in to their Codex, in the browser. Highdive sees neither password nor token.
-/// shortcut: Codex opens that browser itself, so from a Highdive restarted as administrator it has
-/// those rights too; start it through the shell if anyone signs in that way.
 pub(crate) fn sign_in(codex_path: Option<&std::path::Path>) -> std::io::Result<()> {
-    let mut login = launch::login(codex_path).map_err(std::io::Error::other)?;
-    // Take its place, so that ending this process ends the sign-in.
-    #[cfg(unix)]
-    return Err(std::os::unix::process::CommandExt::exec(&mut login));
-    #[cfg(not(unix))]
-    match login.status()? {
-        status if status.success() => Ok(()),
-        status => Err(std::io::Error::other(format!(
-            "the sign-in ended with {status}"
-        ))),
-    }
+    super::process::sign_in(launch::login(codex_path).map_err(std::io::Error::other)?)
 }
 
 impl Consent {
@@ -158,7 +146,7 @@ const NO_START: Duration = Duration::from_secs(60);
 const INTERRUPT_WAIT: Duration = Duration::from_millis(100);
 
 fn protocol(e: impl Display) -> EngineError {
-    EngineError::Protocol(e.to_string())
+    EngineError::Protocol(Program::Codex, e.to_string())
 }
 
 /// Times and counts the replies inside one turn: the CLI reports tokens after each reply's calls.
@@ -346,10 +334,10 @@ impl Codex<ChildStdout, ChildStdin> {
     async fn launch(consent: &Consent) -> Result<Self, EngineError> {
         let (mut command, catalog, home, notes) =
             launch::command(consent.codex_path.as_deref()).await?;
-        let (mut child, tree) =
-            launch::spawn(&mut command).map_err(|e| EngineError::Launch(e.to_string()))?;
+        let (mut child, tree) = launch::spawn(&mut command)
+            .map_err(|e| EngineError::Launch(Program::Codex, e.to_string()))?;
         let (Some(tx), Some(rx)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err(EngineError::Launch("no stdio".into()));
+            return Err(EngineError::Launch(Program::Codex, "no stdio".into()));
         };
         let mut codex = Self::connect(rx, tx, Some(child));
         codex.catalog = catalog;
@@ -465,7 +453,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         }
         // Startup can arrive during the handshake, before there is a turn to cancel.
         if msg["method"] == "mcpServer/startupStatus/updated" {
-            return Err(EngineError::Forbidden("MCP server startup".into()));
+            return Err(EngineError::Forbidden(
+                Program::Codex,
+                "MCP server startup".into(),
+            ));
         }
         Ok(msg)
     }
@@ -516,7 +507,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
             }
         };
         if account["account"]["type"] != "chatgpt" {
-            return Err(EngineError::NotSignedIn);
+            return Err(EngineError::NotSignedIn(Program::Codex));
         }
         let models = self.request("model/list", json!({})).await?;
         Ok(models["data"].as_array().cloned().unwrap_or_default())
@@ -618,7 +609,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         let started = match self.request("thread/start", params.clone()).await {
             // Another CLI version may reject any of these (code_mode as an on/off switch, say).
             // Worse pictures and unused extra tools are better than no task at all.
-            Err(EngineError::Protocol(_)) => {
+            Err(EngineError::Protocol(..)) => {
                 if let Some(config) = params["config"].as_object_mut() {
                     for key in TOOLS_OFF.into_iter().chain([DIRECT_TOOLS, CATALOG]) {
                         config.remove(key);
@@ -758,14 +749,14 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                     || method == "item/tool/requestUserInput"
                 {
                     self.cancel(turn).await;
-                    return Err(EngineError::Forbidden(method.into()));
+                    return Err(EngineError::Forbidden(Program::Codex, method.into()));
                 }
             }
             ("item/started" | "item/completed", None) if ours => {
                 let kind = p["item"]["type"].as_str().unwrap_or_default();
                 if !HARMLESS_ITEMS.contains(&kind) {
                     self.cancel(turn).await;
-                    return Err(EngineError::Forbidden(kind.into()));
+                    return Err(EngineError::Forbidden(Program::Codex, kind.into()));
                 }
                 if method == "item/completed" && kind == "agentMessage" {
                     *reply = p["item"]["text"].as_str().unwrap_or_default().to_owned();
@@ -776,6 +767,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                 return match p["turn"]["status"].as_str() {
                     Some("completed") => Ok(Some(std::mem::take(reply))),
                     _ => Err(EngineError::Failed(
+                        Program::Codex,
                         p["turn"]["error"]["message"]
                             .as_str()
                             .unwrap_or("interrupted")
@@ -852,7 +844,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
                         () = tokio::time::sleep(patience) => {
                             let _ = timeout(INTERRUPT_WAIT, self.cancel(&turn)).await;
                             if retried {
-                                return Err(EngineError::Failed(
+                                return Err(EngineError::Failed(Program::Codex,
                                     "the model did not answer, twice. Try again.".into(),
                                 ));
                             }

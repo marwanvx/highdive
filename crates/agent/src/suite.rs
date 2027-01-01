@@ -10,6 +10,7 @@ use crate::{
 };
 use highdive_core::{
     Thinking,
+    engine::plan,
     task::{Phase, Reply},
 };
 use highdive_desktop::{coords::Limit, x11::X11};
@@ -71,8 +72,8 @@ fn finish(checked: Result<(), String>, outcome: &io::Result<Outcome>) -> Status 
     }
 }
 
-/// What answers one request on a task's tools: any [`Engine`] through the agent loop, or Codex
-/// on its warm thread (`CodexDrive`).
+/// What answers one request on a task's tools: any [`Engine`] through the agent loop, or a plan's
+/// own program (`PlanDrive`).
 pub trait Drive {
     fn drive(
         self,
@@ -92,31 +93,29 @@ impl<E: Engine> Drive for E {
     }
 }
 
-/// The user's signed-in Codex, as config.toml consents to it, with the instructions the daemon gives it.
-pub struct CodexDrive(pub Thinking);
+/// The plan config.toml names, in the user's own signed-in program, with the instructions the daemon gives it.
+pub struct PlanDrive(pub plan::Consent, pub Thinking);
 
-impl Drive for CodexDrive {
+impl Drive for PlanDrive {
     fn limit(&self) -> Option<Limit> {
-        Some(Limit::GPT)
+        crate::live::picture_limit(&self.0)
     }
 
     async fn drive(self, tools: Tools<X11Desktop>, request: &str) -> io::Result<Outcome> {
-        let consent = highdive_core::codex_consent()?
-            .ok_or_else(|| io::Error::other("set engine = \"codex\" in config.toml"))?;
-        let mut codex = highdive_core::engine::codex::Codex::spawn(
-            &consent,
-            &crate::host::tool_specs(),
-            &format!(
+        let brief = plan::Brief {
+            tools: crate::host::tool_specs(),
+            instructions: format!(
                 "{}{}{}",
                 crate::host::INSTRUCTIONS,
                 facts::system(),
                 facts::save_folders()
             ),
-            self.0,
-        )
-        .await
-        .map_err(io::Error::other)?;
-        crate::host::ask(&mut codex, &mut crate::host::Host::new(tools), request)
+            thinking: self.1,
+        };
+        let mut plan = plan::Plan::open(None, &self.0, &brief)
+            .await
+            .map_err(io::Error::other)?;
+        crate::host::ask(&mut plan, &mut crate::host::Host::new(tools), request)
             .await
             .map_err(io::Error::other)
     }

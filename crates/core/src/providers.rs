@@ -5,12 +5,15 @@
 //! fetched: it says where keys and pictures go. OpenAI-compatible services come with it; a provider with
 //! something of its own has a row here.
 
-use crate::Thinking;
+use crate::{Thinking, engine::Program};
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
+    /// The user's own Codex runs the conversation, on their plan.
     Codex,
+    /// The user's own Claude Code runs the conversation, on their plan.
+    ClaudeCode,
     /// OpenAI Responses.
     Responses,
     /// OpenAI-compatible chat completions.
@@ -93,6 +96,14 @@ const OWN: &[Provider] = &[
         protocol: Protocol::Codex,
         key_page: "https://developers.openai.com/codex/cli",
         icon: include_str!("../icons/openai.svg"),
+        ..NONE
+    },
+    Provider {
+        id: "claude-code",
+        name: "Claude plan",
+        about: "No API key. Uses the Claude Code you are signed in to.",
+        protocol: Protocol::ClaudeCode,
+        key_page: "https://code.claude.com/docs/en/setup",
         ..NONE
     },
     Provider {
@@ -235,7 +246,16 @@ const OWN: &[Provider] = &[
 impl Provider {
     /// The user says where it is.
     pub fn custom(&self) -> bool {
-        self.address.is_empty() && self.protocol != Protocol::Codex
+        self.address.is_empty() && self.program().is_none()
+    }
+
+    /// The user's own signed-in program that runs the conversation; no key and no address of ours.
+    pub fn program(&self) -> Option<Program> {
+        match self.protocol {
+            Protocol::Codex => Some(Program::Codex),
+            Protocol::ClaudeCode => Some(Program::Claude),
+            _ => None,
+        }
     }
 
     /// What is known of one of its models.
@@ -348,7 +368,7 @@ pub fn models(list: &str) -> &'static [Model] {
 /// setting it does not have can be refused.
 pub fn thinking(engine: &str, model: &str) -> &'static [Thinking] {
     match find(engine) {
-        Some(p) if p.protocol == Protocol::Codex => &Thinking::ALL,
+        Some(p) if p.program().is_some() => &Thinking::ALL,
         Some(p) if !p.custom() => p.known(model).map_or(&[], |m| m.levels),
         _ => &[],
     }

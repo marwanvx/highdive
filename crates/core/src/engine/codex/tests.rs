@@ -3,63 +3,16 @@
 mod installed;
 
 use super::*;
-use crate::action::{Action, Control, Effect, Executor, Target};
-use tokio::{
-    io::{DuplexStream, duplex},
-    task::JoinHandle,
-};
+use crate::engine::transcript::{Host, frame, replay};
+use tokio::{io::DuplexStream, task::JoinHandle};
 
 const HANDSHAKE: &str = include_str!("transcripts/handshake.jsonl");
 
 type Fake = Codex<DuplexStream, DuplexStream>;
 
-fn subset(want: &Value, got: &Value) -> bool {
-    match (want, got) {
-        (Value::Object(w), Value::Object(g)) => w
-            .iter()
-            // A wanted null means the key must not be sent.
-            .all(|(k, v)| g.get(k).map_or(v.is_null(), |x| subset(v, x))),
-        (Value::Array(w), Value::Array(g)) => {
-            w.len() == g.len() && w.iter().zip(g).all(|(a, b)| subset(a, b))
-        }
-        _ => want == got,
-    }
-}
-
-/// Replays a recorded transcript: `in` lines must match what the client sends, in order,
-/// `out` lines are what app-server sends. The client sending anything else fails the test.
 fn fake_server(transcript: String) -> (Fake, JoinHandle<()>) {
-    let (client_tx, server_rx) = duplex(1 << 20);
-    let (server_tx, client_rx) = duplex(1 << 20);
-    let server = tokio::spawn(async move {
-        let mut lines = BufReader::new(server_rx).lines();
-        let mut tx = server_tx;
-        for (n, step) in transcript.lines().filter(|l| !l.is_empty()).enumerate() {
-            let step: Value = serde_json::from_str(step).unwrap();
-            if let Some(want) = step.get("in") {
-                let got = lines
-                    .next_line()
-                    .await
-                    .unwrap()
-                    .unwrap_or_else(|| panic!("step {n}: client closed, wanted {want}"));
-                let got: Value = serde_json::from_str(&got).unwrap();
-                assert!(
-                    subset(want, &got),
-                    "step {n}: wanted {want}, client sent {got}"
-                );
-            } else {
-                tx.write_all(format!("{}\n", step["out"]).as_bytes())
-                    .await
-                    .unwrap();
-            }
-        }
-        assert_eq!(
-            lines.next_line().await.unwrap(),
-            None,
-            "client sent a line after the transcript"
-        );
-    });
-    (Codex::connect(client_rx, client_tx, None), server)
+    let (rx, tx, server) = replay(transcript);
+    (Codex::connect(rx, tx, None), server)
 }
 
 fn tools() -> Vec<ToolSpec> {
@@ -122,63 +75,6 @@ async fn a_recording_is_the_one_turn_input_beside_the_screen_only_for_a_model_th
     assert_eq!(host.calls, ["scroll"]);
     drop(codex);
     server.await.unwrap();
-}
-
-/// Stands in for the registry: the one scroll the task allows passes, anything else is denied.
-struct Host {
-    executor: Executor,
-    calls: Vec<String>,
-    phases: Vec<crate::task::Phase>,
-}
-
-impl Host {
-    fn new() -> Self {
-        Self {
-            executor: Executor::new(Target::Focused, Effect::Control(Control::VolumeDown)),
-            calls: Vec::new(),
-            phases: Vec::new(),
-        }
-    }
-}
-
-impl ToolHost for Host {
-    fn progress(&mut self, phase: crate::task::Phase) {
-        self.phases.push(phase);
-    }
-    async fn call(&mut self, name: &str, args: Value) -> super::super::ToolOutput {
-        self.calls.push(name.into());
-        let control = if args["direction"] == "down" {
-            Control::VolumeDown
-        } else {
-            Control::VolumeUp
-        };
-        let action = Action {
-            target: Target::Focused,
-            effect: Effect::Control(control),
-        };
-        match self.executor.execute(action, |_| ()) {
-            Ok(()) => super::super::ToolOutput {
-                ok: true,
-                text: "scrolled".into(),
-                image: Some(Image {
-                    mime: "image/png",
-                    bytes: b"png".to_vec(),
-                }),
-            },
-            Err(_) => super::super::ToolOutput {
-                ok: false,
-                text: "blocked by action safety".into(),
-                image: None,
-            },
-        }
-    }
-}
-
-fn frame() -> Image {
-    Image {
-        mime: "image/png",
-        bytes: b"png".to_vec(),
-    }
 }
 
 #[tokio::test]
@@ -397,7 +293,7 @@ async fn shell_approval_is_refused_and_cancels_the_turn() {
         .await
         .unwrap_err();
     assert!(
-        matches!(err, EngineError::Forbidden(m) if m == "item/commandExecution/requestApproval")
+        matches!(err, EngineError::Forbidden(_, m) if m == "item/commandExecution/requestApproval")
     );
     drop(codex);
     server.await.unwrap();
@@ -420,7 +316,7 @@ async fn items_that_run_commands_edit_files_or_browse_cancel_the_turn() {
                 .await
                 .unwrap_err();
             assert!(
-                matches!(err, EngineError::Forbidden(m) if m == item),
+                matches!(err, EngineError::Forbidden(_, m) if m == item),
                 "{item}"
             );
             drop(codex);
@@ -438,7 +334,7 @@ async fn mcp_startup_during_handshake_is_forbidden() {
     ));
     assert!(matches!(
         codex.handshake().await,
-        Err(EngineError::Forbidden(_))
+        Err(EngineError::Forbidden(..))
     ));
     drop(codex);
     server.await.unwrap();
@@ -529,7 +425,7 @@ async fn signed_out_codex_sends_nothing_further() {
     let (mut codex, server) = fake_server(signed_out);
     assert!(matches!(
         codex.handshake().await,
-        Err(EngineError::NotSignedIn)
+        Err(EngineError::NotSignedIn(Program::Codex))
     ));
     drop(codex);
     server.await.unwrap();
