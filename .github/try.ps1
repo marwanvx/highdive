@@ -14,16 +14,41 @@ Add-Type -Namespace Hd -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr wp, IntPtr lp);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
 '@
 # The runner's paging-file notice comes late and sometimes again.
 function Close-Notice {
     foreach ($try in 1..10) {
         $w = [Hd.Win]::FindWindow('#32770', 'System Properties')
+        if ($w -eq [IntPtr]::Zero) { $w = [Hd.Win]::FindWindow('#32770', 'Performance Options') }
         if ($w -eq [IntPtr]::Zero) { return }
         [Hd.Win]::PostMessage($w, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         Start-Sleep 1
     }
     throw 'the System Properties notice would not close'
+}
+# Highdive's "Allow this?" card, by the white Allow button and the dark card beside it.
+function Asking {
+    $b = [System.Drawing.Bitmap]::new(200, 1)
+    $g = [System.Drawing.Graphics]::FromImage($b)
+    $g.CopyFromScreen(838, 164, 0, 0, $b.Size)
+    $g.Dispose()
+    $yes = $b.GetPixel(137, 0).GetBrightness() -gt 0.9 -and $b.GetPixel(0, 0).GetBrightness() -lt 0.15
+    $b.Dispose()
+    $yes
+}
+# The person's click, at a pace a viewer can follow.
+function Click-Allow {
+    $from = [System.Windows.Forms.Cursor]::Position
+    foreach ($i in 1..30) {
+        $k = $i / 30; $k = $k * $k * (3 - 2 * $k)
+        [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new([int]($from.X + (1022 - $from.X) * $k), [int]($from.Y + (164 - $from.Y) * $k))
+        Start-Sleep -Milliseconds 15
+    }
+    Start-Sleep -Milliseconds 200
+    [Hd.Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [Hd.Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
 }
 function Shot([string]$name) {
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -96,6 +121,7 @@ Set-ItemProperty 'HKCU:\Control Panel\Desktop' WallpaperStyle '10'
 # Large enough to read in a video.
 New-Item 'HKCU:\Software\Microsoft\Notepad' -ErrorAction SilentlyContinue | Out-Null
 Set-ItemProperty 'HKCU:\Software\Microsoft\Notepad' iPointSize 160 -Type DWord
+Set-ItemProperty 'HKCU:\Software\Microsoft\Notepad' fWrap 1 -Type DWord
 Stop-Process -Name explorer -Force
 Start-Sleep 8
 [Hd.Win]::SystemParametersInfo(20, 0, $wall, 3) | Out-Null
@@ -144,7 +170,8 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
         $started = Get-Date
         do {
-            Start-Sleep 2
+            Start-Sleep -Milliseconds 500
+            if ($number -eq 3 -and (Asking)) { Start-Sleep -Milliseconds 1200; Click-Allow; 'clicked Allow'; Start-Sleep 1 }
             $waited = ((Get-Date) - $started).TotalSeconds
             $files = Get-ChildItem $chats -File -ErrorAction SilentlyContinue
             if (-not $files -and $waited -gt 30) { throw 'the request was not sent' }
