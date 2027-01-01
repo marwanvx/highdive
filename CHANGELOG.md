@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- **Replies stand close under the bar.** Before, there was a wide gap between "Done" and the words, kept for buttons that show only when you point at the bar.
+
 ## [0.5.0] - 2027-01-01
 
 - **Use your Claude plan, without an API key.** Choose **Claude plan** under **Settings → AI provider and key**. It runs the Claude Code you are signed in to, on Linux and Windows. Nobody has tried it on a real Windows PC yet.

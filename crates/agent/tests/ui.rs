@@ -694,6 +694,40 @@ fn a_reply_stays_where_the_user_drags_it_and_the_wheel_sizes_it() {
         from.1 > bar.1 + 58,
         "it starts below the bar, not on it: {from:?}"
     );
+    // From the bar's lower edge to the reply's upper one.
+    let gap = || {
+        let bar = geometry(&c, window(&c, root, "Highdive").unwrap());
+        geometry(&c, reply).1 - bar.1 - bar.3 as i16
+    };
+    assert!((0..12).contains(&gap()), "close to the bar: {}", gap());
+    shoot(
+        &c,
+        root,
+        (w as i16 / 2 - 250, 0, 500, 260),
+        "reply-under-bar",
+    );
+    c.xtest_fake_input(
+        MOTION_NOTIFY_EVENT,
+        0,
+        0,
+        root,
+        from.0,
+        bar.1 + bar.3 as i16 - 20,
+        0,
+    )
+    .unwrap();
+    c.flush().unwrap();
+    until("the tools, with the reply under them", || {
+        let now = geometry(&c, window(&c, root, "Highdive").unwrap());
+        (now.3 > bar.3 && (0..12).contains(&gap())).then_some(())
+    });
+    shoot(
+        &c,
+        root,
+        (w as i16 / 2 - 250, 0, 500, 260),
+        "reply-under-tools",
+    );
+    let from = middle(reply);
 
     let to = (300, 500);
     drag(&c, root, from, to);

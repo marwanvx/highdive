@@ -427,9 +427,9 @@ Window {
         size: bar.subtitleSize
         work: bar.work
         drawing: marks.shapes.length > 0 ? marks.area : Qt.rect(0, 0, 0, 0)
-        // Under the room of the tools, so that it does not move when they come.
-        under: Qt.point(bar.x + bar.width / 2,
-                        bar.y + Math.round((pill.pillTop + Math.max(pill.wantH + 4, pill.below - pill.pillTop)) * bar.textScale) + (bar.typing && !box.above ? box.height + Math.round(6 * bar.textScale) : 0))
+        // Close under the words; it makes room while the tools or the text box are there.
+        under: Qt.point(bar.x + bar.width / 2, bar.typing && !box.above ? box.below + box.height + Math.round(6 * bar.textScale)
+                                                                        : bar.y + Math.round((pill.pillTop + pill.wantH) * bar.textScale))
         over: bar.y + Math.round(pill.dropTop * bar.textScale) - (bar.typing && box.above ? box.height + Math.round(6 * bar.textScale) : 0)
         talking: bar.phase === "Speaking" || bar.live === "speaking"
         // Saved in config.toml, so they are still there after a restart.
