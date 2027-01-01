@@ -17,7 +17,7 @@ You choose the AI.
 
 <img src="docs/screenshots/demo.gif" width="860" alt="You type: Open weavesilk.com and draw a big glowing butterfly in several colours. Highdive opens the page in Chrome, picks the colours and draws the wings, the body and the antennae with the mouse, then says it is done.">
 
-<sub>A real recording on Ubuntu with Claude Sonnet 5.6, sped up: the job took 79 seconds. The drawing page is <a href="http://weavesilk.com">Silk</a>, which mirrors each stroke.</sub>
+<sub>A real recording, sped up.</sub>
 
 </div>
 
