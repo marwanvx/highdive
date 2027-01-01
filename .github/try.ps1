@@ -1,10 +1,16 @@
 # Records the released Highdive doing one task on this throwaway Windows desktop.
+# $dry: everything but sending the task, to check the screen before spending a real run.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+$dry = $true
 $prompt = 'Open weavesilk.com and draw a big glowing phoenix with its wings spread, in fire colours'
 $out = $env:HIGHDIVE_SHOTS
 New-Item $out -ItemType Directory -Force | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Hd -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
+'@
 function Shot([string]$name) {
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bitmap = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
@@ -12,8 +18,25 @@ function Shot([string]$name) {
     $g.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
     $g.Dispose(); $bitmap.Save("$out\$name.png"); $bitmap.Dispose()
 }
+function Browsers { Get-Process chrome, msedge, firefox -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 }
+function Quiet-Desktop {
+    Get-Process ServerManager, AzureArcSysTray -ErrorAction SilentlyContinue | Stop-Process -Force
+    (New-Object -ComObject Shell.Application).MinimizeAll()
+}
 
+# ---- Fail early: screen, sign-in.
+$size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
+if ($size.Width -ne 1920) { throw "screen is $size, not 1920x1080" }
+if (-not $env:CLAUDE_CODE_OAUTH_TOKEN) { throw 'the CLAUDE_CODE_OAUTH_TOKEN secret is empty' }
+Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression
+$env:PATH = "$HOME\.local\bin;$env:PATH"
+claude --version
+claude -p 'Reply with the word ready' --model haiku
+if ($LASTEXITCODE) { throw 'Claude did not answer: check the token and the plan limit' }
+
+# ---- Tools and the released Highdive.
 choco install ffmpeg -y --no-progress | Out-Null
+$null = Get-Command ffmpeg, ffprobe
 $release = 'https://github.com/marwanvx/highdive/releases/download/v0.5.0/Highdive-0.5.0-windows-x64-setup.exe'
 $setup = "$env:RUNNER_TEMP\setup.exe"
 Invoke-WebRequest $release -OutFile $setup
@@ -21,48 +44,86 @@ $sum = [Text.Encoding]::ASCII.GetString([byte[]](Invoke-WebRequest "$release.sha
 if ((Get-FileHash $setup).Hash -ne $sum) { throw 'installer hash mismatch' }
 Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=C:\hd' -Wait
 $hd = (Get-ChildItem C:\hd -Recurse -Filter highdive.exe | Select-Object -First 1).FullName
-
-Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression
-$env:PATH = "$HOME\.local\bin;$env:PATH"
-claude --version
-
 New-Item "$env:APPDATA\highdive" -ItemType Directory -Force | Out-Null
 Set-Content "$env:APPDATA\highdive\config.toml" ('engine = "claude-code"', 'model = "claude-sonnet-5-6"', 'pointer_speed = "fast"', 'update_automatically = false')
 
-$policy = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
-New-Item $policy -Force | Out-Null
-foreach ($p in 'BrowserSignin', 'DefaultBrowserSettingEnabled', 'PromotionalTabsEnabled', 'PrivacySandboxPromptEnabled') { Set-ItemProperty $policy $p 0 -Type DWord }
-(New-Object -ComObject Shell.Application).MinimizeAll()
-Start-Sleep 2
-Start-Process "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" -ArgumentList '--no-first-run', '--no-default-browser-check', '--start-maximized', 'about:blank'
+# ---- A clean screen: no welcome pages, pop-ups, notifications or icons.
+$chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+New-Item $chrome -Force | Out-Null
+foreach ($p in 'BrowserSignin', 'DefaultBrowserSettingEnabled', 'PromotionalTabsEnabled', 'PrivacySandboxPromptEnabled', 'TranslateEnabled', 'PasswordManagerEnabled') { Set-ItemProperty $chrome $p 0 -Type DWord }
+Set-ItemProperty $chrome DefaultNotificationsSetting 2 -Type DWord
+$edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+New-Item $edge -Force | Out-Null
+Set-ItemProperty $edge HideFirstRunExperience 1 -Type DWord
+foreach ($p in 'BrowserSignin', 'DefaultBrowserSettingEnabled', 'TranslateEnabled', 'PasswordManagerEnabled', 'HubsSidebarEnabled') { Set-ItemProperty $edge $p 0 -Type DWord }
+$toast = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
+New-Item $toast -Force | Out-Null
+Set-ItemProperty $toast ToastEnabled 0 -Type DWord
+New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff' -Force | Out-Null
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' HideIcons 1 -Type DWord
+Set-ItemProperty 'HKCU:\Control Panel\Colors' Background '16 18 24'
+[Hd.Win]::SystemParametersInfo(20, 0, '', 3) | Out-Null
+Stop-Process -Name explorer -Force
+Start-Sleep 8
+Quiet-Desktop
+
+# Visit the site once, as a person's browser would have, and leave the window maximised.
+Start-Process 'https://weavesilk.com'
+Start-Sleep 20
+Browsers | ForEach-Object { [Hd.Win]::ShowWindow($_.MainWindowHandle, 3) | Out-Null; "browser: $($_.Name)" }
+Start-Sleep 5
+Shot warm
+Browsers | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+Start-Sleep 5
+
+Quiet-Desktop
 Start-Process $hd
 Start-Sleep 10
 & $hd doctor | Out-Host
+Quiet-Desktop
+Start-Sleep 2
 Shot before
 
-$info = [Diagnostics.ProcessStartInfo]::new((Get-Command ffmpeg).Source, "-y -f gdigrab -framerate 30 -i desktop -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -loglevel error $out\demo.mp4")
+# ---- Record. Matroska survives a forced stop; it becomes MP4 afterwards.
+$info = [Diagnostics.ProcessStartInfo]::new((Get-Command ffmpeg).Source, "-y -f gdigrab -framerate 30 -i desktop -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -loglevel error $out\raw.mkv")
 $info.RedirectStandardInput = $true; $info.UseShellExecute = $false
 $ffmpeg = [Diagnostics.Process]::Start($info)
+$chats = "$env:LOCALAPPDATA\highdive\chats"
 try {
     Start-Sleep 2
     & $hd type | Out-Host
+    if ($LASTEXITCODE) { throw "the text box did not open: $LASTEXITCODE" }
     Start-Sleep 2
     Shot box
     foreach ($c in $prompt.ToCharArray()) { [System.Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds 35 }
     Start-Sleep 1
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    # The task is over when its saved chat has not grown for a minute.
-    $started = Get-Date
-    do {
+    Shot typed
+    if ($dry) {
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Start-Sleep 3
+    } else {
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $started = Get-Date
+        $end = $null
+        while (-not $end) {
+            Start-Sleep 3
+            $waited = ((Get-Date) - $started).TotalSeconds
+            $files = Get-ChildItem $chats -File -ErrorAction SilentlyContinue
+            if (-not $files -and $waited -gt 30) { throw 'the request was not sent' }
+            if ($files) { $end = $files | Get-Content | Select-String -SimpleMatch '"event":"end"' | Select-Object -Last 1 }
+            if ($waited -gt 480) { throw 'the task did not end in 8 minutes' }
+        }
+        "ended: $($end.Line)"
         Start-Sleep 5
-        $chat = Get-ChildItem "$env:LOCALAPPDATA\highdive\chats" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
-        $waited = ((Get-Date) - $started).TotalSeconds
-        $idle = if ($chat) { ((Get-Date) - $chat.LastWriteTime).TotalSeconds } else { 0 }
-    } until (($chat -and $idle -gt 60) -or (-not $chat -and $waited -gt 60) -or $waited -gt 420)
+    }
 }
 finally {
     Shot after
-    $ffmpeg.StandardInput.Write('q'); $ffmpeg.WaitForExit(30000) | Out-Null
+    $ffmpeg.StandardInput.Write('q')
+    if (-not $ffmpeg.WaitForExit(30000)) { $ffmpeg.Kill() }
+    ffmpeg -y -loglevel error -i "$out\raw.mkv" -c copy -movflags +faststart "$out\demo.mp4"
+    Remove-Item "$out\raw.mkv"
+    "video seconds: $(ffprobe -v error -show_entries format=duration -of csv=p=0 "$out\demo.mp4")"
     & $hd timing | Out-Host
-    if ($chat) { Get-Content $chat.FullName | ForEach-Object { $_.Substring(0, [Math]::Min(300, $_.Length)) } }
+    Get-ChildItem $chats -File -ErrorAction SilentlyContinue | Get-Content | ForEach-Object { $_.Substring(0, [Math]::Min(300, $_.Length)) }
 }
