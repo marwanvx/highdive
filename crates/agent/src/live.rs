@@ -1,4 +1,4 @@
-//! The daemon's real session: the chosen engine (Codex or a key-based provider) on the live desktop (X11, or the portal on Wayland).
+//! The daemon's real session: the chosen engine (a plan, or a key-based provider) on the live desktop (X11, or the portal on Wayland).
 use crate::{
     agent::{Agent, Outcome},
     desktop::Desktop,
@@ -14,17 +14,15 @@ use crate::{
 };
 use highdive_core::engine::{
     EngineError, NO_PROVIDER,
-    codex::{Codex, Consent},
+    plan::{Ahead, Brief, Consent, Plan},
 };
 use highdive_core::providers::{PROVIDERS, Provider};
 use highdive_core::recording::Recording;
 use highdive_core::{ProviderConsent, RequestSettings, memory::Store, task::ToolCall};
+use highdive_desktop::coords::Limit;
 use serde_json::{Value, json};
 use std::{io, sync::Arc};
-use tokio::{
-    process::{ChildStdin, ChildStdout},
-    sync::oneshot,
-};
+use tokio::sync::oneshot;
 #[cfg(target_os = "linux")]
 use {
     crate::{
@@ -123,16 +121,22 @@ fn about_current(custom: &str, memory_current: impl FnOnce(bool) -> bool) -> boo
         .is_ok_and(|now| now.custom_instructions == custom && memory_current(now.memory))
 }
 
-pub struct CodexSession<D> {
-    codex: Codex<ChildStdout, ChildStdin>,
+/// Whether a plan conversation opened with these is still what the user has chosen.
+fn plan_current(consent: &Consent, thinking: highdive_core::Thinking) -> bool {
+    highdive_core::plan_consent().is_ok_and(|now| now.as_ref() == Some(consent))
+        && highdive_core::request_settings().is_ok_and(|now| now.thinking == thinking)
+}
+
+pub struct PlanSession<D> {
+    plan: Plan,
     consent: Consent,
     host: Host<D>,
     custom: String,
 }
 
-impl<D: Desktop> CodexSession<D> {
+impl<D: Desktop> PlanSession<D> {
     fn new(
-        codex: Codex<ChildStdout, ChildStdin>,
+        plan: Plan,
         consent: Consent,
         tools: Tools<D>,
         sharing: Sharing,
@@ -144,7 +148,7 @@ impl<D: Desktop> CodexSession<D> {
         host.spend = spend;
         host.set_memory(about.memory);
         Self {
-            codex,
+            plan,
             consent,
             host,
             custom: about.custom,
@@ -152,7 +156,7 @@ impl<D: Desktop> CodexSession<D> {
     }
 }
 
-impl<D: Desktop> Session for CodexSession<D> {
+impl<D: Desktop> Session for PlanSession<D> {
     async fn replay(&mut self, call: ToolCall) -> io::Result<Outcome> {
         crate::replay::replay(self.host.tools(), call).await
     }
@@ -165,14 +169,13 @@ impl<D: Desktop> Session for CodexSession<D> {
         let settings = highdive_core::request_settings()?;
         self.host.set_approvals(settings.approvals);
         self.host.set_glide(settings.glide);
-        self.codex.set_thinking(settings.thinking);
-        ask(&mut self.codex, &mut self.host, request)
+        ask(&mut self.plan, &mut self.host, request)
             .await
             .map_err(io::Error::other)
     }
 
     async fn reusable(&self) -> bool {
-        highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
+        plan_current(&self.consent, self.plan.thinking())
             && about_current(&self.custom, |on| self.host.memory_current(on))
     }
 
@@ -185,11 +188,11 @@ impl<D: Desktop> Session for CodexSession<D> {
     }
 
     fn hears(&self) -> bool {
-        self.codex.hears()
+        self.plan.hears()
     }
 
     fn hear(&mut self, recordings: Vec<Recording>) {
-        self.codex.hear(recordings);
+        self.plan.hear(recordings);
     }
 
     async fn live_over(&mut self) {
@@ -200,21 +203,26 @@ impl<D: Desktop> Session for CodexSession<D> {
         self.host.clear_overlay().await;
     }
 
-    // The thread lives in the Codex process: a turn that failed leaves it usable, a dropped one may
+    // The conversation lives in the program: a turn that failed leaves it usable, a dropped one may
     // have cut the protocol in the middle of a message.
     fn after(&self, error: Option<&io::Error>) -> After {
-        codex_after(error)
+        plan_after(error)
     }
 
-    // A stopped turn is interrupted, which Codex has to confirm. Still within the stop budget.
+    // A stopped turn is interrupted, which the program has to confirm. Still within the stop budget.
     fn wind_down(&self) -> std::time::Duration {
         std::time::Duration::from_millis(150)
     }
 }
 
-fn codex_after(error: Option<&io::Error>) -> After {
+fn plan_after(error: Option<&io::Error>) -> After {
     match error.and_then(|e| e.get_ref()?.downcast_ref()) {
-        Some(EngineError::Failed(why)) if !why.to_ascii_lowercase().contains("context") => {
+        // A conversation that no longer fits would fail the same way again.
+        Some(EngineError::Failed(_, why))
+            if !["context", "too long"]
+                .iter()
+                .any(|full| why.to_ascii_lowercase().contains(full)) =>
+        {
             After::Keep
         }
         _ => After::Forget,
@@ -365,119 +373,119 @@ async fn interrupt_key_agent<E: Engine, D: Desktop>(agent: &mut Agent<E, D>) {
 }
 
 enum One<D> {
-    Codex(Box<CodexSession<D>>),
+    Plan(Box<PlanSession<D>>),
     Key(Box<KeySession<D>>),
 }
 
 impl<D: Desktop> Session for One<D> {
     async fn replay(&mut self, call: ToolCall) -> io::Result<Outcome> {
         match self {
-            Self::Codex(s) => s.replay(call).await,
+            Self::Plan(s) => s.replay(call).await,
             Self::Key(s) => s.replay(call).await,
         }
     }
 
     async fn view(&mut self) -> io::Result<()> {
         match self {
-            Self::Codex(s) => s.view().await,
+            Self::Plan(s) => s.view().await,
             Self::Key(s) => s.view().await,
         }
     }
 
     async fn ask(&mut self, request: &str) -> io::Result<Outcome> {
         match self {
-            Self::Codex(s) => s.ask(request).await,
+            Self::Plan(s) => s.ask(request).await,
             Self::Key(s) => s.ask(request).await,
         }
     }
 
     fn warm(&self) {
         match self {
-            Self::Codex(_) => {}
+            Self::Plan(_) => {}
             Self::Key(s) => s.warm(),
         }
     }
 
     fn steerable(&self) -> bool {
         match self {
-            Self::Codex(s) => s.steerable(),
+            Self::Plan(s) => s.steerable(),
             Self::Key(s) => s.steerable(),
         }
     }
 
     fn hears(&self) -> bool {
         match self {
-            Self::Codex(s) => s.hears(),
+            Self::Plan(s) => s.hears(),
             Self::Key(s) => s.hears(),
         }
     }
 
     fn hear(&mut self, recordings: Vec<Recording>) {
         match self {
-            Self::Codex(s) => s.hear(recordings),
+            Self::Plan(s) => s.hear(recordings),
             Self::Key(s) => s.hear(recordings),
         }
     }
 
     async fn reusable(&self) -> bool {
         match self {
-            Self::Codex(s) => s.reusable().await,
+            Self::Plan(s) => s.reusable().await,
             Self::Key(s) => s.reusable().await,
         }
     }
 
     fn sharing(&self) -> Option<Sharing> {
         match self {
-            Self::Codex(s) => s.sharing(),
+            Self::Plan(s) => s.sharing(),
             Self::Key(s) => s.sharing(),
         }
     }
 
     async fn live_over(&mut self) {
         match self {
-            Self::Codex(s) => s.live_over().await,
+            Self::Plan(s) => s.live_over().await,
             Self::Key(s) => s.live_over().await,
         }
     }
 
     async fn interrupted(&mut self) {
         match self {
-            Self::Codex(s) => s.interrupted().await,
+            Self::Plan(s) => s.interrupted().await,
             Self::Key(s) => s.interrupted().await,
         }
     }
 
     fn after(&self, error: Option<&io::Error>) -> After {
         match self {
-            Self::Codex(s) => s.after(error),
+            Self::Plan(s) => s.after(error),
             Self::Key(s) => s.after(error),
         }
     }
 
     fn wind_down(&self) -> std::time::Duration {
         match self {
-            Self::Codex(s) => s.wind_down(),
+            Self::Plan(s) => s.wind_down(),
             Self::Key(s) => s.wind_down(),
         }
     }
 
     fn past(&mut self) -> Option<Past> {
         match self {
-            Self::Codex(s) => s.past(),
+            Self::Plan(s) => s.past(),
             Self::Key(s) => s.past(),
         }
     }
 
     fn resume(&mut self, past: Past) -> bool {
         match self {
-            Self::Codex(s) => s.resume(past),
+            Self::Plan(s) => s.resume(past),
             Self::Key(s) => s.resume(past),
         }
     }
 
     fn forgot(&mut self) -> bool {
         match self {
-            Self::Codex(s) => s.forgot(),
+            Self::Plan(s) => s.forgot(),
             Self::Key(s) => s.forgot(),
         }
     }
@@ -667,7 +675,7 @@ fn keyed_config(name: &str) -> Result<(&'static Provider, ProviderConsent), Stri
     Ok((provider, consent))
 }
 
-/// A new Codex thread starts with the effort its turns will ask for.
+/// A new plan conversation starts with the effort its turns will ask for.
 fn thinking() -> highdive_core::Thinking {
     highdive_core::request_settings().map_or_else(|_| Default::default(), |now| now.thinking)
 }
@@ -747,10 +755,9 @@ async fn start_keyed(
 
 pub async fn models() -> Result<Models, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
-    if engine == "codex" {
-        let consent = codex_allowed()?;
-        // Codex lists only models that can do what Highdive asks of them.
-        let ids = Codex::models(&consent).await.map_err(|e| e.to_string())?;
+    if let Some(consent) = highdive_core::plan_consent().map_err(|e| e.to_string())? {
+        // A plan lists only models that can do what Highdive asks of them.
+        let ids = consent.models().await.map_err(|e| e.to_string())?;
         return Ok(Models {
             ids,
             unknown: false,
@@ -767,35 +774,26 @@ pub async fn models() -> Result<Models, String> {
         .map_err(|e| e.to_string())
 }
 
-fn codex_allowed() -> Result<Consent, String> {
-    let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
-    if engine != "codex" {
-        return Err(NO_PROVIDER.into());
-    }
-    highdive_core::codex_consent()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| EngineError::NoConsent.to_string())
-}
-
 async fn start(
     link: Link,
     startup: oneshot::Sender<Sharing>,
     spend: io::Result<Spend>,
+    ahead: Option<Starting>,
 ) -> Result<Live, String> {
     let engine = highdive_core::engine_name().map_err(|e| e.to_string())?;
     let about = About::read()?;
-    if engine != "codex" {
+    let Some(consent) = highdive_core::plan_consent().map_err(|e| e.to_string())? else {
         return start_keyed(link, &engine, startup, spend, about).await;
-    }
-    let consent = codex_allowed()?;
-    // Plan turns are only counted, never refused: a damaged spend file must not keep Codex from starting.
+    };
+    // Plan turns are only counted, never refused: a damaged spend file must not keep the program from starting.
     let spend = spend
         .inspect_err(|e| highdive_core::note!("highdive: usage is not counted: {e}"))
         .ok();
+    // Another plan is another company: agreeing to one is not agreeing to the other.
     let sharing: Sharing =
-        Arc::new(|| highdive_core::codex_consent().is_ok_and(|current| current.is_some()));
+        Arc::new(move || highdive_core::engine_name().is_ok_and(|current| current == engine));
     let _ = startup.send(sharing.clone());
-    on_desktop(link, consent, sharing, spend, about).await
+    on_desktop(link, consent, sharing, spend, about, ahead).await
 }
 
 #[cfg(target_os = "linux")]
@@ -805,35 +803,34 @@ async fn on_desktop(
     sharing: Sharing,
     spend: Option<Spend>,
     about: About,
+    ahead: Option<Starting>,
 ) -> Result<Live, String> {
-    let specs = tool_specs_offering(about.memory.is_some());
+    let limit = picture_limit(&consent);
+    let brief = brief(&about);
     if backend()? == Backend::GnomeWayland {
         let shell = Shell::connect_ready().await.map_err(|e| e.to_string())?;
         // Each takes a good part of a second and neither needs the other; one that fails ends both.
-        let (desktop, codex) = tokio::try_join!(
+        let (desktop, plan) = tokio::try_join!(
             async {
                 let mut desktop = portal(&link, shell).await?;
+                desktop.limit = limit;
                 let health = desktop.health();
                 let ready = health.during(desktop.ready()).await;
                 ready.map(|()| desktop).map_err(|e| e.to_string())
             },
-            async {
-                Codex::spawn(&consent, &specs, &about.instructions, thinking())
-                    .await
-                    .map_err(|e| e.to_string())
-            },
+            plan(ahead, &consent, &brief),
         )?;
         desktop.check_available().map_err(|e| e.to_string())?;
         let health = desktop.health();
-        let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
-        return Ok(Live::Portal(One::Codex(Box::new(session)), health));
+        let session = PlanSession::new(plan, consent, link.tools(desktop), sharing, spend, about);
+        return Ok(Live::Portal(One::Plan(Box::new(session)), health));
     }
-    let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
-        .await
-        .map_err(|e| e.to_string())?;
-    let tools = link.tools(x11(&link)?);
-    let session = CodexSession::new(codex, consent, tools, sharing, spend, about);
-    Ok(Live::X11(One::Codex(Box::new(session))))
+    let plan = plan(ahead, &consent, &brief).await?;
+    let mut desktop = x11(&link)?;
+    desktop.limit = limit;
+    let tools = link.tools(desktop);
+    let session = PlanSession::new(plan, consent, tools, sharing, spend, about);
+    Ok(Live::X11(One::Plan(Box::new(session))))
 }
 
 #[cfg(windows)]
@@ -843,14 +840,14 @@ async fn on_desktop(
     sharing: Sharing,
     spend: Option<Spend>,
     about: About,
+    ahead: Option<Starting>,
 ) -> Result<Live, String> {
-    let desktop = crate::windows::desktop::connect(&link)?;
-    let specs = tool_specs_offering(about.memory.is_some());
-    let codex = Codex::spawn(&consent, &specs, &about.instructions, thinking())
-        .await
-        .map_err(|e| e.to_string())?;
-    let session = CodexSession::new(codex, consent, link.tools(desktop), sharing, spend, about);
-    Ok(One::Codex(Box::new(session)))
+    let mut desktop = crate::windows::desktop::connect(&link)?;
+    desktop.limit = picture_limit(&consent);
+    let brief = brief(&about);
+    let plan = plan(ahead, &consent, &brief).await?;
+    let session = PlanSession::new(plan, consent, link.tools(desktop), sharing, spend, about);
+    Ok(One::Plan(Box::new(session)))
 }
 
 /// The Escape window in effect now. An unreadable config keeps the stop on.
@@ -880,12 +877,70 @@ fn shared_spend_for_session(shared: &mut Option<Spend>) -> io::Result<Spend> {
     Ok(spend)
 }
 
+/// A plan's program being started for the request that is likely to follow.
+type Starting = tokio::task::JoinHandle<Result<Ahead, EngineError>>;
+
+/// Start it while the user is still typing or speaking. Nothing of theirs goes to a model with it, and
+/// a failure is left for the request to meet and report.
+fn start_ahead(slot: &mut Option<Starting>) {
+    if slot.is_none()
+        && let Ok(Some(consent)) = highdive_core::plan_consent()
+        && let Ok(about) = About::read()
+    {
+        *slot = Some(tokio::spawn(Ahead::start(consent, brief(&about))));
+    }
+}
+
+fn brief(about: &About) -> Brief {
+    Brief {
+        tools: tool_specs_offering(about.memory.is_some()),
+        instructions: about.instructions.clone(),
+        thinking: thinking(),
+    }
+}
+
+/// The largest picture the plan's model gets whole.
+pub(crate) fn picture_limit(consent: &Consent) -> Option<Limit> {
+    match consent {
+        Consent::Codex(_) => Some(Limit::GPT),
+        Consent::Claude(consent) => {
+            let model = consent.model.as_deref();
+            let limit = model.and_then(keyed::claude_limit).unwrap_or(keyed::CLAUDE);
+            // Claude Code itself shrinks what is larger.
+            let edge = limit.edge.min(2000);
+            Some(Limit {
+                edge,
+                short: edge,
+                ..limit
+            })
+        }
+    }
+}
+
+/// The session's conversation: on the program started ahead while it still serves, else on a new one.
+async fn plan(ahead: Option<Starting>, consent: &Consent, brief: &Brief) -> Result<Plan, String> {
+    let ahead = match ahead {
+        Some(task) => task.await.ok().and_then(Result::ok),
+        None => None,
+    };
+    Plan::open(ahead, consent, brief)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// For `highdive_core::run_with_bar`: requests run on the configured provider and the live desktop.
 pub fn live() -> impl FnOnce(highdive_core::task::Jobs) + Send {
     let mut shared_spend = None;
-    let work = worker_with_startup_sharing(move |link, startup| {
-        start(link, startup, shared_spend_for_session(&mut shared_spend))
-    });
+    let slot = Arc::new(std::sync::Mutex::new(None));
+    let ahead = slot.clone();
+    let work = worker_with_startup_sharing(
+        move |link, startup| {
+            let ahead = slot.lock().unwrap().take();
+            let spend = shared_spend_for_session(&mut shared_spend);
+            start(link, startup, spend, ahead)
+        },
+        move || start_ahead(&mut ahead.lock().unwrap()),
+    );
     move |jobs: highdive_core::task::Jobs| {
         #[cfg(target_os = "linux")]
         watch_escape(jobs.supervisor());
@@ -915,7 +970,7 @@ mod tests {
         spend::{Billing, Meter, Tokens},
         tools::ToolSpec,
     };
-    use highdive_core::{Approvals, ProviderConsent};
+    use highdive_core::{Approvals, ProviderConsent, engine::Program};
     use std::{
         collections::VecDeque,
         sync::{
@@ -924,6 +979,35 @@ mod tests {
         },
         time::Duration,
     };
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_thinking_level_begins_a_new_plan_conversation() {
+        const TEST: &str = "live::tests::a_new_thinking_level_begins_a_new_plan_conversation";
+        // The settings are the user's, so this gets a process with a home of its own.
+        if std::env::var_os("HIGHDIVE_TEST_THINKING").is_some() {
+            use highdive_core::Thinking::{High, Medium};
+            let consent = highdive_core::plan_consent().unwrap().unwrap();
+            assert!(plan_current(&consent, High));
+            assert!(!plan_current(&consent, Medium));
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("highdive")).unwrap();
+        let config = "engine = 'codex'\ncodex_consent = true\nthinking = 'high'\n";
+        std::fs::write(home.path().join("highdive/config.toml"), config).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST])
+            .env("HIGHDIVE_TEST_THINKING", "1")
+            .envs(
+                ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]
+                    .map(|var| (var, home.path())),
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -1045,19 +1129,23 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_thread_is_kept_only_after_a_turn_that_failed_cleanly() {
-        let failed = |why: &str| io::Error::other(EngineError::Failed(why.into()));
+    fn a_plan_conversation_is_kept_only_after_a_turn_that_failed_cleanly() {
+        let failed = |why: &str| io::Error::other(EngineError::Failed(Program::Codex, why.into()));
         assert_eq!(
-            codex_after(Some(&failed("stream disconnected"))),
+            plan_after(Some(&failed("stream disconnected"))),
             After::Keep
         );
         assert_eq!(
-            codex_after(Some(&failed("Context window exceeded"))),
+            plan_after(Some(&failed("Context window exceeded"))),
             After::Forget
         );
-        let broken = io::Error::other(EngineError::Protocol("closed".into()));
-        assert_eq!(codex_after(Some(&broken)), After::Forget);
-        assert_eq!(codex_after(None), After::Forget);
+        assert_eq!(
+            plan_after(Some(&failed("Prompt is too long"))),
+            After::Forget
+        );
+        let broken = io::Error::other(EngineError::Protocol(Program::Codex, "closed".into()));
+        assert_eq!(plan_after(Some(&broken)), After::Forget);
+        assert_eq!(plan_after(None), After::Forget);
     }
 
     #[tokio::test(flavor = "current_thread")]

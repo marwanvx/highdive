@@ -1,4 +1,4 @@
-//! The microphone's rate down to 16 kHz through a windowed-sinc low-pass, so that nothing above
+//! A microphone's or a voice's rate down to 16 kHz through a windowed-sinc low-pass, so that nothing above
 //! 8 kHz folds into the speech band. Everything is built before the stream starts: `push` runs on
 //! the audio thread and allocates nothing.
 use std::f64::consts::PI;
@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn speech_passes_flat_and_nothing_above_it_folds_in() {
-        for rate in [44100, 48000, 96000] {
+        for rate in [24000, 44100, 48000, 96000] {
             for hz in [1000., 2000., 3000., 4000., 5000., 6000., 6500., 7000.] {
                 let db = gain(rate, hz);
                 assert!(db.abs() < 1., "{rate} Hz: {hz} Hz at {db:.2} dB");

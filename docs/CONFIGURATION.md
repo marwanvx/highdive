@@ -14,8 +14,8 @@ Most settings are in the Settings window (the gear on the bar, or `./run setting
 | `model` | `""` | Model ID. Empty uses the provider's default, if it has one. A [live model](#voice) written here is moved to `live_model`. |
 | `base_url` | `""` | Your own server, or your Databricks workspace. Must be `https`, or `http` on this computer (`localhost`, `127.0.0.1`, `[::1]`). |
 | `saved_models`, `saved_addresses` | unset | The `model` and `base_url` of the providers not chosen now. Settings swaps them when you switch; if you edit `engine` by hand, set `model` too. |
-| `codex_path` | unset | Path to `codex`. Unset searches `PATH`, `~/.local/bin`, nvm, `/usr/local/bin`, then the copy inside the ChatGPT app (on Windows, the folders of npm, Codex's installer and the Codex app instead). |
-| `thinking` | `"low"` | `low`, `medium` or `high`: how long the model thinks before each step. Settings shows it for models that let it be chosen. The older `speed` still loads: `faster` is `low`, `smarter` is `high`. |
+| `codex_path` | unset | Path to `codex`. Unset searches `PATH`, the usual install folders and the copy inside the ChatGPT app. |
+| `thinking` | `"low"` | `low`, `medium` or `high`: how long the model thinks before each step. Settings shows it for models that let it be chosen. |
 | `daily_spend_cap_cents` | `-1` | Daily limit for API use, in US cents, per UTC day. `-1` is no limit; `0` allows no paid request. |
 
 What a daily limit covers:
@@ -23,15 +23,16 @@ What a daily limit covers:
 - It counts from when you turn it on.
 - It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
 - Most providers are counted with the prices from [models.dev](https://models.dev) that came with your version of Highdive. A model that is not listed is counted at that provider's highest listed rate.
-- OpenRouter, Vercel AI Gateway, OpenCode Go, Ollama Cloud, Poe and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Servers on this computer are not capped.
-- Codex runs on your ChatGPT plan; its turns are counted but not capped.
-- Deepgram bills speech separately.
+- OpenRouter, Vercel AI Gateway, OpenCode Go, Ollama Cloud, Poe and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Set a limit with that company too. Servers on this computer are not capped.
+- With the ChatGPT or Claude plan the limit stops nothing; your plan's own limits apply.
+- The limit does not cover Deepgram, which charges for speech itself.
 
 ### Providers
 
 | `engine` | Default model | Key variable | Protocol and address |
 |---|---|---|---|
 | `codex` | Codex's own | none | The `codex` program, on your ChatGPT plan |
+| `claude-code` | Claude Code's own | none | The `claude` program, on your Claude plan, found on `PATH` or in the usual install folders |
 | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` | OpenAI Responses |
 | `anthropic` | `claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `gemini` | `gemini-helium` | `GEMINI_API_KEY` | Gemini |
@@ -49,8 +50,8 @@ More than 200 other services from [models.dev](https://models.dev) are under **M
 
 - The model must accept pictures and use tools. The model list leaves out those a provider says cannot, says how many and why, and says when a provider does not tell. You can type the id of one that is not listed.
 - "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
-- A key saved in Settings goes only to the provider it was saved for, and a key for your own server only to that server (scheme, host and port). A key in a variable is not tied to an address: it goes to whatever `base_url` says.
-- Google Cloud takes an [API key of its Gemini platform](https://docs.cloud.google.com/gemini/platform/models/start/express-mode), and Google chooses the region. It does not list its models to a key, so Highdive offers the ones on its own list. It has not been tried with a real account.
+- A key saved in Settings goes only to the provider it was saved for, and a key for your own server only to that server (scheme, host and port). A key you put in an environment variable is not tied to an address: it goes to whatever `base_url` says, so check that address.
+- Google Cloud takes an [API key of its Gemini platform](https://docs.cloud.google.com/gemini/platform/models/start/express-mode), and Google chooses the region. Highdive offers its own list of models, because Google does not list them to a key. It has not been tried with a real account.
 - For Databricks, paste your workspace's address and a [personal access token](https://docs.databricks.com/aws/en/dev-tools/auth/pat). Choose a Claude or Gemini model: Databricks lets its [newer GPT models](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models) use tools only through another API, which Highdive does not speak to it. It has not been tried with a real workspace.
 - [OpenCode describes Go](https://opencode.ai/v2/docs/console/go/) as made for coding agents and monitors its use. Check that your use is allowed before choosing it.
 
@@ -58,12 +59,13 @@ More than 200 other services from [models.dev](https://models.dev) are under **M
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `approvals` | `"dangerous"` | `dangerous` asks before risky actions; `never` sends them at once and shows them. See [Safety](SAFETY.md). |
+| `approvals` | `"dangerous"` | `dangerous` asks before risky actions; `never` does them without asking you and only shows them. See [Safety](SAFETY.md). |
 | `custom_instructions` | `""` | Your own words on how to work and answer, sent with every conversation. At most 4000 characters. |
 | `memory` | `false` | Keep facts you approve and send them with every conversation. See [Using](USING.md#memory). |
 | `show_guide` | `false` | Show the setup guide when Highdive starts. `true` only in the file a new install creates, until you finish or skip the guide. |
 | `update_automatically` | `true` | Look for a new release once a day and download it. You choose when to install it. A copy built from source never updates itself. |
 | `pointer_speed` | `"instant"` | How long the pointer takes to travel to each click at most: `instant`, `fast` (0.2 s), `normal` (0.6 s) or `slow` (1.5 s). A short way takes less. The mouse pointer travels with Highdive's arrow, so each click waits that long; with `instant` it goes straight to its target. |
+| `save_chats` | `true` | Save what was asked, said and done to files in the state folder. See [Privacy](PRIVACY.md#saved-chats). |
 | `debug_log` | `false` | Write what happened, without any content, to a file in the state folder. See [Privacy](PRIVACY.md#debug-log). |
 | `double_escape_ms` | `600` | Two Escape presses this close together stop the task. `0` turns it off; at most `5000`. |
 | `type_hotkey` | `"Ctrl+Alt+Return"` | Opens the text box while Highdive runs. On Linux it needs the desktop's GlobalShortcuts portal. `highdive type` works from any desktop shortcut. |
@@ -72,11 +74,11 @@ More than 200 other services from [models.dev](https://models.dev) are under **M
 
 | Key | Default | Values and effect |
 |---|---|---|
-| `voice_model` | `""` | `""` (off), `gguf` (the model in `gguf_model`), `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). `tiny`, `small` and `medium` still load, but the engine they named is gone: the microphone does not start until you choose a model again. |
+| `voice_model` | `""` | `""` (off), `gguf` (the model in `gguf_model`), `whisper`, `deepgram-flux` or `astra` (your recording goes to the AI model that does the task, which has to take audio: see [privacy](PRIVACY.md#speaking-to-the-ai-model-directly)). |
 | `voice_language` | `""` | Language for recognition, spoken commands and replies. Empty follows the system. Codes are in [Compatibility](COMPATIBILITY.md) and `setup voice languages`. |
 | `whisper_model` | `"base"` | `tiny`, `base`, `small`, `medium`, `large-v3-turbo`, or the absolute path of your own ggml file. |
 | `gguf_model` | `""` | Absolute path of the `.gguf` speech model that `voice_model = "gguf"` runs. |
-| `voice_activation` | `"hands-free"` | No effect. `hands-free` or `push-to-talk` are accepted so that older files load. |
+| `voice_activation` | `"hands-free"` | No effect. `hands-free` and `push-to-talk` are accepted so that older files load. |
 | `talk_hotkey` | `"Super+Alt+Space"` | Hold to talk; always available beside the microphone button. |
 | `spoken_replies` | `true` | Speak replies when a voice is installed. With a live model: play its own voice, which needs no installed one. |
 
@@ -85,7 +87,7 @@ Live models:
 | Key | Default | Meaning |
 |---|---|---|
 | `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2` or `gemini-live-duplex-1`. Settings sets it when you pick a live model under **Model**. While it is set, its maker is the provider, whatever `engine` says: it uses the key saved for Gemini or OpenAI, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
-| `live_screen` | `false` | `true` shows a model that can see the focused window while talking. Picking a live model in Settings sets it to `true`; the switch there changes it. For GPT-Live, Highdive downloads Cisco's [video library](USING.md#live-models) by itself. |
+| `live_screen` | `false` | `true` lets the live model see the window in front while you talk. Picking a live model in Settings sets it to `true`; the switch there changes it. For GPT-Live, Highdive downloads Cisco's [video library](USING.md#live-models) by itself. |
 
 `highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.
 
@@ -114,11 +116,11 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `listen` | Run the voice client in the terminal. It uses the microphone. |
 | `doctor` | Read-only health check. Opens no permission dialog. |
 | `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
-| `setup codex` | Open Codex's own sign-in in the browser. |
-| `setup extension` | Turn on the GNOME extension. If GNOME loads it only at a login, its log out dialog opens, and `~/.config/autostart/io.github.marwanvx.highdive.desktop` opens Highdive after that login; Highdive removes the file when it starts. |
+| `setup codex`, `setup claude` | Open the own sign-in of Codex or Claude Code in the browser. |
+| `setup extension` | Turn on the GNOME extension. If GNOME loads it only at a login, its log out dialog opens, and Highdive opens once after that login. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
 | `setup controls [on\|off]` | Turn the desktop's accessibility support on or off, so that apps list their buttons and share their text. Without a word: print which it is. |
-| `forget-keys` | Windows only: delete every saved key. The uninstaller uses it. |
+| `forget-keys` | Windows only: delete every saved key. The uninstaller asks first, then uses it if you choose to remove your settings and keys. |
 | `setup voice` | Try the chosen local speech model on a bundled clip. |
 | `setup voice try <whisper\|gguf> <model>` | Try this model without choosing it: `<model>` is a path, or a Whisper size. |
 | `setup voice found [--json]` | List the speech models already on this computer. |
@@ -152,14 +154,15 @@ The usual `XDG_*` directories and the locale variables (`LC_ALL`, `LC_MESSAGES`,
 | Where | Contents |
 |---|---|
 | `~/.config/highdive/config.toml` | Settings. |
-| `~/.local/state/highdive/remote-desktop.token` | Saved GNOME screen and input grant. |
+| `~/.local/state/highdive/remote-desktop.token` | Your permission for Highdive to see and control the screen on GNOME. |
 | `~/.local/state/highdive/debug-*.jsonl` | The [debug log](PRIVACY.md#debug-log), while it is on. |
+| `~/.local/state/highdive/chats/` | [Saved chats](PRIVACY.md#saved-chats), not encrypted, at most 50 MB. |
 | `~/.local/state/highdive/spend.json` | Today's spend. If it is damaged, paid requests are refused. |
 | `~/.local/state/highdive/memory.json` | Saved memories, not encrypted. If it is damaged it is reported and left alone: nothing is sent or saved until you repair it or delete all. |
-| `~/.cache/highdive/` | Speech models, reply voices and GPT-Live's video library. |
+| `~/.cache/highdive/` | Speech models, reply voices, GPT-Live's video library and a downloaded update. |
 | `~/.local/share/highdive/` | transcribe.cpp and the Whisper program. |
 | `$XDG_RUNTIME_DIR/highdive/control.sock` | Control socket, open to your user only. |
-| System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If your login does not unlock that keyring, your desktop asks for its password when Highdive first needs a key. |
+| System keyring (Secret Service) | API keys and the Deepgram key, under `application=highdive`. If that keyring is still locked after you log in, your desktop's own window asks for its password when Highdive needs a key; Highdive never sees it. |
 
 The paths under `~` follow `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`.
 
@@ -168,7 +171,7 @@ On Windows:
 | Where | Contents |
 |---|---|
 | `%APPDATA%\highdive\config.toml` | Settings. |
-| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, the bar's log, the debug log, and downloaded speech files. |
+| `%LOCALAPPDATA%\highdive\` | Today's spend, saved memories, saved chats (in `chats\`), the bar's log, the debug log, and downloaded speech files. |
 | Credential Manager, names starting `highdive/` | API keys and the Deepgram key. |
 
-The control channel there is a named pipe. [Privacy](PRIVACY.md) says what leaves your computer.
+[Privacy](PRIVACY.md) says what leaves your computer.

@@ -335,6 +335,7 @@ fn element(role: &'static str) -> Element {
             height: 10,
         },
         handle: Some(Handle::new(APP, "/o")),
+        borrowed: false,
     }
 }
 
@@ -551,6 +552,20 @@ async fn a_covered_or_disabled_element_is_left_to_the_pointer() {
     let f = field(Toolkit::Works);
     f.lock().unwrap().sibling = true;
     assert!(values(&f).await.operability(&element("textbox")).await.edit);
+}
+
+#[tokio::test]
+async fn an_item_of_an_open_menu_is_pressed_whatever_the_windows_hit_test_says() {
+    for (sibling, around, pressed) in [(false, ON, true), (true, ON, false), (false, 0, false)] {
+        let item = state(35, ON, &["Component", "Action"], Toolkit::Works);
+        {
+            let mut s = item.lock().unwrap();
+            (s.hit, s.sibling, s.top) = ("/i1", sibling, 40);
+            s.around = Some((33, SHOWING_AND_VISIBLE | around));
+        }
+        let how = values(&item).await.operability(&element("menuitem")).await;
+        assert_eq!(how.activate, pressed, "{sibling} {around}");
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,12 @@
 //! Tool calls with no model of ours, for a live model: the same checks, approvals, focus guard and
 //! Stop as a call of the chosen provider's, on its session's desktop.
-use crate::{agent::Outcome, desktop::Desktop, run::Tools, stream::Batch, tools::GROUP};
+use crate::{
+    agent::Outcome,
+    desktop::Desktop,
+    run::{Pace, Tools},
+    stream::Batch,
+    tools::GROUP,
+};
 use highdive_core::task::ToolCall;
 use serde_json::Value;
 use std::io;
@@ -25,7 +31,9 @@ pub(crate) async fn run<D: Desktop>(tools: &mut Tools<D>, call: ToolCall) -> io:
     tools.desktop_ready().await?;
     let steps = name == GROUP;
     // The model hears the result when the last input is sent; what that paints is seen later.
-    tools.unwaited = steps;
+    if steps {
+        tools.pace = Pace::Unwatched;
+    }
     tools.live = name != "script";
     // Input is aimed at what is on screen now. Keys and controls aim at no point, so they need
     // only the window: a screenshot would cost them the latency and prove nothing more.
@@ -86,5 +94,7 @@ pub(crate) async fn view<D: Desktop>(tools: &mut Tools<D>) -> io::Result<()> {
     tools.begin_call();
     tools.desktop_ready().await?;
     tools.name_apps().await;
-    tools.frame().await.map(drop).map_err(io::Error::other)
+    tools.frame().await.map_err(io::Error::other)?;
+    tools.name_view_controls();
+    Ok(())
 }

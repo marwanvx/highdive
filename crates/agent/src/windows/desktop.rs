@@ -136,6 +136,11 @@ impl WindowsDesktop {
 
     fn cue(&mut self, cue: Cue) {
         self.pointer.cue(cue);
+        match cue {
+            Cue::Point { .. } => self.injector.arrow(true),
+            Cue::Hide { .. } => {}
+            Cue::Gone => self.injector.arrow(false),
+        }
         self.link.event(TaskEvent::Pointer { cue });
     }
 
@@ -192,7 +197,7 @@ impl WindowsDesktop {
         let mut tries = 3;
         let (model, scene): (ModelFrame, Scene) = loop {
             let front = self.front()?;
-            let marks = marks.clone();
+            let (marks, limit) = (marks.clone(), self.limit);
             let trail = self.pointer.masks().to_vec();
             // The fields are looked for while the picture is taken, and waited for after it.
             let (found, searched) = mpsc::sync_channel(1);
@@ -215,6 +220,7 @@ impl WindowsDesktop {
                         scene.passwords.extend(found.iter());
                     }
                     scene.marks.clone_from(&marks);
+                    scene.limit = limit;
                     if local {
                         scene.overlays.extend(&trail);
                     }
@@ -459,7 +465,7 @@ impl Desktop for WindowsDesktop {
         }
         // On the whole screen, as from the taskbar, the point can be on another program's window.
         let under = at
-            .and_then(|(x, y)| self.win32.window_at(x as i32, y as i32))
+            .and_then(|(x, y)| self.win32.window_at(x.round() as i32, y.round() as i32))
             .filter(|&under| self.win32.owner(under) != self.win32.owner(id));
         ctx.element = self.values.target(under.unwrap_or(id), at).await;
         if self.context(at).await.window.map(|w| w.id) != Some(id) {

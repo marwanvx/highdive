@@ -12,8 +12,8 @@ Column {
     visible: ["ai", "providers", "model"].includes(controller.view)
     spacing: 22
 
-    // The table starts with the four most people have; the others wait behind "More providers".
-    readonly property int common: 4
+    // The table starts with the five most people have; the others wait behind "More providers".
+    readonly property int common: 5
     property bool allShown: false
     readonly property var cfg: controller.config
     readonly property var levels: controller.thinkingLevels
@@ -28,21 +28,24 @@ Column {
         && (!keySaved || controller.modelState === "error")
     readonly property bool connected: controller.chosen
         && (!usesKey || keySaved || controller.environmentKeyInBar || (!controller.needsKey && cfg.base_url !== ""))
-    // Codex says it works only by listing its models, and takes no other.
+    // The user's own program that answers on their plan: "Codex", "Claude Code" or none.
+    readonly property string program: controller.provider.program || ""
+    readonly property string programAccount: program === "Codex" ? "ChatGPT" : qsTr("your Claude plan")
+    // It says it works only by listing its models, and takes no other.
     readonly property bool listShown: connected && (free || controller.modelState === "ready")
-    readonly property bool codexMissing: (controller.modelsProblem || "").indexOf("codex not found") >= 0
-    readonly property bool codexSignedOut: (controller.modelsProblem || "").indexOf("sign in to Codex") >= 0
-    // `highdive setup codex`: Codex's own sign-in, which the user finishes in the browser.
+    readonly property bool programMissing: program !== "" && (controller.modelsProblem || "").indexOf("not found; install") >= 0
+    readonly property bool programSignedOut: program !== "" && (controller.modelsProblem || "").indexOf("sign in to " + program) >= 0
+    // `highdive setup codex` or `claude`: the program's own sign-in, which the user finishes in the browser.
     property bool signingIn: false
     property string signInProblem: ""
     function signIn() {
-        if (signingIn) { codexLogin.cancelDownload("codex"); return }
+        if (signingIn) { programLogin.cancelDownload("login"); return }
         signingIn = true
         signInProblem = ""
-        codexLogin.download("codex", JSON.stringify(["codex"]))
+        programLogin.download("login", JSON.stringify([program === "Codex" ? "codex" : "claude"]))
     }
     Preferences {
-        id: codexLogin
+        id: programLogin
         onDownloadFinished: function(id, why) {
             root.signingIn = false
             root.signInProblem = why
@@ -51,8 +54,8 @@ Column {
     }
     readonly property string modelsErrorTitle: {
         const why = (controller.modelsProblem || "").toLowerCase()
-        if (codexMissing) return qsTr("Codex is not on this computer")
-        if (codexSignedOut) return qsTr("Codex is not signed in")
+        if (programMissing) return qsTr("%1 is not on this computer").arg(program)
+        if (programSignedOut) return qsTr("%1 is not signed in").arg(program)
         if (why.indexOf("base_url") >= 0 || why.indexOf("https://") >= 0 || why.indexOf("endpoint") >= 0)
             return qsTr("Endpoint address is not valid")
         if (why.indexOf("401") >= 0 || why.indexOf("403") >= 0 || why.indexOf("unauthor") >= 0
@@ -63,7 +66,7 @@ Column {
             return qsTr("The provider rate-limited the request")
         return qsTr("Could not load models")
     }
-    readonly property bool free: cfg.engine !== "codex"
+    readonly property bool free: program === ""
     readonly property bool loading: connected && controller.modelsLoading
     // "" is the provider's own choice.
     readonly property var entries: (controller.needsModel ? [] : [{ id: "", label: qsTr("Recommended"), detail: controller.provider.model || qsTr("the provider chooses") }])
@@ -233,21 +236,21 @@ Column {
         width: parent.width
         tone: "danger"
         title: root.modelsErrorTitle
-        text: root.codexMissing ? qsTr("Install it and sign in once with ChatGPT.")
-            : root.codexSignedOut ? root.signingIn ? qsTr("Finish signing in in your browser.")
-                : root.signInProblem !== "" ? root.signInProblem : qsTr("Sign in once with ChatGPT, in your browser.")
+        text: root.programMissing ? qsTr("Install it and sign in once with %1.").arg(root.programAccount)
+            : root.programSignedOut ? root.signingIn ? qsTr("Finish signing in in your browser.")
+                : root.signInProblem !== "" ? root.signInProblem : qsTr("Sign in once with %1, in your browser.").arg(root.programAccount)
             : root.controller.modelsProblem
 
         SettingsButton {
-            visible: root.codexMissing
-            label: qsTr("Get Codex")
+            visible: root.programMissing
+            label: qsTr("Get %1").arg(root.program)
             kind: "primary"
             onClicked: if (!root.controller.openAsUser(root.controller.provider.key_page))
                 Qt.openUrlExternally(root.controller.provider.key_page)
         }
 
         SettingsButton {
-            visible: root.codexSignedOut
+            visible: root.programSignedOut
             label: root.signingIn ? qsTr("Cancel") : qsTr("Sign in")
             kind: root.signingIn ? "secondary" : "primary"
             onClicked: root.signIn()
@@ -321,7 +324,8 @@ Column {
                 width: Math.min(implicitWidth, thinking.width - 32)
                 label: qsTr("Thinking")
                 // As the request does: the next level up, or the highest.
-                value: root.levels.includes(root.cfg.thinking) ? root.cfg.thinking : root.levels[root.levels.length - 1] ?? ""
+                readonly property var order: ["low", "medium", "high"]
+                value: root.levels.find(id => order.indexOf(id) >= order.indexOf(root.cfg.thinking)) ?? root.levels[root.levels.length - 1] ?? ""
                 options: root.levels.map(id => ({ id: id, label: ({ low: qsTr("Low"), medium: qsTr("Medium"), high: qsTr("High") })[id] }))
                 onPicked: id => root.controller.apply({ thinking: id })
             }
@@ -340,7 +344,7 @@ Column {
                 - other.height - root.spacing)
             label: qsTr("Available models")
             searchLabel: root.free ? qsTr("Search, or type a model ID") : qsTr("Search")
-            // Codex takes only what it listed.
+            // A plan's program takes only what it listed.
             free: root.free
             searching: root.controller.models.length > 6 || root.controller.modelState !== "ready"
             options: root.entries
@@ -394,7 +398,7 @@ Column {
         x: 16
         width: parent.width - 32
         text: qsTr("Your requests, screenshots and what Highdive reads for you go to %1. None of it is kept on this computer’s disk.")
-            .arg(root.cfg.engine === "codex" ? "OpenAI" : root.providerTitle)
+            .arg(root.program === "Codex" ? "OpenAI" : root.program !== "" ? "Anthropic" : root.providerTitle)
         color: "#7d8593"
         font.pixelSize: 12
         lineHeight: 1.2

@@ -104,8 +104,8 @@ pub fn fit(shapes: &mut [Shape], (ax, ay, aw, ah): (i32, i32, i32, i32)) -> Resu
     }
     let (right, bottom) = (ax.saturating_add(aw), ay.saturating_add(ah));
     let (px, py) = (
-        |v: &mut i32| *v = (*v).clamp(ax, right),
-        |v: &mut i32| *v = (*v).clamp(ay, bottom),
+        |v: &mut i32| *v = (*v).clamp(ax, right - 1),
+        |v: &mut i32| *v = (*v).clamp(ay, bottom - 1),
     );
     for shape in shapes {
         match shape {
@@ -233,11 +233,12 @@ mod tests {
                 Shape::Arrow {
                     x: 0,
                     y: 10,
-                    tx: 1920,
+                    // Its last pixel: one further is no screen, or the next one.
+                    tx: 1919,
                     ty: 1070
                 },
                 Shape::Text {
-                    x: 1920,
+                    x: 1919,
                     y: 0,
                     text: "Click".into()
                 },

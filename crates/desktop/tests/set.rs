@@ -158,6 +158,7 @@ impl App {
                 height: 1,
             },
             handle: Some(Handle::new(app.clone(), path.clone())),
+            borrowed: false,
         }
     }
 

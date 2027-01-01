@@ -8,7 +8,7 @@ The daemon is the one place where requests, answers and stop signals meet. The C
 
 On Windows the channel is a named pipe whose descriptor lets in only the current user, never from another computer. Claiming its name keeps a second daemon out, and a client sends nothing until it has checked that its own user owns the pipe. The protocol is the same ([linux/ipc.rs](../../crates/core/src/linux/ipc.rs), [windows/ipc.rs](../../crates/core/src/windows/ipc.rs)).
 
-Messages are one JSON object per line. A request or correction holds at most 8000 characters (`MAX_REQUEST_CHARS`), and the first line of a message from a client, long enough for that in any script, arrives within 30 s; past 32 unread corrections the next one waits as a request. Every other line, and each one the daemon sends, fits in 4096 bytes; only the timing reply may be larger (256 KiB). An unknown command gets `{"error":"invalid request"}`.
+Messages are one JSON object per line. A request or correction holds at most 8000 characters (`MAX_REQUEST_CHARS`).
 
 | `command` | Fields | Reply |
 |---|---|---|
@@ -25,6 +25,7 @@ Messages are one JSON object per line. A request or correction holds at most 800
 | `context` | | The open prompt and stop count, to tag an utterance |
 | `timing`, `record` | `timeline` for `record` | [Request timing](../DEVELOPMENT.md) |
 | `capture` | | Capture stage counts and times, for `doctor` |
+| `tool`, `view`, `live` | | A live model's tool call, picture of the screen and handed-over task ([door.rs](../../crates/core/src/control/door.rs)); none of them answers an approval |
 
 ## Tasks
 
@@ -73,7 +74,7 @@ A task also stops when its client disconnects or the provider changes.
 
 A stop covers the requests already queued: each records the stop count when queued and does not start if it has moved. A stop with nothing running does not carry over to the next request; after a paused task, which has already ended, it takes that task off the bar. A hang-up leaves the count alone, so queued requests survive it.
 
-Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, Codex gets `turn/interrupt`, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop (150 ms with Codex, which has to confirm the interrupt) is dropped and its session rebuilt ([what is kept](agent.md#the-conversation)). The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
+Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting approval answers no, a plan's program gets an interrupt, and every tool call checks the supervisor before its executor, so late calls are refused. A task that has not ended 50 ms after the stop (150 ms with a plan, whose program has to confirm the interrupt) is dropped and its session rebuilt ([what is kept](agent.md#the-conversation)). The latency budget is `STOP_MS` in [budgets.rs](../../crates/bench/src/budgets.rs). Stop does not undo effects already sent.
 
 ## Bar events
 
@@ -89,23 +90,33 @@ Inside the worker ([serve.rs](../../crates/agent/src/serve.rs)), a waiting appro
 | `status` | `state` is `working`, `model`, `capturing`, `checking`, `recovering`, `queued`, `unqueued`, `steer`, `question`, `paused`, `stopped`, `done`, `partial` or `failed`; `answer` carries the agent's words while its task goes on; `waiting` says what only the user can do before it goes on, and with an empty text that the wait is over |
 | `approval` | The open prompt; id 0 closes it |
 | `annotate` | Shapes for the overlay |
+| `words` | From the listener only: what the user or a live model said, for the [saved chat](#saved-chats). Never passed on to subscribers. |
 | `open` | Show Settings or the text box |
 
 The listener may send only `heard`, `speecherror`, `retry`, `talktimedout`, `push`, `partial` and `level`. A result reported by `heard` is a local outcome, not proof that a model task met its goal.
 
+## Saved chats
+
+[chats.rs](../../crates/core/src/chats.rs) writes [what was asked, said and done](../PRIVACY.md#saved-chats) on a thread of its own, so no task waits for the disk; a full queue or a failed write loses lines. It is on only in the `highdive` program. Nothing reads the files back.
+
+- The worker writes requests, questions and ends ([serve.rs](../../crates/agent/src/serve.rs)), the model's text, and each call and result ([run/chat.rs](../../crates/agent/src/run/chat.rs)), the steps of each `do`, and what the model was then sent: the size of the picture, whether it was new, and the words added with it. The supervisor writes corrections.
+- A live model's words come from the listener as `words` events, in pieces, and the daemon joins them.
+- Typed text is kept only when the accessibility layer reported the field of every input of the call just before it was sent, and none was a password field. A Tab hides it, and after a line break the field with the keyboard is checked too.
+- A new file starts with a new conversation of the worker, after two quiet hours, and at 5 MB.
+
 ## The bar and Settings
 
-The bar ([Bar.qml](../../crates/ui/Bar.qml) holds the state, [Pill.qml](../../crates/ui/Pill.qml) draws it) is an override-redirect window that stays on top and never takes focus. It runs on X11 or XWayland even under Wayland, because GNOME lets a native Wayland window take focus. Only the text box ([BarInput.qml](../../crates/ui/BarInput.qml)) takes the keyboard. The bar ignores clicks on a new approval for 400 ms, so a click already on its way cannot allow it.
+The bar ([Bar.qml](../../crates/ui/Bar.qml) holds the state, [Pill.qml](../../crates/ui/Pill.qml) draws the pill and [Drop.qml](../../crates/ui/Drop.qml) the character) is an override-redirect window that stays on top and never takes focus. It runs on X11 or XWayland even under Wayland, because GNOME lets a native Wayland window take focus. Only the text box ([BarInput.qml](../../crates/ui/BarInput.qml)) takes the keyboard. It is never resized while it closes: GNOME would not draw it again for as long as the bar runs ([mutter issue 5080](https://gitlab.gnome.org/GNOME/mutter/-/issues/5080)). The bar ignores clicks on a new approval for 400 ms, so a click already on its way cannot allow it.
 
-Replies ([Reply.qml](../../crates/ui/Reply.qml)) have a window of their own, just larger than the words. Each window's title starts with "Highdive", which is how X11 frames mask it; on GNOME anything above the app is masked. The bar's window never changes size, and moves only when the user drags it or it would leave the screen: under XWayland a window and its new picture arrive separately, so a moved one shows its old picture in the wrong place for a frame. What it uses at the moment is its X input shape (`settle` in [status.rs](../../crates/ui/src/status.rs)): only that takes clicks and only that is masked (`own_windows` in [x11.rs](../../crates/desktop/src/linux/x11.rs); on GNOME, where the Shell knows only the whole window, the same shape is read from XWayland). GNOME cuts that shape to the window size it knows at that moment, so the bar announces it again after a resize; Xvfb does not show this, so try hover and clicks in a private GNOME session after changing it. It changes once per change of the bar, because each change discards a frame being taken. Without a compositor the rest of the window is cut off, because it would show black.
+Replies ([Reply.qml](../../crates/ui/Reply.qml)) have a window of their own, just larger than the words. Each window's title starts with "Highdive", which is how X11 frames mask it; on GNOME anything above the app is masked. The bar's window never changes size, and moves only when the user drags it or it would leave the screen: under XWayland a window and its new picture arrive separately, so a moved one shows its old picture in the wrong place for a frame. What it uses at the moment is its X input shape, one rectangle for the drop and one for the pill (`settle` in [status.rs](../../crates/ui/src/status.rs)): only that takes clicks and only that is masked (`own_windows` in [x11.rs](../../crates/desktop/src/linux/x11.rs); on GNOME, where the Shell knows only the whole window, the same shape is read from XWayland). GNOME cuts that shape to the window size it knows at that moment, so the bar announces it again after a resize; Xvfb does not show this, so try hover and clicks in a private GNOME session after changing it. It changes once per change of the bar, because each change discards a frame being taken. Without a compositor the rest of the window is cut off, because it would show black.
 
 On Windows the same QML gets a small native part ([ui/src/windows](../../crates/ui/src/windows/mod.rs)): the windows never take focus (except the text box), and the keyboard goes back to the window that had it. Windows can leave a topmost window under ordinary ones, so every two seconds the bar looks and puts ours back on top. **Quit Highdive** in Settings ends the bar and with it the daemon.
 
 Every way of closing the bar asks the daemon to stop the task as the bar ends ([main.rs](../../crates/ui/src/main.rs)). The tray icon ([Tray.qml](../../crates/ui/Tray.qml)) is Qt's own, loaded by the bar; without a tray, or without its QML module, the bar runs without it.
 
-The light is drawn by small shaders in `crates/ui/shaders` (run `bake.sh` there after editing). Nothing is drawn while the bar is idle, and long work draws 30 frames a second. Without a graphics card or with high contrast the same bar is drawn plainly. So it is when frames stay too slow for two seconds; then it draws at 30 a second at most, and a later task tries the light again, after 30 seconds at first and then each time twice as long, up to 10 minutes.
+The drop is painted by hand on a canvas, the same with and without a graphics card, so the bar needs no shader. It moves 30 times a second (20 without a graphics card) while Highdive listens, thinks, acts or speaks, and otherwise only blinks; nothing runs while the window is hidden, and with reduced motion only its face changes. Its reactions to being carried, shaken or poked are decoration: a new state shows over them at once.
 
-The words of a message or of speech never widen the bar, and the pointer's buttons take room only while it is there. While a task runs, the bar keeps the room its recent step names needed, so that it does not move with each one, and lets the rest go at most every eight seconds. An `answer` status is shown like a reply while the task goes on and stays through its next steps. A `waiting` status shows **Waiting for you** and its text until an empty `waiting` or another state.
+The pill is as wide as its words and slides to a new width inside the unchanged window. The input shape takes the old and the new shape at once and gives the unused part back half a second later (eight seconds while a task runs), so that a change costs one change of the shape, not one per frame. While Highdive shows playful words, it keeps the room of the longest. While the pointer is on the bar, the right end of the words stays put, so Stop does not move from under it. An `answer` status is shown like a reply while the task goes on and stays through its next steps. A `waiting` status shows **Waiting for you** and its text until an empty `waiting` or another state.
 
 While a speech model is chosen, the bar runs `highdive listen --bar` on a pipe it holds, so the listener dies with the bar even after a crash. The listener binds the talk shortcut and opens the microphone only while the shortcut is held or the microphone button is on. The type shortcut is held by a second helper, `highdive type-key`, as long as the bar runs. `highdive type` works from any desktop shortcut.
 

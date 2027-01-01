@@ -602,6 +602,21 @@ fn split(inputs: Vec<Input>, tail: turn::Tail) -> usize {
 }
 
 #[test]
+fn the_frames_that_open_a_turn_count_as_speech() {
+    let taken = std::cell::Cell::new(0);
+    let inputs = speech().into_iter().inspect(|_| taken.set(taken.get() + 1));
+    let mut voiced = Vec::new();
+    produce(inputs.map(Ok), None, open(), None, |packet| {
+        voiced.extend(packet.voiced.then(|| taken.get()));
+        Ok(())
+    })
+    .unwrap();
+    // All sent at once, when the last of them opened the turn.
+    let opening = voiced.iter().filter(|at| **at == voiced[0]).count();
+    assert_eq!(opening, ATTACK_FRAMES);
+}
+
+#[test]
 fn thinking_pauses_do_not_split_a_sentence() {
     use turn::Tail;
     for (ms, tail, turns) in [

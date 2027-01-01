@@ -1,11 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// The bar's body: black glass, one line of words, and light that says what Highdive is doing. A drop with
-// Stop leaves it while something runs, and it grows downward for a question. It only draws; Bar.qml owns the
-// state. Its window never moves or changes size: a moved window shows its old picture in the new place for a
-// frame or two. Only `room`, the part that takes clicks and is hidden from the agent, follows the body, once
-// per change: each change makes the agent take its picture of the screen again.
+// The bar's body: Highdive's drop and under it a black pill as wide as its words, which grows downward for
+// its buttons and for a question. It only draws; Bar.qml owns the state. Its window never moves or changes
+// size for that: a moved window shows its old picture in the new place for a frame or two. Only `area`, the
+// parts that take clicks and are hidden from the agent, follows the drop and the pill, once per change: each
+// change makes the agent take its picture of the screen again.
+//
+// Nothing under the pointer moves away: the tools appear below the words, and while the pointer is on the bar
+// the right end of the words, where Stop stands, stays where it is.
 Item {
     id: pill
     property string phase: "Idle"
@@ -13,12 +16,11 @@ Item {
     property bool reduced: false
     property bool contrast: false
     property var labels: ({})
-    // What it does now, if there is something to tell, and what kind of work it is: act open read click type scroll.
+    // What it does now, if there is something to tell, and whether it only looks or waits for the model.
     property string step
-    property string doing: "act"
+    property bool pondering: false
     // Shown while it works and has no step to tell: one of labels.musings, changed now and then.
     property string musing
-    readonly property bool mused: musing !== "" && label.own === ""
     property list<string> milestones: []
     property int current: 0
     property bool queued: false
@@ -38,9 +40,11 @@ Item {
     // Loudness of the voice, 0 to 1.
     property real level: 0
     property real maxWidth: 800
+    // How far the pill may reach left of the window's middle before it leaves the screen.
+    property real leftRoom: most / 2
     signal microphone
-    // By how much the pointer has moved the bar since the last time.
-    signal dragged(real dx, real dy)
+    // The bar is being dragged: the point of its window where the pointer took hold.
+    signal dragged(real heldX, real heldY)
     signal dropped
     signal stop
     signal type
@@ -57,65 +61,119 @@ Item {
     property Item hinted: null
     property string hint
 
-    // The right-click menu, in the body grown taller like a question. A question takes its place.
+    // The right-click menu, in the pill grown taller like a question. A question takes its place.
     property bool menu: false
 
     // "Held": the task goes on, but only once the user has done something.
     readonly property bool busy: ["Listening", "Thinking", "Acting", "Speaking", "Paused", "Waiting", "Held", "Live"].includes(phase)
-    readonly property bool voiced: phase === "Listening" || phase === "Speaking"
-    // The ball follows the microphone: while a request is taken, and all through a talk with a live model.
-    readonly property bool hearing: voiced || phase === "Live" && voice && live !== "connecting" && live !== "waiting"
-    // The one button that stands in the body beside the state: carry on, or restart.
+    // The one button that stands beside the words: carry on, or restart.
     readonly property bool offered: phase === "Paused" || restartable && phase !== "Waiting"
     readonly property bool working: phase === "Thinking" || phase === "Acting"
     readonly property bool planned: current > 0 && current <= milestones.length
-    property color tone: contrast ? "#ffe34d"
-        : phase === "Waiting" || phase === "Held" || phase === "Paused" || phase === "Partial" ? "#ffb04f"
-        : phase === "Error" ? "#ff5a5f" : phase === "Done" ? "#74f7c0" : "#78c0ff"
+
+    // Who the drop is now.
+    readonly property string look: phase === "Listening" ? "listening"
+        : phase === "Speaking" ? "speaking"
+        : phase === "Thinking" || phase === "Acting" && pondering ? "thinking"
+        : phase === "Acting" ? "acting"
+        : phase === "Waiting" || phase === "Held" || phase === "Paused" || phase === "Question" || phase === "Partial" ? "question"
+        : phase === "Done" ? "done"
+        : phase === "Error" ? "problem"
+        : phase === "Live" ? (live === "working" ? "acting" : live === "connecting" ? "thinking" : live === "speaking" ? "speaking"
+            : live === "waiting" ? "question" : live === "listening" ? "listening" : "idle")
+        : voice && voiceReady ? "listening" : voice ? "thinking" : "idle"
+    // What tells apart the states that share a look.
+    readonly property string mood: phase === "Paused" ? "rest" : phase === "Held" ? "patient"
+        : phase === "Question" ? "ask" : phase === "Partial" ? "unsure"
+        : phase === "Idle" && voiceFailed ? "deaf" : ""
+    // The pointer carries it by this much; it was put down; it met an edge of the screen.
+    function carried(dx, dy) { figure.carried(dx, dy) }
+    function putDown() { figure.putDown() }
+    function bump() { figure.bump() }
+    property color tone: figure.tone
     Behavior on tone { enabled: !pill.reduced; ColorAnimation { duration: 260 } }
 
-    // The body's height, the space around it for its light, and the drop. In pixels of a 100 % desktop:
-    // everything inside is scaled by `unit`. Everything that stands in the body follows `tall`.
-    readonly property real tall: 44
+    // In pixels of a 100 % desktop: everything is scaled by `unit`. From the window's top: the drop's middle, the
+    // pill's top, and its row of words.
+    readonly property real dropY: 46
+    readonly property real pillTop: 80
+    readonly property real row: 34
+    readonly property real core: pillTop + row / 2
     readonly property real side: 14
-    readonly property real brim: 6
-    readonly property real foot: 18
-    // The drop's radius (its button is twice that), and how far its middle moves out of the body.
-    readonly property real bead: tall / 2 - 3
-    readonly property real drop: tall + 5
+    readonly property real most: Math.min(560, maxWidth / unit - 2 * side)
+    // Room for the tools under the words and a hint under those: kept, so that nothing moves to make it.
+    readonly property real below: pillTop + row + 34
+    readonly property real reserve: below + 32
 
     // Closing is always the last button, so it is in the same place in every state.
     readonly property var tools: (phase === "Listening" || phase === "Speaking" || phase === "Paused"
             ? (voice ? ["mic"] : [])
         : busy ? (voice || phase === "Live" ? ["mic"] : []).concat(queued ? [] : ["keyboard"])
         : ["mic", "keyboard", "settings"]).concat(["close"])
-    // Quiet until you come near.
-    readonly property bool near: hover.hovered || typing
-    readonly property bool tooled: near && phase !== "Waiting" && phase !== "Speaking"
-    readonly property real most: Math.min(560, maxWidth / unit - 2 * side - drop)
-    function wide(tooled) {
-        return Math.min(most, phase === "Waiting" ? 420
-            : phase === "Speaking" ? tall
-            : label.own === "" ? tall + (mused || label.noted ? musings.width + 24 : 0) + (tooled ? tools.length * 34 : 0)
-            : Math.min(working ? 400 : most, unnoted.implicitWidth + tall + 24) + (offered ? carry.implicitWidth + 4 : 0)
-                + (tooled ? tools.length * 34 : 0))
+    // Quiet until you come near. A moment is given to cross from the drop to the pill.
+    readonly property bool hovered: dropHover.hovered || pillHover.hovered
+    property bool near: false
+    onHoveredChanged: {
+        if (hovered) {
+            leaving.stop()
+            if (!near) pin = rowWidth / 2
+            near = true
+        } else leaving.restart()
     }
-    readonly property real wantW: Math.max(wide(tooled), menu ? 200 : 0)
-    readonly property real wantH: phase === "Waiting" ? tall + 8 + ask.implicitHeight + 18 : menu ? tall + choices.implicitHeight + 10 : tall
+    Timer { id: leaving; interval: 300; onTriggered: { pill.near = false; pill.pin = -1 } }
+    readonly property bool tooled: (near || typing) && phase !== "Waiting" && phase !== "Speaking" && !menu
+    // Nothing to say and nobody near: only the drop.
+    readonly property bool shown: phase !== "Idle" || near || typing || menu || note !== "" || voice || voiceFailed
+    // Where the right end of the words stays while the pointer is on the bar, from the middle; else -1.
+    property real pin: -1
 
-    readonly property real needW: wantW + (busy ? drop : 0) + 2 * side
-    // A hint needs room below the body: it must be inside `room`, like everything the bar draws.
-    readonly property real needH: brim + wantH + (hint !== "" ? 36 : foot)
-    // It gives space back late while a task runs, so that steps which come and go do not keep changing it.
-    property real roomW: 168
-    property real roomH: 68
-    function fit() {
-        roomW = Math.max(roomW, needW)
-        roomH = Math.max(roomH, needH)
-        shrink.restart()
-    }
-    onNeedWChanged: fit()
-    onNeedHChanged: fit()
+    // What the words say without a note.
+    readonly property string own: phase === "Waiting" ? labels.allowTitle ?? ""
+        : phase === "Live" ? [labels.live, live === "working" && step ? step : (labels.liveStates ?? {})[live]].join("  ·  ")
+        : phase === "Held" ? labels.held ?? ""
+        : phase === "Listening" ? labels.listening ?? ""
+        : phase === "Speaking" ? (labels.liveStates ?? {}).speaking ?? ""
+        : working ? [planned ? milestones[current - 1] : step, queued ? labels.queued : ""].filter(words => words).join("  ·  ")
+        : phase === "Paused" ? labels.paused ?? ""
+        : phase === "Error" ? labels.error ?? ""
+        : phase === "Partial" ? labels.partialResult ?? ""
+        : phase === "Done" ? labels.done ?? ""
+        : phase === "Question" ? labels.answer ?? ""
+        : voice ? (voiceReady ? labels.micOn : labels.micStarting) ?? ""
+        : voiceFailed ? labels.micError ?? ""
+        : "Highdive"
+    readonly property bool noted: note !== "" && ["Idle", "Thinking", "Acting", "Held"].includes(phase)
+    // Only its first line, so that a long message with line breaks still fits.
+    readonly property string words: noted ? note.replace(/\s+/g, " ").slice(0, 200)
+        : own !== "" ? own : musing !== "" ? musing : labels.thinking ?? ""
+    readonly property bool mused: own === "" && !noted
+
+    // The row: bars while something runs, the words, then the offered button and Stop.
+    readonly property bool barred: busy && phase !== "Waiting"
+    readonly property real before: 13 + (barred ? 27 : 0)
+    readonly property real after: (offered ? carry.width + 9 : 0) + (busy ? 38 : 13)
+    readonly property bool seeing: phase === "Live" && liveScreen
+    // The widest the words may be: to the edge of the screen or of this window when the right end is pinned.
+    readonly property real wordsMost: Math.max(40, Math.min(working ? 400 : most, pin < 0 ? most : pin + Math.min(leftRoom, most / 2)) - before - after)
+    readonly property real wordsWidth: Math.min(wordsMost, Math.ceil(Math.max(measure.implicitWidth, seeing ? sees.implicitWidth : 0)) + 1)
+    readonly property real rowWidth: before + wordsWidth + after
+    readonly property real toolsWidth: tools.length * 30 + 8
+    readonly property real askWidth: Math.min(most, Math.max(260, Math.min(360, Math.ceil(asked.implicitWidth) + 28)))
+    // What stands under the row, centred.
+    readonly property real under: phase === "Waiting" ? askWidth : menu ? 190 : tooled ? toolsWidth : 0
+
+    // The pill's edges from the window's middle, and its height.
+    readonly property real rowRight: pin < 0 ? rowWidth / 2 : pin
+    readonly property real wantL: Math.min(rowRight - rowWidth, -under / 2)
+    readonly property real wantR: Math.max(rowRight, under / 2)
+    readonly property real wantH: phase === "Waiting" ? row + ask.implicitHeight + 16
+        : (menu ? row + choices.implicitHeight + 4 : tooled ? row + 27 : row) + (seeing && !menu && !tooled ? 3 : 0)
+
+    // When a button or the words last moved under the pointer: a click right after was aimed at something else.
+    // Stop is never held back.
+    property double movedAt: 0
+    function fresh() { return Date.now() - movedAt < 400 }
+    onToolsChanged: movedAt = Date.now()
     function hintFor(button, words) {
         hinted = button
         hinting.words = words
@@ -127,17 +185,20 @@ Item {
         hinted = null
         hint = ""
     }
-    // As wide as its longest words: a bar that changes its size makes the agent look at the screen again.
+    Timer { id: hinting; property string words; interval: 500; onTriggered: pill.hint = words }
+
+    // While words come and go it keeps the room of the longest: each change of that room makes the agent look
+    // at the screen again.
     Column {
         id: musings
         visible: false
         Repeater {
-            model: pill.labels.musings ?? []
+            model: (pill.labels.musings ?? []).concat([pill.labels.thinking ?? ""])
             Text {
                 required property string modelData
                 text: modelData
                 textFormat: Text.PlainText
-                font { pixelSize: label.size; weight: Font.Medium; letterSpacing: -0.1 }
+                font { pixelSize: 13; weight: Font.Medium }
             }
         }
     }
@@ -146,118 +207,103 @@ Item {
         // A short task ends without any.
         interval: pill.musing === "" ? 2000 : 5000
         repeat: true
-        running: pill.working && label.own === ""
+        running: pill.working && pill.own === "" && figure.onScreen
         onTriggered: {
             const others = (pill.labels.musings ?? []).filter(words => words !== pill.musing)
             if (others.length > 0) pill.musing = others[Math.floor(Math.random() * others.length)]
         }
     }
-    Timer { id: hinting; property string words; interval: 500; onTriggered: pill.hint = words }
-    Component.onCompleted: fit()
-    Timer { id: shrink; interval: pill.working ? 8000 : pill.reduced ? 1 : 480; onTriggered: { pill.roomW = pill.needW; pill.roomH = pill.needH } }
+
     // The widest and tallest it can be. Even, so that the middle is on a pixel.
-    width: 2 * Math.ceil((most + drop + 2 * side) * unit / 2)
-    height: Math.ceil(300 * unit)
-    readonly property rect room: Qt.rect(Math.floor((width - roomW * unit) / 2), 0, Math.ceil(roomW * unit) + 1, Math.ceil(roomH * unit))
+    width: 2 * Math.ceil((most + 2 * side) * unit / 2)
+    height: Math.ceil(400 * unit)
+
+    // What takes clicks now: the drop, down to the pill, and the pill. Rectangles of the window, in its units.
+    readonly property real dropHalf: figure.reach
+    readonly property real dropTop: dropY - figure.reach - figure.hop
+    readonly property real longest: mused && working ? before + Math.min(musings.width, wordsMost) + after : 0
+    readonly property real regionL: longest ? Math.min(wantL, pin < 0 ? -longest / 2 : pin - longest) : wantL
+    readonly property real regionR: longest && pin < 0 ? Math.max(wantR, longest / 2) : wantR
+    readonly property var need: [
+        -dropHalf, Math.max(0, dropTop), dropHalf, shown ? pillTop : dropY + dropHalf,
+        shown ? regionL - 3 : 0, shown ? pillTop - 2 : 0, shown ? regionR + 3 : 0,
+        shown ? Math.max(pillTop + wantH + 3, hint !== "" ? pillTop + wantH + 32 : 0) : 0
+    ]
+    // It gives space back late while a task runs, so that steps which come and go do not keep changing it.
+    property var taken: []
+    readonly property var area: {
+        const t = taken, x = width / 2, u = unit
+        if (t.length === 0) return []
+        const rect = (a, b, c, d) => c > a && d > b ? Qt.rect(Math.floor(x + a * u), Math.floor(b * u),
+            Math.ceil((c - a) * u) + 1, Math.ceil((d - b) * u) + 1) : null
+        return [rect(t[0], t[1], t[2], t[3]), rect(t[4], t[5], t[6], t[7])].filter(r => r)
+    }
+    // One rectangle around it all.
+    readonly property rect room: area.reduce((all, r) => {
+        const x = Math.min(all.x, r.x), y = Math.min(all.y, r.y)
+        return Qt.rect(x, y, Math.max(all.x + all.width, r.x + r.width) - x, Math.max(all.y + all.height, r.y + r.height) - y)
+    }, area[0] ?? Qt.rect(0, 0, 0, 0))
+    // Both rectangles of `a` and `b` covered.
+    function cover(a, b) {
+        const out = []
+        for (let i = 0; i < 8; i += 4) {
+            const empty = r => !(r[i + 2] > r[i] && r[i + 3] > r[i + 1])
+            const from = empty(a) ? b : a, to = empty(b) ? from : b
+            out.push(Math.min(from[i], to[i]), Math.min(from[i + 1], to[i + 1]), Math.max(from[i + 2], to[i + 2]), Math.max(from[i + 3], to[i + 3]))
+        }
+        return out
+    }
+    function same(a, b) { return a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.5) }
+    function fit() {
+        const next = taken.length ? cover(taken, need) : need
+        if (!same(next, taken)) taken = next
+        if (!same(taken, need)) shrink.restart()
+    }
+    onNeedChanged: Qt.callLater(fit)
+    Timer { id: shrink; interval: pill.working ? 8000 : pill.reduced ? 1 : 500; onTriggered: pill.taken = pill.need }
 
     // Springs, so an interrupted change carries its speed into the next one.
-    property real clock: 0
-    property real w: 140
-    property real h: tall
-    property real d: 0
-    property var v: ({ w: 0, h: 0, d: 0 })
-    property real lift: 0
-    property real beam: 0
-    property real flash: 0
-    property vector3d loud: Qt.vector3d(0, 0, 0)
-    // Still and settled, it stops drawing: that costs nothing.
-    property real rest: 0
-    readonly property bool lively: working || voiced || phase === "Waiting"
-        || phase === "Live" && live !== "waiting" && live !== "ready"
-    readonly property bool awake: lively || rest < 2.2
-    onBusyChanged: if (busy) retry(Date.now())
-    onPhaseChanged: { unhint(hinted); rest = 0; if (phase === "Waiting") menu = false; if (phase === "Done" && !reduced) flash = 1 }
-    onWantWChanged: rest = 0
-    onWantHChanged: rest = 0
-    // A computer that cannot keep up gets the same bar without its light, drawn 30 times a second at most. It
-    // may only be busy with a game for a while, so a later task tries the light again: after 30 s at first, then
-    // each time twice as long, up to 10 minutes, so that a computer that is simply slow rarely sees it change.
-    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
-    property bool slow: false
-    readonly property bool plain: contrast || software || slow
-    property real pace: 0.016
-    property real struggle: 0
-    property real fine: 0
-    property real patience: 30000
-    property real retryAt: 0
-    // One frame took `dt` seconds; `now` in milliseconds.
-    function paced(dt, now) {
-        // A longer gap is a locked, hidden or suspended screen, not a slow frame.
-        if (slow || dt > 1) return
-        pace += (Math.min(0.2, dt) - pace) * 0.04
-        const behind = pace > 0.045
-        struggle = behind ? struggle + Math.min(0.1, dt) : 0
-        fine = behind ? 0 : fine + dt
-        if (fine > 10) patience = 30000
-        // A moment of load is not a slow computer.
-        if (struggle < 2) return
-        slow = true
-        retryAt = now + patience
-        patience = Math.min(600000, patience * 2)
-    }
-    function retry(now) {
-        if (!slow || now < retryAt) return
-        slow = false
-        pace = 0.016
-        struggle = 0
-        fine = 0
-    }
-
-    // Work can take minutes: once settled, 30 frames a second are enough for its light. A timer, because a
-    // running animation makes Qt draw every frame of the screen.
-    property bool calm: false
-    FrameAnimation {
-        running: pill.awake && pill.visible && !pill.calm
-        onTriggered: {
-            if (currentFrame > 5) pill.paced(frameTime, Date.now())
-            pill.advance(Math.min(0.033, frameTime))
-        }
-    }
-    Timer {
-        interval: 33
-        repeat: true
-        running: pill.awake && pill.visible && pill.calm
-        onTriggered: pill.advance(0.033)
-    }
-
+    property real l: -45
+    property real r: 45
+    property real h: row
+    property var v: [0, 0, 0]
+    property bool moving: false
+    function settle() { l = wantL; r = wantR; h = wantH; v = [0, 0, 0]; moving = false }
+    // Without motion, or out of sight, it takes its new shape at once.
+    // One that is leaving keeps its shape while it fades.
+    function reshape() { if (!shown) return; if (reduced || !figure.onScreen) settle(); else moving = true }
+    // Round things near its ends show once the pill has reached them: a clip has square corners.
+    function uncovered(from, to) { return !moving || l + 4 <= from && r - 4 >= to }
     function advance(dt) {
-        calm = slow || (working || phase === "Waiting") && Math.abs(w - wantW) + Math.abs(h - wantH) + Math.abs(d - 1) < 0.3
-        pill.rest = pill.lively ? 0 : pill.rest + dt
-        if (pill.reduced) {
-            pill.w = pill.wantW; pill.h = pill.wantH; pill.d = pill.busy ? 1 : 0
-            pill.lift = pill.hearing ? 1 : 0; pill.beam = 0; pill.flash = 0
-            pill.loud = Qt.vector3d(pill.level, pill.level * 0.6, 0)
-            return
+        const to = [wantL, wantR, wantH], at = [l, r, h], speed = v.slice()
+        // Small steps, so that a late frame cannot throw a spring past its end.
+        for (let left = Math.min(0.05, dt); left > 0; left -= 0.008) {
+            const step = Math.min(0.008, left)
+            for (let i = 0; i < 3; i++) {
+                speed[i] += ((to[i] - at[i]) * 260 - speed[i] * 26) * step
+                at[i] += speed[i] * step
+            }
         }
-        pill.clock += dt
-        const spring = (now, to, key, k, c) => {
-            pill.v[key] += ((to - now) * k - pill.v[key] * c) * dt
-            return now + pill.v[key] * dt
-        }
-        pill.w = spring(pill.w, pill.wantW, "w", 210, 21)
-        pill.h = spring(pill.h, pill.wantH, "h", 230, 23)
-        pill.d = spring(pill.d, pill.busy ? 1 : 0, "d", 150, 17)
-        const ease = (now, to, rate) => now + (to - now) * (1 - Math.exp(-rate * dt))
-        pill.lift = ease(pill.lift, pill.hearing ? 1 : 0, 7)
-        pill.beam = ease(pill.beam, pill.phase === "Waiting" ? 0.75 : 0, 6)
-        pill.flash = ease(pill.flash, 0, 2.4)
-        // The spoken voice has no known level here, so it moves gently while it speaks.
-        const t = pill.clock, to = pill.phase === "Speaking"
-            ? 0.3 + 0.5 * Math.abs(Math.sin(t * 6)) * (0.65 + 0.35 * Math.sin(t * 2.6)) : pill.hearing ? pill.level : 0
-        // Sounds hit at once and fall away slower, the high ones quickest.
-        const hear = (now, to, fall) => ease(now, to, to > now ? 38 : fall)
-        pill.loud = Qt.vector3d(hear(pill.loud.x, to, 6), hear(pill.loud.y, to * 0.7, 9), hear(pill.loud.z, to * to * 0.8, 15))
+        const done = at.every((value, i) => Math.abs(value - to[i]) < 0.3 && Math.abs(speed[i]) < 4)
+        v = done ? [0, 0, 0] : speed
+        l = done ? to[0] : at[0]
+        r = done ? to[1] : at[1]
+        h = done ? to[2] : at[2]
+        moving = !done
     }
+    // A pill that is coming is already as wide as it will be; it grows out of the middle.
+    onShownChanged: { figure.stir(); if (shown && body.opacity === 0) settle() }
+    onNoteChanged: figure.stir()
+    onReducedChanged: reshape()
+    onWantLChanged: reshape()
+    onWantRChanged: reshape()
+    onWantHChanged: reshape()
+    FrameAnimation {
+        running: pill.moving && !pill.reduced && figure.onScreen
+        onTriggered: pill.advance(frameTime)
+    }
+    onPhaseChanged: { movedAt = Date.now(); unhint(hinted); if (phase === "Waiting") menu = false }
+    Component.onCompleted: { settle(); taken = need }
 
     Loader {
         source: "Tray.qml"
@@ -271,74 +317,373 @@ Item {
         }
     }
 
+    // A click on the drop or the words of the idle bar opens the text box.
+    function open() { figure.poke(); if (!busy && !fresh()) type() }
+    // The bar never has the focus, so it cannot see a click elsewhere: leaving it closes the menu.
+    Timer {
+        interval: 1500
+        running: pill.menu && !pill.near
+        onTriggered: pill.menu = false
+    }
+    // Anywhere on the drop or the pill, its buttons too: once the pointer has moved this far it is not a click.
+    component Drag: DragHandler {
+        target: null
+        grabPermissions: PointerHandler.CanTakeOverFromAnything
+        // Told on starting too: a busy bar may see only one move.
+        function move() { pill.dragged(centroid.scenePressPosition.x, centroid.scenePressPosition.y) }
+        onActiveChanged: active ? move() : pill.dropped()
+        onCentroidChanged: if (active && centroid.pressedButtons !== Qt.NoButton) move()
+    }
+
+    Drop {
+        id: figure
+        x: pill.width / 2
+        y: pill.dropY * pill.unit
+        unit: pill.unit
+        look: pill.look
+        face: pill.mood
+        reading: pill.typing
+        level: pill.level
+        calm: pill.phase === "Idle"
+        reduced: pill.reduced
+        contrast: pill.contrast
+        onScreen: pill.visible && Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized
+        gaze: dropHover.hovered ? Qt.point(dropHover.point.position.x - dropArea.width / 2,
+                                           dropHover.point.position.y - (pill.dropY - pill.dropTop) * pill.unit)
+            : pillHover.hovered ? Qt.point(pillHover.point.scenePosition.x - pill.width / 2,
+                                           pillHover.point.scenePosition.y - pill.dropY * pill.unit)
+            : Qt.point(0, 0)
+        onStepped: bars.draw()
+    }
+
+    Item {
+        id: dropArea
+        x: pill.width / 2 - pill.dropHalf * pill.unit
+        y: pill.dropTop * pill.unit
+        width: 2 * pill.dropHalf * pill.unit
+        height: ((pill.shown ? pill.pillTop : pill.dropY + pill.dropHalf) - pill.dropTop) * pill.unit
+        Accessible.role: Accessible.Button
+        Accessible.name: "Highdive"
+        Accessible.ignored: pill.busy
+        Accessible.onPressAction: pill.open()
+        HoverHandler { id: dropHover }
+        Drag {}
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            cursorShape: pill.busy ? Qt.ArrowCursor : Qt.PointingHandCursor
+            onClicked: mouse => {
+                if (mouse.button === Qt.RightButton) pill.menu = !pill.menu && pill.phase !== "Waiting"
+                else pill.open()
+            }
+        }
+    }
+
     Item {
         id: canvas
         width: pill.width / pill.unit
         height: pill.height / pill.unit
         scale: pill.unit
         transformOrigin: Item.TopLeft
-        readonly property real apart: Math.max(0, Math.min(1.1, pill.d))
-        readonly property real bx: Math.round((width - pill.w - Math.min(1, apart) * pill.drop) / 2 * 4) / 4
-        readonly property real dropX: bx + pill.w - pill.bead - 2 + apart * pill.drop
-        readonly property real dropY: pill.brim + pill.tall / 2
-
-        ShaderEffect {
-            id: skin
-            visible: !pill.plain
-            x: Math.round((canvas.width - pill.roomW) / 2)
-            width: pill.roomW
-            height: pill.roomH
-            property real clock: pill.clock
-            property real voice: pill.lift
-            property real low: pill.loud.x
-            property real mid: pill.loud.y
-            property real high: pill.loud.z
-            property real runner: pill.beam
-            property real flash: pill.flash
-            property real press: 0
-            property real apart: canvas.apart
-            property size area: Qt.size(width, height)
-            property vector4d body: Qt.vector4d(canvas.bx - x, pill.brim, pill.w, pill.h)
-            // The last number is the body's corner radius: half its height.
-            property vector4d drop: Qt.vector4d(canvas.dropX - x, canvas.dropY, pill.bead, pill.tall / 2)
-            property color tone: pill.tone
-            property color under: "#000000"
-            fragmentShader: "shaders/skin.frag.qsb"
-        }
+        readonly property real middle: width / 2
 
         // Qt's software renderer leaves parts of moving icons behind. This is too faint to see, but each change of it
         // draws the whole place again. With no alpha at all Qt would skip it.
         Rectangle {
-            visible: pill.plain
-            anchors.fill: parent
-            color: Qt.rgba(0.05 * (Math.round(pill.w * 4) % 8), 0, 0, 0.005)
-        }
-        Rectangle {
-            visible: pill.plain
-            x: canvas.bx; y: pill.brim; width: pill.w; height: pill.h
-            radius: pill.tall / 2
-            color: pill.contrast ? "#000000" : "#08090c"
-            border.color: pill.contrast ? "#ffffff" : pill.phase === "Idle" ? "#3a4150" : pill.tone
-            border.width: pill.contrast ? 2 : 1
-        }
-        Rectangle {
-            visible: pill.plain && canvas.apart > 0.3
-            x: canvas.dropX - pill.bead; y: canvas.dropY - pill.bead; width: 2 * pill.bead; height: width; radius: pill.bead
-            color: pill.contrast ? "#000000" : "#08090c"
-            border.color: pill.contrast ? "#ffffff" : "#3a4150"
-            border.width: pill.contrast ? 2 : 1
+            visible: GraphicsInfo.api === GraphicsInfo.Software && (pill.moving || body.opacity > 0 && body.opacity < 1)
+            x: canvas.middle + Math.min(pill.l, pill.wantL) - 20
+            y: pill.pillTop - 8
+            width: Math.max(pill.r, pill.wantR) - Math.min(pill.l, pill.wantL) + 40
+            height: Math.max(pill.h, pill.wantH) + 48
+            color: Qt.rgba(0.05 * (Math.round((pill.r - pill.l + pill.h) * 4) % 8), 0, 0, 0.005)
         }
 
         Rectangle {
-            id: tip
+            id: body
+            x: canvas.middle + pill.l
+            y: pill.pillTop
+            width: pill.r - pill.l
+            height: pill.h
+            radius: Math.min(height / 2, 20)
+            clip: true
+            color: pill.contrast ? "#000000" : "#08090c"
+            border.color: pill.contrast ? "#ffffff"
+                : Qt.rgba(pill.tone.r * 0.55 + 0.067, pill.tone.g * 0.55 + 0.074, pill.tone.b * 0.55 + 0.09, 1)
+            border.width: pill.contrast ? 2 : 1
+            opacity: pill.shown ? 1 : 0
+            scale: pill.shown ? 1 : 0.6
+            transformOrigin: Item.Top
+            enabled: pill.shown
+            Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 200 } }
+            Behavior on scale { enabled: !pill.reduced; NumberAnimation { duration: 300; easing.type: Easing.OutBack } }
+
+            HoverHandler { id: pillHover; enabled: pill.shown }
+            Drag {}
+            MouseArea {
+                anchors.fill: parent
+                z: 1
+                acceptedButtons: Qt.RightButton
+                onClicked: pill.menu = !pill.menu && pill.phase !== "Waiting"
+            }
+
+            // Everything inside stands where it will be once the pill has its width: it is uncovered, never squeezed.
+            Item {
+                id: inside
+                x: -pill.l
+                y: 0
+                // Leaving, it is only the black shape: the words of the idle bar must not flash in it.
+                visible: pill.shown
+
+                Item {
+                    id: line
+                    x: pill.rowRight - pill.rowWidth
+                    width: pill.rowWidth
+                    height: pill.row
+
+                    // The words of the idle bar open the text box.
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: !pill.busy
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: pill.open()
+                    }
+
+                    Row {
+                        id: bars
+                        x: 13
+                        y: (pill.row - height) / 2
+                        height: 16
+                        spacing: 2.5
+                        visible: pill.barred
+                        opacity: pill.uncovered(line.x + 9, line.x + 30) ? 1 : 0
+                        function draw() {
+                            const t = figure.clock, heard = pill.look === "listening" || pill.look === "speaking"
+                            for (let i = 0; i < 4; i++)
+                                waves.itemAt(i).height = pill.reduced ? 4
+                                    : heard ? Math.min(16, 4 + figure.loud * 13 * (0.55 + 0.45 * Math.sin(t * 9 + i * 1.7)))
+                                    : pill.look === "thinking" || pill.look === "acting" ? 4 + 5 * Math.max(0, Math.sin(t * 5 - i * 0.8)) : 4
+                        }
+                        Repeater {
+                            id: waves
+                            model: 4
+                            Rectangle {
+                                width: 2.5
+                                height: 4
+                                radius: 1.25
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: pill.tone
+                            }
+                        }
+                    }
+
+                    // Whatever is on screen is untrusted: plain text, never markup.
+                    Text {
+                        id: label
+                        x: pill.before
+                        y: (pill.row - height) / 2 - (sees.visible ? 5 : 0)
+                        width: pill.wordsWidth
+                        text: pill.words
+                        textFormat: Text.PlainText
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignLeft
+                        color: pill.contrast || pill.phase !== "Idle" || pill.note !== "" ? "#f2f4f8" : "#b6bdca"
+                        font { pixelSize: 13; weight: Font.Medium }
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                        onTextChanged: if (!pill.reduced) arriving.restart()
+                        NumberAnimation { id: arriving; target: label; property: "opacity"; from: 0.25; to: 1; duration: 160 }
+                    }
+                    Text {
+                        id: measure
+                        visible: false
+                        text: pill.words
+                        textFormat: Text.PlainText
+                        maximumLineCount: 1
+                        font: label.font
+                    }
+
+                    // Under the state, not beside it: a narrow bar would cut it off.
+                    Text {
+                        id: sees
+                        visible: pill.seeing
+                        x: label.x
+                        y: pill.row - height - (pill.tooled || pill.menu ? 2 : 0)
+                        width: label.width
+                        text: pill.labels.liveScreen ?? ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: pill.contrast ? "#ffffff" : "#8cc4ff"
+                        font.pixelSize: 10
+                        Accessible.name: text
+                    }
+
+                    BarButton {
+                        id: carry
+                        x: line.width - (pill.busy ? 38 : 13) - width
+                        y: (pill.row - height) / 2
+                        height: 26
+                        visible: pill.offered
+                        label: (pill.restartable ? pill.labels.restartAdmin : pill.labels.carryOn) ?? ""
+                        strong: true
+                        unit: 0.9
+                        reduced: pill.reduced
+                        onClicked: if (!pill.fresh()) pill.restartable ? pill.restartElevated() : pill.carryOn()
+                    }
+
+                    // Stop is always there while something runs.
+                    Rectangle {
+                        x: line.width - 29
+                        y: (pill.row - height) / 2
+                        width: 24
+                        height: 24
+                        radius: 12
+                        visible: pill.busy
+                        opacity: pill.uncovered(line.x + x, line.x + x + width) ? 1 : 0
+                        color: halt.containsMouse ? "#ff5a5f" : "#262a33"
+                        border.color: pill.contrast ? "#ffffff" : "transparent"
+                        scale: halt.pressed && !pill.reduced ? 0.88 : 1
+                        Accessible.role: Accessible.Button
+                        Accessible.name: pill.labels.stop ?? ""
+                        Accessible.ignored: !pill.busy
+                        Accessible.onPressAction: pill.stop()
+                        Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 2; color: "#f2f4f8" }
+                        MouseArea {
+                            id: halt
+                            anchors.fill: parent
+                            anchors.margins: -3
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: pill.stop()
+                        }
+                    }
+                }
+
+                Row {
+                    x: -width / 2
+                    y: pill.row - 5
+                    spacing: 2
+                    visible: pill.tooled
+                    Repeater {
+                        model: pill.tools
+                        delegate: BarButton {
+                            required property string modelData
+                            readonly property string words: modelData === "settings" ? pill.labels.settings ?? ""
+                                : modelData === "close" ? qsTr("Close Highdive")
+                                : modelData === "keyboard" ? (pill.typing ? qsTr("Close the text box") : qsTr("Type a request"))
+                                : (pill.voice ? pill.labels.endMic : pill.labels.startMic) ?? ""
+                            glyph: modelData
+                            width: 28
+                            height: 28
+                            unit: 0.9
+                            // Filled while what it opens is open.
+                            strong: modelData === "mic" && pill.voice || modelData === "keyboard" && pill.typing
+                            quiet: true
+                            reduced: pill.reduced
+                            Accessible.name: words
+                            onHoveredChanged: hovered ? pill.hintFor(this, words) : pill.unhint(this)
+                            onWordsChanged: if (pill.hinted === this) pill.hintFor(this, words)
+                            Component.onDestruction: pill.unhint(this)
+                            onClicked: {
+                                if (pill.fresh()) return
+                                modelData === "settings" ? pill.settings() : modelData === "mic" ? pill.microphone()
+                                    : modelData === "close" ? pill.quit() : pill.type()
+                            }
+                        }
+                    }
+                }
+
+                Column {
+                    id: choices
+                    x: -width / 2
+                    y: pill.row - 4
+                    width: 178
+                    spacing: 4
+                    visible: pill.menu
+                    BarButton {
+                        width: parent.width; height: 30
+                        label: pill.labels.settings
+                        ringed: pill.contrast
+                        reduced: pill.reduced
+                        onClicked: { pill.menu = false; pill.settings() }
+                    }
+                    BarButton {
+                        width: parent.width; height: 30
+                        label: pill.labels.quit
+                        ringed: pill.contrast
+                        reduced: pill.reduced
+                        onClicked: pill.quit()
+                    }
+                }
+
+                // The question, inside the same pill grown taller: what is about to happen, the way out first.
+                Column {
+                    id: ask
+                    x: -width / 2
+                    y: pill.row + 2
+                    width: pill.askWidth - 20
+                    spacing: 10
+                    visible: pill.phase === "Waiting"
+                    Text {
+                        id: asked
+                        width: parent.width
+                        // A long question shrinks to fit the window: what is about to be done or kept stays readable.
+                        height: Math.min(implicitHeight, 127)
+                        text: pill.approval
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        fontSizeMode: Text.VerticalFit
+                        minimumPixelSize: 10
+                        elide: Text.ElideRight
+                        horizontalAlignment: lineCount > 1 ? Text.AlignLeft : Text.AlignHCenter
+                        color: pill.contrast ? "#ffffff" : "#d5dae3"
+                        lineHeight: 1.2
+                        font.pixelSize: 14
+                    }
+                    Row {
+                        spacing: 8
+                        // Their round ends show once the pill has grown around them: a clip has square corners.
+                        opacity: !pill.moving || pill.h >= pill.wantH - 8 && pill.uncovered(-ask.width / 2, ask.width / 2) ? 1 : 0
+                        BarButton {
+                            width: (ask.width - 8) / 2; height: 30
+                            label: pill.labels.deny
+                            ringed: pill.contrast
+                            ready: pill.armed
+                            reduced: pill.reduced
+                            onClicked: pill.deny()
+                        }
+                        BarButton {
+                            width: (ask.width - 8) / 2; height: 30
+                            label: pill.labels.allow
+                            strong: true
+                            ready: pill.armed
+                            reduced: pill.reduced
+                            onClicked: pill.allow()
+                        }
+                    }
+                    Text {
+                        // A live model never takes a spoken answer.
+                        visible: pill.voice && pill.voiceReady && pill.live === ""
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: pill.labels.hint
+                        textFormat: Text.PlainText
+                        color: "#aab2c0"
+                        font.pixelSize: 12
+                    }
+                }
+            }
+        }
+
+        Rectangle {
             readonly property real middle: pill.hinted ? pill.hinted.mapToItem(canvas, pill.hinted.width / 2, 0).x : 0
-            visible: pill.hint !== "" && pill.tooled && !pill.menu
-            // Under its button, but never wider out than the body, so it stays inside `room`.
-            x: Math.max(canvas.bx, Math.min(middle - width / 2, canvas.bx + pill.w - width))
-            y: pill.brim + pill.h + 4
+            visible: pill.hint !== "" && pill.tooled
+            // Under its button, but never wider out than the pill, so it stays inside what takes clicks.
+            x: Math.max(body.x, Math.min(middle - width / 2, body.x + body.width - width))
+            y: pill.pillTop + pill.h + 4
             width: tipText.implicitWidth + 20
-            height: 26
-            radius: 13
+            height: 24
+            radius: 12
             color: pill.contrast ? "#000000" : "#08090c"
             border.color: pill.contrast ? "#ffffff" : "#3a4150"
             border.width: pill.contrast ? 2 : 1
@@ -349,266 +694,7 @@ Item {
                 text: pill.hint
                 textFormat: Text.PlainText
                 color: "#f5f8ff"
-                font.pixelSize: 13
-            }
-        }
-
-        // The drop: Stop is always there while something runs.
-        Rectangle {
-            x: canvas.dropX - 6; y: canvas.dropY - 6; width: 12; height: 12; radius: 3
-            color: halt.containsMouse ? "#ff6a6a" : "#f2f4f8"
-            opacity: Math.max(0, (pill.d - 0.55) / 0.45)
-            scale: halt.pressed ? 0.8 : 1
-            Accessible.role: Accessible.Button
-            Accessible.name: pill.labels.stop
-            Accessible.ignored: !pill.busy
-            Accessible.onPressAction: pill.stop()
-            Behavior on scale { enabled: !pill.reduced; SpringAnimation { spring: 6; damping: 0.3 } }
-            MouseArea {
-                id: halt
-                anchors.centerIn: parent
-                width: 2 * pill.bead; height: width
-                hoverEnabled: true
-                enabled: pill.busy
-                cursorShape: Qt.PointingHandCursor
-                onClicked: pill.stop()
-            }
-        }
-
-        Item {
-            id: inside
-            x: canvas.bx; y: pill.brim; width: pill.w; height: pill.h
-            clip: true
-            // Where its right end is going: what stands there is uncovered by the growing body, never squeezed.
-            readonly property real span: Math.max(width, pill.wantW)
-            HoverHandler { id: hover }
-            // Anywhere on the body, its buttons too: once the pointer has moved this far it is not a click.
-            DragHandler {
-                target: null
-                grabPermissions: PointerHandler.CanTakeOverFromAnything
-                onActiveChanged: if (!active) pill.dropped()
-                onCentroidChanged: if (active && centroid.pressedButtons !== Qt.NoButton)
-                    pill.dragged(centroid.scenePosition.x - centroid.scenePressPosition.x, centroid.scenePosition.y - centroid.scenePressPosition.y)
-            }
-            MouseArea {
-                anchors.fill: parent
-                z: 1
-                acceptedButtons: Qt.RightButton
-                onClicked: pill.menu = !pill.menu && pill.phase !== "Waiting"
-            }
-            // The bar never has the focus, so it cannot see a click elsewhere: leaving it closes the menu.
-            Timer {
-                interval: 1500
-                running: pill.menu && !hover.hovered
-                onTriggered: pill.menu = false
-            }
-
-            // The words of the idle bar open the text box.
-            MouseArea {
-                width: parent.width
-                height: pill.tall
-                enabled: !pill.busy
-                cursorShape: Qt.PointingHandCursor
-                onClicked: pill.type()
-            }
-
-            Mind {
-                x: 4; y: 4; width: pill.tall - 8; height: width
-                driven: true
-                clock: pill.clock
-                // Before the words are known, the light alone says it is at work.
-                Accessible.role: Accessible.StaticText
-                Accessible.name: pill.labels.thinking ?? ""
-                Accessible.ignored: label.own !== ""
-                busy: pill.lively
-                reduced: pill.reduced
-                low: pill.loud.x
-                mid: pill.loud.y
-                high: pill.loud.z
-                light: pill.tone
-                shape: pill.voiced ? "listen"
-                    : pill.phase === "Live" ? (pill.live === "working" || pill.live === "connecting" ? "think"
-                        : pill.live === "waiting" ? "ask" : pill.live === "ready" ? "idle" : "listen")
-                    : pill.phase === "Thinking" ? "think"
-                    : pill.phase === "Acting" ? pill.doing
-                    : pill.phase === "Waiting" || pill.phase === "Held" || pill.phase === "Paused" || pill.phase === "Question" ? "ask"
-                    : pill.phase === "Done" || pill.phase === "Partial" ? "done"
-                    : pill.phase === "Error" ? "wrong"
-                    : pill.voice && pill.voiceReady ? "listen" : "idle"
-            }
-
-            Line {
-                id: label
-                // The words without a note, which changes the bar's size only where there are none.
-                readonly property string own: pill.phase === "Waiting" ? pill.labels.allowTitle
-                    : pill.phase === "Live" ? [pill.labels.live, pill.live === "working" && pill.step ? pill.step
-                        : (pill.labels.liveStates ?? {})[pill.live]].join("  ·  ")
-                    : pill.phase === "Held" ? pill.labels.held
-                    : pill.phase === "Listening" ? pill.labels.listening
-                    : pill.working ? [pill.planned ? pill.milestones[pill.current - 1] : pill.step, pill.queued ? pill.labels.queued : ""]
-                        .filter(words => words).join("  ·  ")
-                    : pill.phase === "Paused" ? pill.labels.paused
-                    : pill.phase === "Error" ? pill.labels.error
-                    : pill.phase === "Partial" ? pill.labels.partialResult
-                    : pill.phase === "Done" ? pill.labels.done
-                    : pill.phase === "Question" ? pill.labels.answer
-                    : pill.voice ? (pill.voiceReady ? pill.labels.micOn : pill.labels.micStarting)
-                    : pill.voiceFailed ? pill.labels.micError
-                    : "Highdive"
-                readonly property bool noted: pill.note !== "" && ["Idle", "Thinking", "Acting", "Held"].includes(pill.phase)
-                x: pill.tall + 4; y: pill.tall / 2 - height / 2 - (seeing.visible ? 7 : 0)
-                width: Math.max(0, inside.span - pill.tall - 4
-                    - (pill.offered ? carry.width + 4 + (pill.tooled ? pill.tools.length * 34 + 6 : 0) + 14
-                    : pill.tooled ? pill.tools.length * 34 + 14
-                    : 16))
-                // Only its first line, so that a long message with line breaks still fits.
-                text: noted ? pill.note.replace(/\s+/g, " ").slice(0, 200) : pill.mused ? pill.musing : own
-                color: pill.contrast || pill.phase !== "Idle" || pill.note !== "" ? "#ffffff" : "#b6bdca"
-                shimmer: pill.working && !noted && !pill.reduced
-                plain: pill.plain
-                grain: pill.unit * Screen.devicePixelRatio
-                reduced: pill.reduced
-                clock: pill.clock
-                opacity: pill.phase === "Speaking" ? 0 : 1
-            }
-
-            // Under the state, not beside it: a narrow bar would cut it off.
-            Text {
-                id: seeing
-                visible: pill.phase === "Live" && pill.liveScreen
-                x: label.x; y: pill.tall - height - 4
-                width: label.width
-                text: pill.labels.liveScreen ?? ""
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                color: pill.contrast ? "#ffffff" : "#8cc4ff"
-                font.pixelSize: 11
-                Accessible.name: text
-            }
-
-            Text {
-                id: unnoted
-                visible: false
-                text: label.own
-                textFormat: Text.PlainText
-                font { pixelSize: label.size; weight: Font.Medium; letterSpacing: -0.1 }
-            }
-
-            BarButton {
-                id: carry
-                x: inside.span - 9 - width - (pill.tooled ? pill.tools.length * 34 + 6 : 0)
-                y: (pill.tall - height) / 2
-                visible: pill.offered
-                label: (pill.restartable ? pill.labels.restartAdmin : pill.labels.carryOn) ?? ""
-                strong: true
-                reduced: pill.reduced
-                onClicked: pill.restartable ? pill.restartElevated() : pill.carryOn()
-            }
-
-            Row {
-                x: Math.max(pill.wide(true), pill.wantW) - 9 - width
-                y: (pill.tall - height) / 2
-                spacing: 0
-                opacity: pill.tooled ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity { enabled: !pill.reduced; NumberAnimation { duration: 180 } }
-                Repeater {
-                    model: pill.tools
-                    delegate: BarButton {
-                        required property string modelData
-                        readonly property string words: modelData === "settings" ? pill.labels.settings ?? ""
-                            : modelData === "close" ? qsTr("Close Highdive")
-                            : modelData === "keyboard" ? (pill.typing ? qsTr("Close the text box") : qsTr("Type a request"))
-                            : (pill.voice ? pill.labels.endMic : pill.labels.startMic) ?? ""
-                        glyph: modelData
-                        // Filled while what it opens is open.
-                        strong: modelData === "mic" && pill.voice || modelData === "keyboard" && pill.typing
-                        quiet: true
-                        reduced: pill.reduced
-                        Accessible.name: words
-                        onHoveredChanged: hovered ? pill.hintFor(this, words) : pill.unhint(this)
-                        onWordsChanged: if (pill.hinted === this) pill.hintFor(this, words)
-                        Component.onDestruction: pill.unhint(this)
-                        onClicked: modelData === "settings" ? pill.settings() : modelData === "mic" ? pill.microphone()
-                            : modelData === "close" ? pill.quit() : pill.type()
-                    }
-                }
-            }
-
-            Column {
-                id: choices
-                x: 10; y: pill.tall
-                width: pill.wantW - 20
-                spacing: 4
-                opacity: Math.max(0, Math.min(1, (pill.h - pill.tall - 28) / 40))
-                visible: pill.menu
-                BarButton {
-                    width: parent.width; height: 38
-                    label: pill.labels.settings
-                    ringed: pill.contrast
-                    reduced: pill.reduced
-                    onClicked: { pill.menu = false; pill.settings() }
-                }
-                BarButton {
-                    width: parent.width; height: 38
-                    label: pill.labels.quit
-                    ringed: pill.contrast
-                    reduced: pill.reduced
-                    onClicked: pill.quit()
-                }
-            }
-
-            // The question, inside the same body grown taller: what is about to happen, the way out first.
-            Column {
-                id: ask
-                x: 20; y: pill.tall + 4
-                // Narrower where the screen is, so that no button is cut off.
-                width: Math.min(380, pill.wantW - 40)
-                spacing: 14
-                opacity: pill.phase === "Waiting" ? Math.max(0, Math.min(1, (pill.h - pill.tall - 38) / 40)) : 0
-                visible: pill.phase === "Waiting"
-                // Whatever is on screen is untrusted: plain text, never markup.
-                Text {
-                    width: parent.width
-                    // A long question shrinks to fit the window: what is about to be done or kept stays readable.
-                    height: Math.min(implicitHeight, 127)
-                    text: pill.approval
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    fontSizeMode: Text.VerticalFit
-                    minimumPixelSize: 10
-                    elide: Text.ElideRight
-                    color: pill.contrast ? "#ffffff" : "#d5dae3"
-                    lineHeight: 1.2
-                    font.pixelSize: 15
-                }
-                Row {
-                    spacing: 10
-                    BarButton {
-                        width: (ask.width - 10) / 2; height: 38
-                        label: pill.labels.deny
-                        ringed: pill.contrast
-                        ready: pill.armed
-                        reduced: pill.reduced
-                        onClicked: pill.deny()
-                    }
-                    BarButton {
-                        width: (ask.width - 10) / 2; height: 38
-                        label: pill.labels.allow
-                        strong: true
-                        ready: pill.armed
-                        reduced: pill.reduced
-                        onClicked: pill.allow()
-                    }
-                }
-                Text {
-                    // A live model never takes a spoken answer.
-                    visible: pill.voice && pill.voiceReady && pill.live === ""
-                    text: pill.labels.hint
-                    textFormat: Text.PlainText
-                    color: "#aab2c0"
-                    font.pixelSize: 13
-                }
+                font.pixelSize: 12
             }
         }
     }

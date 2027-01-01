@@ -2,7 +2,12 @@
 use serde_json::Value;
 use std::fmt;
 
+pub mod claude;
 pub mod codex;
+pub mod plan;
+mod process;
+#[cfg(test)]
+mod transcript;
 
 /// A frame of the focused window, already filtered by the capture layer.
 pub struct Image {
@@ -12,14 +17,16 @@ pub struct Image {
 
 impl Image {
     pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.base64())
+    }
+
+    fn base64(&self) -> String {
         use base64::{Engine, prelude::BASE64_STANDARD};
-        let mut out = format!("data:{};base64,", self.mime);
-        BASE64_STANDARD.encode_string(&self.bytes, &mut out);
-        out
+        BASE64_STANDARD.encode(&self.bytes)
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ToolSpec {
     pub name: String,
     pub description: String,
@@ -43,7 +50,7 @@ pub const EMPTY_REPLY: &str =
     "[Your last reply was empty. Answer the user, take the next step, or call done.]";
 
 /// Follows an end in the middle of a task: words alone, or a done that says it failed.
-pub const UNFINISHED: &str = "[The task is still open. If anything the user asked for is missing or wrong and you can still work on it, go on with it now: a step that missed is no reason to stop. If all of it is done, or only the user can go on, call done with your answer.]";
+pub const UNFINISHED: &str = "[Is everything the user asked for done? If it is, or only the user can go on, call done with your answer. If you can still do something about what is missing or wrong, go on.]";
 
 /// The registry side. `call` must pass the action-safety executor before any effect.
 pub trait ToolHost {
@@ -95,6 +102,22 @@ pub trait ToolHost {
 pub const NO_PROVIDER: &str =
     "Choose a provider in Settings → AI provider and key. Nothing was sent.";
 
+/// The user's own program that runs the conversation on their plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    Codex,
+    Claude,
+}
+
+impl fmt::Display for Program {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Codex => "Codex",
+            Self::Claude => "Claude Code",
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum EngineError {
     /// No provider is chosen, so nothing may be sent.
@@ -102,12 +125,12 @@ pub enum EngineError {
     /// Sharing was withdrawn or the destination changed during the task.
     SharingChanged,
     DesktopUnavailable(String),
-    Launch(String),
-    NotSignedIn,
+    Launch(Program, String),
+    NotSignedIn(Program),
     /// The model tried to leave the catalogue (shell, MCP, file write, web); the turn was cancelled.
-    Forbidden(String),
-    Protocol(String),
-    Failed(String),
+    Forbidden(Program, String),
+    Protocol(Program, String),
+    Failed(Program, String),
 }
 
 impl fmt::Display for EngineError {
@@ -118,11 +141,16 @@ impl fmt::Display for EngineError {
                 f.write_str("The provider changed in Settings, so the task was stopped.")
             }
             Self::DesktopUnavailable(reason) => f.write_str(reason),
-            Self::Launch(e) => write!(f, "could not start Codex: {e}"),
-            Self::NotSignedIn => f.write_str("sign in to Codex with ChatGPT first"),
-            Self::Forbidden(what) => write!(f, "Codex tried a tool outside the catalogue: {what}"),
-            Self::Protocol(e) => write!(f, "Codex app-server: {e}"),
-            Self::Failed(e) => write!(f, "Codex turn failed: {e}"),
+            Self::Launch(program, e) => write!(f, "could not start {program}: {e}"),
+            Self::NotSignedIn(Program::Codex) => f.write_str("sign in to Codex with ChatGPT first"),
+            Self::NotSignedIn(Program::Claude) => {
+                f.write_str("sign in to Claude Code with your Claude plan first")
+            }
+            Self::Forbidden(program, what) => {
+                write!(f, "{program} tried a tool outside the catalogue: {what}")
+            }
+            Self::Protocol(program, e) => write!(f, "{program} connection: {e}"),
+            Self::Failed(program, e) => write!(f, "{program} turn failed: {e}"),
         }
     }
 }

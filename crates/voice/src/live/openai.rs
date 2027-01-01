@@ -5,7 +5,8 @@ use super::{Command, Decoded, Event, Failed, Failure, Protocol, Setup, pcm_base6
 use serde_json::{Value, json};
 
 const ADDRESS: &str = "wss://api.openai.com";
-/// An append holds at most 500 tokens.
+/// An append holds at most 500 tokens. In bytes: a token is about three of them in any script, where 1500
+/// characters of Chinese are three times too many.
 const APPEND: usize = 1500;
 /// How much of the talk a new connection is told.
 const HISTORY: usize = 3000;
@@ -172,7 +173,7 @@ impl Protocol for GptLive {
             "session.thinking.append"
         };
         let delegation = delegation.as_ref().filter(|d| self.delegations.contains(d));
-        let content: String = text.chars().take(APPEND).collect();
+        let content = &text[..text.floor_char_boundary(APPEND)];
         let event_id = self.id();
         vec![
             json!({

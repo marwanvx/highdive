@@ -8,12 +8,7 @@ fn every_row_is_usable_and_each_id_appears_once() {
     assert_eq!(ids.len(), PROVIDERS.len());
     for p in PROVIDERS.iter() {
         assert!(!p.name.is_empty() && !p.about.is_empty(), "{}", p.id);
-        assert_eq!(
-            p.env_key.is_empty(),
-            p.protocol == Protocol::Codex,
-            "{}",
-            p.id
-        );
+        assert_eq!(p.env_key.is_empty(), p.program().is_some(), "{}", p.id);
         assert!(
             p.address.is_empty() || origin(p.address).is_some(),
             "{}",

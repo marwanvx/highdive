@@ -1,6 +1,6 @@
 //! The door a live model uses: tool calls with no model of ours, a task whose words are data, and
 //! the filtered view. It can ask and be told, and nothing else: it never answers an approval.
-use super::{Request, VoiceBus, ipc, read_bounded_line, read_line};
+use super::{Request, VoiceBus, ipc, read_bounded_line};
 use crate::task::{Ended, Job, JobKind, TaskEvent, ToolCall};
 use serde_json::{Value, json};
 use std::{
@@ -50,7 +50,7 @@ fn failed(text: &str) -> Ended {
 pub(super) async fn write_picture(
     writer: &mut (impl AsyncWrite + Unpin),
     picture: Option<(u64, Arc<Vec<u8>>)>,
-    apps: String,
+    (apps, controls): (String, (Option<u64>, Vec<String>)),
 ) -> io::Result<()> {
     let (view, jpeg) = picture.unwrap_or_default();
     let jpeg = if jpeg.len() <= MAX_PICTURE {
@@ -58,7 +58,7 @@ pub(super) async fn write_picture(
     } else {
         &[]
     };
-    let head = json!({"picture": jpeg.len(), "view": view, "apps": apps});
+    let head = json!({"picture": jpeg.len(), "view": view, "apps": apps, "controls": controls});
     let head = format!("{head}\n");
     timeout(Duration::from_secs(5), async {
         writer.write_all(head.as_bytes()).await?;
@@ -197,21 +197,28 @@ pub async fn context_at(path: &Path) -> io::Result<super::InputContext> {
     Ok(serde_json::from_slice(&reply.await??)?)
 }
 
-/// The filtered view of the focused window as JPEG, with its number and the open apps, or None: not now, or none to
-/// be had. `fresh` asks for one taken after this call.
-pub async fn picture_at(path: &Path, fresh: bool) -> io::Result<Option<(u64, Vec<u8>, String)>> {
+/// A view's number, its JPEG, the open apps, and its controls by name with their window.
+pub type Picture = (u64, Vec<u8>, String, (Option<u64>, Vec<String>));
+
+/// The filtered view of the focused window as JPEG, or None: not now, or none to be had. `fresh` asks for one taken
+/// after this call.
+pub async fn picture_at(path: &Path, fresh: bool) -> io::Result<Option<Picture>> {
     let mut stream = ipc::connect(path).await?;
     let mut line = serde_json::to_vec(&Request::View { fresh })?;
     line.push(b'\n');
     stream.write_all(&line).await?;
     let mut reader = BufReader::new(stream);
-    let head: Value = serde_json::from_slice(&read_line(&mut reader).await?)?;
+    let mut head: Value =
+        serde_json::from_slice(&read_bounded_line(&mut reader, MAX_ANSWER).await?)?;
     let bytes = head["picture"].as_u64().unwrap_or(0) as usize;
     if bytes == 0 || bytes > MAX_PICTURE {
         return Ok(None);
     }
     let mut jpeg = vec![0; bytes];
     timeout(Duration::from_secs(5), reader.read_exact(&mut jpeg)).await??;
-    let apps = head["apps"].as_str().unwrap_or_default().to_owned();
-    Ok(Some((head["view"].as_u64().unwrap_or(0), jpeg, apps)))
+    let named = |key: &str| head[key].as_str().unwrap_or_default().to_owned();
+    let view = head["view"].as_u64().unwrap_or(0);
+    let apps = named("apps");
+    let controls = serde_json::from_value(head["controls"].take()).unwrap_or_default();
+    Ok(Some((view, jpeg, apps, controls)))
 }

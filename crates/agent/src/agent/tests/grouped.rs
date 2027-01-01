@@ -164,6 +164,7 @@ async fn done_counts_only_when_the_checked_result_is_there() {
                 height: 20,
             },
             handle: None,
+            borrowed: false,
         }]);
         let mut batch = crate::stream::Batch::default();
         let args = serde_json::json!({"steps": [key("down"), check], "done": "Saved."}).to_string();

@@ -103,6 +103,12 @@ impl<D: Desktop> Tools<D> {
         if let Some(observer) = &mut self.observer {
             observer("script", None);
         }
+        // Not a call of run's: the saved chat gets it from here, after what its own calls save.
+        let outer = std::mem::take(&mut self.seen);
+        let told = self.chat.clone().map(|chat| {
+            let call = Call::Script { code: code.into() };
+            super::chat::Told::new(chat, &call, &mut self.seen)
+        });
         let mut ran = Ran::default();
         let result = self.script_run(id, code, &mut ran).await;
         if !result.ok {
@@ -111,6 +117,10 @@ impl<D: Desktop> Tools<D> {
         if let Some(observer) = &mut self.observer {
             observer("script", Some(&result));
         }
+        if let Some(told) = told {
+            told.done(&result, self.seen);
+        }
+        self.seen.add(outer);
         (result, ran)
     }
 
@@ -232,6 +242,7 @@ impl<D: Desktop> Tools<D> {
         for (_, call) in calls {
             if *first {
                 footing.seen = self.clean_sample().await;
+                footing.controls = self.elements.items().to_vec();
             }
             self.ready(&call, footing, *first)
                 .await
@@ -241,9 +252,9 @@ impl<D: Desktop> Tools<D> {
             let handoff = policy == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
             let drawn = super::group::crossed(&call);
-            self.quiet = true;
+            let pace = std::mem::replace(&mut self.pace, Pace::Step);
             let result = self.run(id, call).await;
-            self.quiet = false;
+            self.pace = pace;
             ran.acted |= policy.effect() || policy == Policy::Move;
             ran.looked |= policy.needs_frame();
             if !result.ok || self.has_ended() || self.limited {
@@ -320,6 +331,23 @@ fn end(why: impl Into<String>) -> Fail {
     ))
 }
 
+/// Models slip into JavaScript, and the parser's own words do not say what to write instead.
+const SYNTAX: &str = "This is Rhai, not JavaScript: text goes in \"...\" or backticks ('a' is a single character), a loop is for x in list { }, a function is |x| x + 1 and a map is #{a: 1}";
+
+/// The code around an error: a line can be thousands of characters long.
+fn near(code: &str, at: Position) -> String {
+    let (Some(line), Some(column)) = (at.line(), at.position()) else {
+        return String::new();
+    };
+    let line = code.lines().nth(line - 1).unwrap_or_default();
+    let part: String = line
+        .chars()
+        .skip(column.saturating_sub(21))
+        .take(40)
+        .collect();
+    format!(", near `{}`", part.trim())
+}
+
 fn interpret(code: &str, host: Host) {
     let tx = host.tx.clone();
     let host = Rc::new(host);
@@ -363,12 +391,13 @@ fn interpret(code: &str, host: Host) {
     returning_text(&mut engine);
     register(&mut engine, &host);
     let error = engine.run(code).err().map(|mut error| {
-        let line = error.take_position().line();
+        let at = error.take_position();
         let why = match *error {
             EvalAltResult::ErrorTerminated(why, _) => why.to_string(),
+            EvalAltResult::ErrorParsing(..) => format!("{error}{}. {SYNTAX}", near(code, at)),
             other => other.to_string(),
         };
-        (why, line)
+        (why, at.line())
     });
     let output = output.borrow().0.clone();
     let _ = tx.send(Ask::Done { output, error });

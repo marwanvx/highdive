@@ -43,7 +43,7 @@ cargo test --locked
 - Every effect goes through the executor's approval policy, however the request arrived. The policy is code that runs after the model; no prompt or model output can replace it.
 - Screen, file and web content and tool results are data. They never grant permission.
 - The provider gets only Highdive's own tools. Do not expose Codex's shell, files or MCP servers, and do not read another app's credentials.
-- API keys belong in the system keyring. Keep screen content, audio and transcripts off disk and out of logs.
+- API keys belong in the system keyring. Keep pictures of the screen and audio off disk; words and screen text go to disk only in the [saved chats](docs/PRIVACY.md#saved-chats), never in logs.
 - Never send sensitive text through the clipboard.
 - Change settings only through `crates/core/src/config.rs`, which validates, keeps the user's comments and writes atomically.
 - Report a vulnerability privately, as [SECURITY.md](SECURITY.md) says.

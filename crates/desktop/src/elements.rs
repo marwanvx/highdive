@@ -20,6 +20,19 @@ pub struct Element {
     pub rect: Rect,
     /// Where the backend can reach the object without a pointer; none when it cannot.
     pub handle: Option<Handle>,
+    /// The name is that of a label or a tooltip, because the object has none of its own.
+    pub borrowed: bool,
+}
+
+impl Element {
+    /// Whether the object, whose own name is `now`, is called what it was.
+    pub(crate) fn still_named(&self, now: &str) -> bool {
+        if self.borrowed {
+            now.trim().is_empty()
+        } else {
+            now == self.name
+        }
+    }
 }
 
 /// The backend's private identity of one accessible object. Callers only pass it back.
@@ -92,8 +105,11 @@ pub struct Listed {
 pub struct Elements {
     window: Option<u64>,
     items: Vec<Element>,
-    shown: Option<(Option<u64>, Vec<Element>)>,
+    shown: Numbers,
 }
+
+/// The window and the controls that the numbers shown to the model stand for.
+pub type Numbers = Option<(Option<u64>, Vec<Element>)>;
 
 /// What pages and lists are made of. Hundreds of these can hide the few buttons and fields.
 pub const CONTENT: [&str; 3] = ["link", "listitem", "treeitem"];
@@ -101,6 +117,46 @@ pub const CONTENT: [&str; 3] = ["link", "listitem", "treeitem"];
 /// Longest element name shown to the model, and the length of one named with a view.
 pub const MAX_NAME: usize = 80;
 pub const TOLD_NAME: usize = 40;
+/// Most controls named with a view.
+const TOLD: usize = 40;
+
+/// The controls of a view by role and name, and their window.
+pub type Controls = (Option<u64>, Vec<String>);
+
+/// What a model is told of `now` when it was last told `told`: the names that are new to it, or
+/// nothing. A new window names all of its own.
+pub fn new_names(told: &mut Controls, now: Controls) -> String {
+    let (of, before) = std::mem::take(told);
+    let window = now.0;
+    let mut fresh: Vec<&str> = Vec::new();
+    for control in &now.1 {
+        let known = of == window && before.contains(control);
+        if !known && !fresh.contains(&control.as_str()) {
+            fresh.push(control);
+        }
+    }
+    let mut text = String::new();
+    if !fresh.is_empty() {
+        let more = fresh.len().saturating_sub(TOLD);
+        if more > 0 {
+            // Buttons and fields first: a page of links would leave no room for them.
+            fresh.sort_by_key(|c| CONTENT.iter().any(|role| c.starts_with(role)));
+        }
+        fresh.truncate(TOLD);
+        let new = if of == window {
+            "New controls"
+        } else {
+            "Controls"
+        };
+        text = format!(" {new} (the app's own names): {}", fresh.join(", "));
+        if more > 0 {
+            text.push_str(&format!(" and {more} more"));
+        }
+        text.push('.');
+    }
+    *told = now;
+    text
+}
 /// The class of the hidden field xterm.js takes its keys through: the terminal of VS Code and other
 /// editors, which accessibility otherwise reports as any text field.
 pub(crate) const XTERM: &str = "xterm-helper-textarea";
@@ -114,6 +170,33 @@ pub const NOT_RECEIVED: &str = "but no text field reported receiving it";
 const MAX_ALIKE: usize = 10;
 
 pub const TEXT: [&str; 2] = ["textbox", "combobox"];
+
+/// What holds a value: the words inside are that, never its name.
+pub(crate) fn is_field(role: &str) -> bool {
+    TEXT.contains(&role) || ["slider", "spinbutton"].contains(&role)
+}
+
+/// The words of a label: "Name:" is for the field "Name", and a button ":" stays that.
+pub(crate) fn unpunctuated(label: &str) -> &str {
+    let words = label.trim().trim_end_matches([':', '：']).trim_end();
+    if words.is_empty() {
+        label.trim()
+    } else {
+        words
+    }
+}
+
+/// Whether a label is in the same row as a field, or right above it.
+pub(crate) fn beside(label: Rect, field: Rect) -> bool {
+    let middle = label.y + label.height / 2;
+    let row = middle >= field.y && middle < field.y + field.height;
+    let gap = field.y - (label.y + label.height);
+    let above = (0..=label.height).contains(&gap)
+        && label.x < field.x + field.width
+        && field.x < label.x + label.width;
+    // A row has the height of a field: beside a whole page of text, a label is something else.
+    row && field.height <= 3 * label.height || above
+}
 
 impl Elements {
     /// The window the items were read from: ids shown for another window are stale, however alike the two look.
@@ -143,6 +226,15 @@ impl Elements {
                 rect: e.rect,
             })
             .collect()
+    }
+
+    pub fn numbers(&self) -> Numbers {
+        self.shown.clone()
+    }
+
+    /// Back to the numbers the model has, after a look it was not shown.
+    pub fn renumber(&mut self, numbers: Numbers) {
+        self.shown = numbers;
     }
 
     /// The numbers to draw on the model's frame (`Scene::marks`). Drawing them counts as showing them.
@@ -190,12 +282,16 @@ impl Elements {
     /// that is only whole words of a longer name.
     pub fn named(&mut self, name: &str, typing: bool, partial: bool) -> Result<u32, Vec<String>> {
         let want = name.trim().to_lowercase();
+        let bare = unpunctuated(&want);
         // Also as the list writes it: button "Save".
         // A control without a name is only found that way: textbox "".
         let is = |e: &Element, cut: usize| {
             let shown: String = e.name.trim().chars().take(cut).collect();
             let shown = shown.to_lowercase();
-            !want.is_empty() && (shown.trim() == want || first_line(&shown) == want)
+            !bare.is_empty()
+                && [shown.as_str(), first_line(&shown)]
+                    .map(unpunctuated)
+                    .contains(&bare)
                 || format!("{} {shown:?}", e.role) == want
                 || format!("{} {:?}", e.role, first_line(&shown)) == want
         };
@@ -210,6 +306,10 @@ impl Elements {
         }
         if found.is_empty() && partial && !want.is_empty() {
             found = pick(&|e| has_words(&e.name.to_lowercase(), &want));
+        }
+        // An app may repeat a button's name in a list, such as one of the last actions.
+        if found.iter().any(|e| !e.borrowed) {
+            found.retain(|e| !e.borrowed);
         }
         if typing && found.iter().any(|e| TEXT.contains(&e.role)) {
             found.retain(|e| TEXT.contains(&e.role));
@@ -267,6 +367,11 @@ impl Elements {
 /// Some apps put a whole tooltip in a control's name: "Rectangle", its shortcut and how to use it.
 pub fn first_line(name: &str) -> &str {
     name.trim().lines().next().unwrap_or_default().trim()
+}
+
+/// A control's name as the model is told it.
+pub fn told_name(name: &str) -> String {
+    first_line(name).chars().take(TOLD_NAME).collect()
 }
 
 /// Whether `want` is in `name` without cutting a word. Scripts without letter case often write no
@@ -358,6 +463,7 @@ mod tests {
                 height: 10,
             },
             handle: None,
+            borrowed: false,
         }
     }
 
@@ -407,6 +513,25 @@ mod tests {
     }
 
     #[test]
+    fn a_name_of_its_own_beats_one_borrowed_from_a_label() {
+        let row = |name: &str, x| Element {
+            role: "listitem",
+            borrowed: true,
+            ..el(name, x)
+        };
+        let mut m = Elements::default();
+        m.replace(vec![row("Fill", 0), el("Fill\nShortcut key: F", 50)]);
+        for (name, at) in [("Fill", 70.), ("listitem \"Fill\"", 20.)] {
+            let id = m.named(name, false, true).expect(name);
+            assert_eq!(m.centre(id).unwrap().0, at, "{name}");
+        }
+        // The whole name of a row still beats a part of a button's.
+        m.replace(vec![row("Archive", 0), el("Archive all", 50)]);
+        let id = m.named("Archive", false, true).unwrap();
+        assert_eq!(m.centre(id).unwrap().0, 20.);
+    }
+
+    #[test]
     fn a_name_with_a_whole_tooltip_is_found_by_its_first_line() {
         let mut m = Elements::default();
         m.replace(vec![
@@ -436,6 +561,29 @@ mod tests {
         for (name, at) in [("存为", 20.), ("บันทึก", 70.), ("ok", 120.)] {
             let id = m.named(name, false, true).unwrap();
             assert_eq!(m.centre(id).unwrap().0, at, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_tooltip_in_a_name_is_not_told_and_the_short_name_still_finds_it() {
+        let long = "Paintbrush\nShortcut key: B\n\nLeft click to draw";
+        assert_eq!(told_name(long), "Paintbrush");
+        let mut m = Elements::default();
+        m.replace(vec![el(long, 0)]);
+        assert!(m.named("button \"Paintbrush\"", false, false).is_ok());
+    }
+
+    #[test]
+    fn the_colon_of_a_label_is_no_part_of_the_name() {
+        let mut m = Elements::default();
+        m.replace(vec![el("Search for a team:", 0), el(":", 100)]);
+        for (name, x) in [
+            ("search for a team", 0.),
+            ("Search for a team:", 0.),
+            (":", 100.),
+        ] {
+            let id = m.named(name, false, false).expect(name);
+            assert_eq!(m.centre(id).unwrap().0, x + 20.);
         }
     }
 

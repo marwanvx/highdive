@@ -4,7 +4,7 @@ use crate::{
     desktop::{Desktop, Screens, Trail, View, drawing, focus_id, pixels, pointing, uncovered},
     image::Image,
     linux::elements::{
-        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+        field_text, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
     },
 };
 use highdive_core::{
@@ -16,6 +16,7 @@ use highdive_desktop::{
     adapters::{Capture, Input},
     capture::filter::{Rect, blank, denied},
     coords::{self, Limit, Stream},
+    cursor::Cursor,
     elements::{
         Element, Operability, Outcome,
         atspi::{Coords, Values},
@@ -41,6 +42,8 @@ pub struct X11Desktop {
     /// Where drawings go: the daemon shows them on the bar's Qt overlay.
     overlay: Option<Link>,
     pointer: Trail,
+    /// Keeps the user's pointer from covering Highdive's own, as long as that one is up.
+    cursor: Option<Cursor>,
     shown: Option<FrameTarget>,
     values: Values,
     pub limit: Option<Limit>,
@@ -52,6 +55,7 @@ impl X11Desktop {
             x11,
             overlay: None,
             pointer: Trail::default(),
+            cursor: None,
             shown: None,
             values: Values::default(),
             limit: None,
@@ -216,6 +220,10 @@ impl Desktop for X11Desktop {
         let cue = pointing(authorized)?;
         // Without a compositor the pointer's window would be a black box over what it points at.
         if self.x11.composited() {
+            // One that cannot be hidden is only in the way.
+            if self.overlay.is_some() && self.cursor.is_none() {
+                self.cursor = Cursor::start().ok();
+            }
             self.cue(cue);
         }
         Ok(())
@@ -226,6 +234,7 @@ impl Desktop for X11Desktop {
     }
 
     async fn remove_pointer(&mut self) {
+        self.cursor = None;
         self.cue(Cue::Gone);
     }
 
@@ -277,24 +286,7 @@ impl Desktop for X11Desktop {
         &mut self,
         query: highdive_desktop::elements::FieldQuery<'_>,
     ) -> io::Result<Option<highdive_desktop::elements::FieldSample>> {
-        use highdive_desktop::elements::FieldQuery;
-        if matches!(query, FieldQuery::After(None)) {
-            return self.values.focused(None, query).await;
-        }
-        let id = self.focused_window().await;
-        if let FieldQuery::After(Some(target)) = query
-            && id != Some(target.window())
-        {
-            return Ok(None);
-        }
-        let top = self.x11.toplevels().ok().and_then(field_toplevel);
-        let sample = self.values.focused(id.zip(top), query).await?;
-        if sample.as_ref().is_some_and(|value| value.target.is_some())
-            && self.focused_window().await != id
-        {
-            return Ok(None);
-        }
-        Ok(sample)
+        field_text!(self, self.x11.toplevels().ok(), query)
     }
 
     async fn listen(&mut self) {
@@ -307,7 +299,9 @@ impl Desktop for X11Desktop {
 
     async fn text_at(&mut self, (x, y): (f64, f64)) -> io::Result<Option<String>> {
         // The root is the screen: global logical points are AT-SPI screen coordinates.
-        self.values.at(Coords::Screen, x as i32, y as i32).await
+        (self.values)
+            .at(Coords::Screen, x.round() as i32, y.round() as i32)
+            .await
     }
 
     async fn locate(&mut self, x: f64, y: f64) -> io::Result<(f64, f64)> {

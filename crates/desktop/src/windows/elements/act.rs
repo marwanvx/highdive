@@ -114,7 +114,7 @@ fn check(s: &Session, element: &Element) -> io::Result<Checked> {
     let now = unsafe { cached.BuildUpdatedCache(&s.acting) }.map_err(|_| changed())?;
     let away = flag(&now, UIA_IsOffscreenPropertyId);
     if role(&now) != Some(element.role)
-        || name(&now) != element.name
+        || !element.still_named(&name(&now))
         || away
         || bounds(&now) != element.rect
     {

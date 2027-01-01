@@ -3,63 +3,16 @@
 mod installed;
 
 use super::*;
-use crate::action::{Action, Control, Effect, Executor, Target};
-use tokio::{
-    io::{DuplexStream, duplex},
-    task::JoinHandle,
-};
+use crate::engine::transcript::{Host, frame, replay};
+use tokio::{io::DuplexStream, task::JoinHandle};
 
 const HANDSHAKE: &str = include_str!("transcripts/handshake.jsonl");
 
 type Fake = Codex<DuplexStream, DuplexStream>;
 
-fn subset(want: &Value, got: &Value) -> bool {
-    match (want, got) {
-        (Value::Object(w), Value::Object(g)) => w
-            .iter()
-            // A wanted null means the key must not be sent.
-            .all(|(k, v)| g.get(k).map_or(v.is_null(), |x| subset(v, x))),
-        (Value::Array(w), Value::Array(g)) => {
-            w.len() == g.len() && w.iter().zip(g).all(|(a, b)| subset(a, b))
-        }
-        _ => want == got,
-    }
-}
-
-/// Replays a recorded transcript: `in` lines must match what the client sends, in order,
-/// `out` lines are what app-server sends. The client sending anything else fails the test.
 fn fake_server(transcript: String) -> (Fake, JoinHandle<()>) {
-    let (client_tx, server_rx) = duplex(1 << 20);
-    let (server_tx, client_rx) = duplex(1 << 20);
-    let server = tokio::spawn(async move {
-        let mut lines = BufReader::new(server_rx).lines();
-        let mut tx = server_tx;
-        for (n, step) in transcript.lines().filter(|l| !l.is_empty()).enumerate() {
-            let step: Value = serde_json::from_str(step).unwrap();
-            if let Some(want) = step.get("in") {
-                let got = lines
-                    .next_line()
-                    .await
-                    .unwrap()
-                    .unwrap_or_else(|| panic!("step {n}: client closed, wanted {want}"));
-                let got: Value = serde_json::from_str(&got).unwrap();
-                assert!(
-                    subset(want, &got),
-                    "step {n}: wanted {want}, client sent {got}"
-                );
-            } else {
-                tx.write_all(format!("{}\n", step["out"]).as_bytes())
-                    .await
-                    .unwrap();
-            }
-        }
-        assert_eq!(
-            lines.next_line().await.unwrap(),
-            None,
-            "client sent a line after the transcript"
-        );
-    });
-    (Codex::connect(client_rx, client_tx, None), server)
+    let (rx, tx, server) = replay(transcript);
+    (Codex::connect(rx, tx, None), server)
 }
 
 fn tools() -> Vec<ToolSpec> {
@@ -124,63 +77,6 @@ async fn a_recording_is_the_one_turn_input_beside_the_screen_only_for_a_model_th
     server.await.unwrap();
 }
 
-/// Stands in for the registry: the one scroll the task allows passes, anything else is denied.
-struct Host {
-    executor: Executor,
-    calls: Vec<String>,
-    phases: Vec<crate::task::Phase>,
-}
-
-impl Host {
-    fn new() -> Self {
-        Self {
-            executor: Executor::new(Target::Focused, Effect::Control(Control::VolumeDown)),
-            calls: Vec::new(),
-            phases: Vec::new(),
-        }
-    }
-}
-
-impl ToolHost for Host {
-    fn progress(&mut self, phase: crate::task::Phase) {
-        self.phases.push(phase);
-    }
-    async fn call(&mut self, name: &str, args: Value) -> super::super::ToolOutput {
-        self.calls.push(name.into());
-        let control = if args["direction"] == "down" {
-            Control::VolumeDown
-        } else {
-            Control::VolumeUp
-        };
-        let action = Action {
-            target: Target::Focused,
-            effect: Effect::Control(control),
-        };
-        match self.executor.execute(action, |_| ()) {
-            Ok(()) => super::super::ToolOutput {
-                ok: true,
-                text: "scrolled".into(),
-                image: Some(Image {
-                    mime: "image/png",
-                    bytes: b"png".to_vec(),
-                }),
-            },
-            Err(_) => super::super::ToolOutput {
-                ok: false,
-                text: "blocked by action safety".into(),
-                image: None,
-            },
-        }
-    }
-}
-
-fn frame() -> Image {
-    Image {
-        mime: "image/png",
-        bytes: b"png".to_vec(),
-    }
-}
-
 #[tokio::test]
 async fn frame_is_attached_as_image_input() {
     let (mut codex, server) = session(include_str!("transcripts/image_reply.jsonl")).await;
@@ -204,8 +100,6 @@ async fn thread_registers_only_the_catalogue_and_is_reused() {
             .unwrap(),
         "one"
     );
-    // The tier is read per turn: the warm thread is kept and the next turn thinks harder.
-    codex.set_thinking(crate::Thinking::High);
     assert_eq!(codex.run("again", None, &mut host).await.unwrap(), "two");
     drop(codex);
     server.await.unwrap();
@@ -399,7 +293,7 @@ async fn shell_approval_is_refused_and_cancels_the_turn() {
         .await
         .unwrap_err();
     assert!(
-        matches!(err, EngineError::Forbidden(m) if m == "item/commandExecution/requestApproval")
+        matches!(err, EngineError::Forbidden(_, m) if m == "item/commandExecution/requestApproval")
     );
     drop(codex);
     server.await.unwrap();
@@ -422,7 +316,7 @@ async fn items_that_run_commands_edit_files_or_browse_cancel_the_turn() {
                 .await
                 .unwrap_err();
             assert!(
-                matches!(err, EngineError::Forbidden(m) if m == item),
+                matches!(err, EngineError::Forbidden(_, m) if m == item),
                 "{item}"
             );
             drop(codex);
@@ -440,7 +334,7 @@ async fn mcp_startup_during_handshake_is_forbidden() {
     ));
     assert!(matches!(
         codex.handshake().await,
-        Err(EngineError::Forbidden(_))
+        Err(EngineError::Forbidden(..))
     ));
     drop(codex);
     server.await.unwrap();
@@ -531,10 +425,52 @@ async fn signed_out_codex_sends_nothing_further() {
     let (mut codex, server) = fake_server(signed_out);
     assert!(matches!(
         codex.handshake().await,
-        Err(EngineError::NotSignedIn)
+        Err(EngineError::NotSignedIn(Program::Codex))
     ));
     drop(codex);
     server.await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_codex_started_ahead_opens_no_thread_until_the_request_and_is_the_one_it_uses() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("codex");
+    let heard = dir.path().join("heard");
+    let body = r#"#!/bin/sh
+case "$*" in
+*"mcp list"*) echo '[]' ;;
+*"debug models"*) exit 1 ;;
+*)
+    n=0
+    while read -r line; do
+        printf '%s\n' "$line" >> 'HEARD'
+        case "$line" in
+        *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+        *'"account/read"'*) echo '{"id":2,"result":{"account":{"type":"chatgpt"}}}' ;;
+        *'"model/list"'*) echo '{"id":3,"result":{"data":[{"id":"m","isDefault":true}]}}' ;;
+        *'"thread/start"'*) echo '{"id":4,"result":{"thread":{"id":"t"}}}' ;;
+        esac
+    done ;;
+esac
+"#;
+    std::fs::write(&fake, body.replace("HEARD", &heard.display().to_string())).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sent = || std::fs::read_to_string(&heard).unwrap();
+    let consent = Consent::granted(Some(fake.clone()), None);
+    let ahead = Codex::ahead(consent.clone()).await.unwrap();
+    assert!(!sent().contains("thread/start"), "{}", sent());
+    assert!(ahead.fits(&consent));
+    assert!(!ahead.fits(&Consent::granted(Some(fake), Some("other".into()))));
+    let codex = ahead
+        .open(&tools(), "my instructions", crate::Thinking::Low)
+        .await
+        .unwrap();
+    assert_eq!(codex.thread, "t");
+    // One app-server: it was initialized once.
+    assert_eq!(sent().matches(r#""initialize""#).count(), 1);
+    assert!(sent().contains("my instructions"));
 }
 
 /// Live smoke on the user's Codex: `model/list`, then an ephemeral thread (no model request)

@@ -3,7 +3,7 @@
 use super::Tools;
 use crate::desktop::Desktop;
 use highdive_core::{action::Element, budget, risk};
-use highdive_desktop::elements::{SELECTED_CHARS, TOLD_NAME};
+use highdive_desktop::elements::{SELECTED_CHARS, told_name};
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
@@ -74,7 +74,7 @@ fn focus_line(control: &Element) -> Option<String> {
     if risk::private_field(control) || control.role == "document" {
         return None;
     }
-    let name: String = control.name.trim().chars().take(TOLD_NAME).collect();
+    let name = told_name(&control.name);
     let role = &control.role;
     Some(if name.is_empty() {
         format!("\nFocused: {role}.")
@@ -110,8 +110,12 @@ mod tests {
             "\nFocused: textbox \"Search mail\"."
         );
         assert_eq!(told("textbox", " ", plain).await, "\nFocused: textbox.");
-        let long = told("button", &"é\n".repeat(100), plain).await;
-        assert_eq!(long.matches('é').count(), TOLD_NAME / 2, "{long}");
+        let long = told("button", &"é ".repeat(100), plain).await;
+        assert_eq!(
+            long.matches('é').count(),
+            highdive_desktop::elements::TOLD_NAME / 2,
+            "{long}"
+        );
         assert_eq!(long.lines().count(), 2, "a name stays on its line: {long}");
     }
 

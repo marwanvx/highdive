@@ -39,6 +39,8 @@ fn lock_screen() -> Option<MutexGuard<'static, ()>> {
 
 struct Ui {
     _screen: Option<MutexGuard<'static, ()>>,
+    /// A private X server forgets the panel when its last client leaves.
+    _panel: RustConnection,
     child: Child,
     _runtime: tempfile::TempDir,
     config: tempfile::TempDir,
@@ -151,11 +153,13 @@ impl Ui {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("keyfile"), settings).unwrap();
         }
-        set_work_area(PANEL);
+        let panel = set_work_area(PANEL);
         let mut child = Command::new(binary)
             .envs(env.iter().copied())
             .env("XDG_RUNTIME_DIR", runtime.path())
             .env("XDG_CONFIG_HOME", home.path())
+            // Settings can delete saved chats: never the user's.
+            .env("XDG_STATE_HOME", home.path())
             .env("QT_QUICK_BACKEND", "software")
             .env_remove("WAYLAND_DISPLAY")
             // The page talks to the keyring on the session bus: never to the user's.
@@ -173,6 +177,7 @@ impl Ui {
         stream.write_all(b"{\"status\":\"running\"}\n").unwrap();
         Self {
             _screen: screen,
+            _panel: panel,
             child,
             _runtime: runtime,
             config: home,
@@ -214,7 +219,7 @@ fn x_connect() -> (RustConnection, usize) {
 }
 
 /// What a desktop's panel does: say where windows may go (_NET_WORKAREA), as Qt reads it for the bar.
-fn set_work_area(top: u32) {
+fn set_work_area(top: u32) -> RustConnection {
     let (c, screen) = x_connect();
     let s = &c.setup().roots[screen];
     let (root, w, h) = (
@@ -242,6 +247,7 @@ fn set_work_area(top: u32) {
     c.flush().unwrap();
     // The bar reads it when it starts: be sure the server has it.
     c.get_input_focus().unwrap().reply().unwrap();
+    c
 }
 
 fn connect() -> (RustConnection, Window, u16, u16) {
@@ -453,6 +459,18 @@ fn a_drawing_lands_on_its_pixels_on_a_scaled_screen() {
     );
 }
 
+/// The desktop says where its panel ends in the screen's own pixels, on a scaled screen too.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_bar_is_right_below_the_panel_on_a_scaled_screen() {
+    let _ui = Ui::start_with("", &[("QT_SCALE_FACTOR", "2")]);
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    until("it to be right below the panel", || {
+        (whole(&c, bar).1 == PANEL as i16).then_some(())
+    });
+}
+
 /// Highdive's own pointer: its tip where it was sent, orange, click-through, masked like any drawing,
 /// hidden for a picture, and apart from the model's drawings. Scaled screens keep the tip in place.
 #[test]
@@ -535,7 +553,7 @@ fn our_pointer_is_drawn_click_through_and_apart_from_the_drawings() {
     }
 }
 
-/// The part of the window in use (its input shape), or all of it.
+/// The box around the parts of the window in use (its input shape), or all of it. This is what masks take.
 fn geometry(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
     let whole = whole(c, w);
     let input = shape::get_rectangles(c, w, shape::SK::INPUT)
@@ -543,15 +561,38 @@ fn geometry(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
         .reply()
         .unwrap()
         .rectangles;
-    match input[..] {
-        [r] => (
-            whole.0 + r.x,
-            whole.1 + r.y,
-            r.width.min(whole.2),
-            r.height.min(whole.3),
-        ),
-        _ => whole,
+    let Some(first) = input.first() else {
+        return whole;
+    };
+    let end = |r: &Rectangle| (r.x + r.width as i16, r.y + r.height as i16);
+    let (mut x0, mut y0, (mut x1, mut y1)) = (first.x, first.y, end(first));
+    for r in &input[1..] {
+        (x0, y0) = (x0.min(r.x), y0.min(r.y));
+        (x1, y1) = (x1.max(end(r).0), y1.max(end(r).1));
     }
+    (
+        whole.0 + x0,
+        whole.1 + y0,
+        ((x1 - x0) as u16).min(whole.2),
+        ((y1 - y0) as u16).min(whole.3),
+    )
+}
+
+/// From the bar window's top: the drop's middle, the row of words and the row of tools, at 100 %.
+const DROP_Y: i16 = 46;
+const ROW_Y: i16 = 97;
+const TOOLS_Y: i16 = 123;
+
+/// A point of the bar window at this height, `off` from its middle.
+fn at_bar(c: &RustConnection, bar: Window, off: i16, y: i16) -> (i16, i16) {
+    let g = whole(c, bar);
+    (g.0 + g.2 as i16 / 2 + off, g.1 + y)
+}
+
+fn point_at(c: &RustConnection, root: Window, (x, y): (i16, i16)) {
+    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x, y, 0)
+        .unwrap();
+    c.flush().unwrap();
 }
 
 fn whole(c: &RustConnection, w: Window) -> (i16, i16, u16, u16) {
@@ -700,6 +741,98 @@ fn drag(c: &RustConnection, root: Window, from: (i16, i16), to: (i16, i16)) {
     pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
 }
 
+/// A drag that is over before the bar has caught up, as on a slow PC. A stopped bar sees it all at once, the
+/// moves squeezed into one; a running one gets a burst of moves faster than its window follows.
+fn drag_late(
+    c: &RustConnection,
+    root: Window,
+    stopped: Option<u32>,
+    from: (i16, i16),
+    to: (i16, i16),
+) {
+    let pointer = |kind, detail, x, y| {
+        c.xtest_fake_input(kind, detail, 0, root, x, y, 0).unwrap();
+        c.flush().unwrap();
+    };
+    let signal = |how: &str| {
+        if let Some(bar) = stopped {
+            let status = Command::new("kill").args([how, &bar.to_string()]).status();
+            assert!(status.unwrap().success());
+        }
+    };
+    // The pointer comes to rest on the window first: entering it is no part of the drag.
+    pointer(MOTION_NOTIFY_EVENT, 0, from.0, from.1);
+    pause(300);
+    signal("-STOP");
+    pointer(BUTTON_PRESS_EVENT, 1, 0, 0);
+    // A press the bar has not seen yet when the moves come is one more thing it is late for, not the test.
+    pause(50);
+    for i in 1..=50 {
+        let part = |a: i16, b: i16| (i32::from(a) + i32::from(b - a) * i / 50) as i16;
+        pointer(
+            MOTION_NOTIFY_EVENT,
+            0,
+            part(from.0, to.0),
+            part(from.1, to.1),
+        );
+    }
+    pointer(BUTTON_RELEASE_EVENT, 1, 0, 0);
+    signal("-CONT");
+    pause(900);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_reply_dragged_while_it_is_busy_ends_at_the_pointer() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Status {
+        state: "done".into(),
+        text: "Moved".into(),
+    });
+    let reply = until("the reply", || window(&c, root, "Highdive reply"));
+    pause(300);
+    let middle = || {
+        let g = geometry(&c, reply);
+        (g.0 + g.2 as i16 / 2, g.1 + g.3 as i16 / 2)
+    };
+    for (stopped, to) in [(Some(ui.child.id()), (300, 500)), (None, (600, 300))] {
+        drag_late(&c, root, stopped, middle(), to);
+        let at = middle();
+        assert!(
+            (at.0 - to.0).abs() < 8 && (at.1 - to.1).abs() < 8,
+            "stopped {}: {at:?}, not {to:?}",
+            stopped.is_some()
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_bar_dragged_while_it_is_busy_ends_at_the_pointer() {
+    let ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(500);
+    // By the middle: with the pointer on it the bar is wider.
+    let place = || {
+        let g = geometry(&c, bar);
+        (g.0 + g.2 as i16 / 2, g.1)
+    };
+    for (stopped, by) in [(Some(ui.child.id()), (-150, 250)), (None, (250, 100))] {
+        let start = place();
+        let grab = at_bar(&c, bar, 0, DROP_Y);
+        drag_late(&c, root, stopped, grab, (grab.0 + by.0, grab.1 + by.1));
+        let end = place();
+        let off = (end.0 - start.0 - by.0, end.1 - start.1 - by.1);
+        assert!(
+            off.0.abs() < 8 && off.1.abs() < 8,
+            "stopped {}: off by {off:?}",
+            stopped.is_some()
+        );
+    }
+}
+
 fn click(c: &RustConnection, root: Window, x: i16, y: i16) {
     press(c, root, x, y, 1);
 }
@@ -783,10 +916,7 @@ fn the_bar_stays_where_the_user_drags_it_and_opens_upward_at_the_bottom() {
     pause(500);
     let home = whole(&c, bar);
     // On the word that opens the text box when clicked.
-    let grab = || {
-        let g = geometry(&c, bar);
-        (g.0 + 80, g.1 + 32)
-    };
+    let grab = || at_bar(&c, bar, 0, DROP_Y);
     let inside = |g: (i16, i16, u16, u16)| {
         g.0 >= 0 && g.1 >= 0 && g.0 + g.2 as i16 <= w as i16 + 1 && g.1 + g.3 as i16 <= h as i16
     };
@@ -802,7 +932,7 @@ fn the_bar_stays_where_the_user_drags_it_and_opens_upward_at_the_bottom() {
         "a drag is no click"
     );
     let low = geometry(&c, bar);
-    assert!(low.1 > h as i16 - 130 && inside(low), "{low:?}");
+    assert!(low.1 > h as i16 - 190 && inside(low), "{low:?}");
     assert!(
         aim.0 > low.0 && aim.0 < low.0 + low.2 as i16,
         "still under the pointer: {low:?}"
@@ -892,8 +1022,13 @@ fn a_typed_yes_that_answered_nothing_is_said() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
     ui.send(&VoiceEvent::Listening);
-    let g = geometry(&c, until("the bar", || window(&c, root, "Highdive")));
-    click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
+    let (x, y) = at_bar(
+        &c,
+        until("the bar", || window(&c, root, "Highdive")),
+        0,
+        DROP_Y,
+    );
+    click(&c, root, x, y);
     let input = until("the text box", || window(&c, root, "Highdive input"));
     let g = geometry(&c, input);
     click(&c, root, g.0 + 100, g.1 + 20);
@@ -911,6 +1046,52 @@ fn a_typed_yes_that_answered_nothing_is_said() {
     until("the reply", || window(&c, root, "Highdive reply"));
 }
 
+/// GNOME never draws an XWayland window again that shrank as it was hidden (mutter issue 5080), so every
+/// later text box was invisible. No private X screen shows that, but it shows the order of the two.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn the_text_box_is_not_resized_as_it_closes() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    ui.send(&VoiceEvent::Listening);
+    for end in [ESCAPE, RETURN] {
+        let (x, y) = at_bar(
+            &c,
+            until("the bar", || window(&c, root, "Highdive")),
+            0,
+            DROP_Y,
+        );
+        click(&c, root, x, y);
+        let input = until("the text box", || window(&c, root, "Highdive input"));
+        let g = geometry(&c, input);
+        click(&c, root, g.0 + 100, g.1 + 20);
+        type_keys(&c, &text_keys(&"two lines ".repeat(8)));
+        until("a second line", || (whole(&c, input).3 > g.3).then_some(()));
+        pause(300);
+        let tall = whole(&c, input).3;
+        let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        c.change_window_attributes(input, &watch)
+            .unwrap()
+            .check()
+            .unwrap();
+        // What the box did when it closed the last time is still queued.
+        while c.poll_for_event().unwrap().is_some() {}
+        type_keys(&c, &[end]);
+        until("the box to close", || {
+            while let Some(event) = c.poll_for_event().unwrap() {
+                match event {
+                    x11rb::protocol::Event::ConfigureNotify(e) if e.window == input => {
+                        assert_eq!(e.height, tall, "resized while still shown, key {end:#x}");
+                    }
+                    x11rb::protocol::Event::UnmapNotify(e) if e.window == input => return Some(()),
+                    _ => {}
+                }
+            }
+            None
+        });
+    }
+}
+
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
@@ -919,9 +1100,9 @@ fn the_text_box_takes_typed_requests_and_escape_closes_it_without_sending() {
     ui.send(&VoiceEvent::Listening);
     let bar = until("the bar", || window(&c, root, "Highdive"));
     let open = |bar: Window| {
-        // The word on the idle bar opens the box; the bar widens as the pointer arrives.
-        let g = geometry(&c, bar);
-        click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
+        // A click on the drop opens the box.
+        let (x, y) = at_bar(&c, bar, 0, DROP_Y);
+        click(&c, root, x, y);
         until("the text box", || window(&c, root, "Highdive input"))
     };
 
@@ -1006,49 +1187,49 @@ const F8: u32 = 0xffc5;
 const RIGHT: u32 = 0xff53;
 const F9: u32 = 0xffc6;
 
-/// The bar's tools, by how far their middle is from the window's right edge. Close is always last.
-const MIC: i16 = 142;
-const SETTINGS: i16 = 74;
-const CLOSE: i16 = 40;
-/// How much room the drop with Stop takes beside the body while something runs.
-const DROP: i16 = 49;
+/// The tools under the words, counted from the last one, and how many there are. Close is always last.
+#[derive(Clone, Copy)]
+struct Tool {
+    from_last: i16,
+    of: i16,
+}
+const fn tool(from_last: i16, of: i16) -> Tool {
+    Tool { from_last, of }
+}
+impl Tool {
+    fn off(self) -> i16 {
+        (self.of * 30 - 2) / 2 - 14 - 30 * self.from_last
+    }
+}
+/// Idle: microphone, keyboard, settings, close.
+const MIC: Tool = tool(3, 4);
+const SETTINGS: Tool = tool(1, 4);
 
-/// Onto the body of a busy bar, which grows for its buttons.
+/// Onto the drop, which brings the pill and its tools.
 fn enter(c: &RustConnection, root: Window, bar: Window) {
-    let g = geometry(c, bar);
-    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, g.0 + 70, g.1 + 32, 0)
-        .unwrap();
-    c.flush().unwrap();
+    point_at(c, root, at_bar(c, bar, 0, DROP_Y));
     pause(900);
 }
 
 /// Rest the pointer on a button long enough for its hint.
-fn hover_tool(c: &RustConnection, root: Window, bar: Window, from_right: i16) {
-    let g = geometry(c, bar);
-    let at = (g.0 + g.2 as i16 - from_right, g.1 + 32);
-    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, at.0, at.1, 0)
-        .unwrap();
-    c.flush().unwrap();
+fn hover_tool(c: &RustConnection, root: Window, bar: Window, on: Tool) {
+    enter(c, root, bar);
+    point_at(c, root, at_bar(c, bar, on.off(), TOOLS_Y));
     pause(900);
 }
 
-/// The tools show when the pointer comes near, and the bar grows for them: then click one.
-fn click_tool(c: &RustConnection, root: Window, bar: Window, from_right: i16) {
-    let g = geometry(c, bar);
-    c.xtest_fake_input(
-        MOTION_NOTIFY_EVENT,
-        0,
-        0,
-        root,
-        g.0 + g.2 as i16 / 2,
-        g.1 + 34,
-        0,
-    )
-    .unwrap();
-    c.flush().unwrap();
-    pause(900);
-    let g = geometry(c, bar);
-    click(c, root, g.0 + g.2 as i16 - from_right, g.1 + 32);
+/// The tools show when the pointer comes near: then click one.
+fn click_tool(c: &RustConnection, root: Window, bar: Window, on: Tool) {
+    enter(c, root, bar);
+    let (x, y) = at_bar(c, bar, on.off(), TOOLS_Y);
+    click(c, root, x, y);
+}
+
+/// The middle of Stop, at the right end of the row of words. The box around the bar may reach further: it keeps
+/// the room of the longest playful words.
+fn stop_button(c: &RustConnection, bar: Window) -> (i16, i16) {
+    let at = until("Stop", || stop_at(c, bar));
+    (geometry(c, bar).0 + at as i16 + 3, whole(c, bar).1 + ROW_Y)
 }
 
 #[test]
@@ -1062,7 +1243,7 @@ fn clicking_the_gear_reopens_settings_without_losing_the_bar() {
     for _ in 0..3 {
         click_tool(&c, root, bar, SETTINGS);
         // It grew for its buttons, and the window did not move: a moved window shows its old picture for a frame.
-        assert!(geometry(&c, bar).2 > idle.2 + 60);
+        assert!(geometry(&c, bar).2 > idle.2 + 40);
         assert_eq!(whole(&c, bar), placed);
         let page = until("gear opens settings", || {
             window(&c, root, "Highdive settings")
@@ -1095,31 +1276,34 @@ fn a_right_click_on_the_bar_offers_settings_and_quit() {
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(500);
     let idle = geometry(&c, bar);
-    // On the words: the buttons would answer the pointer with their hints.
-    let words = idle.0 + 20;
+    let on_drop = at_bar(&c, bar, 0, DROP_Y);
     let right_click = || {
-        press(&c, root, words, idle.1 + 32, 3);
+        press(&c, root, on_drop.0, on_drop.1, 3);
         pause(900);
         geometry(&c, bar)
     };
     let menu = right_click();
     assert!(menu.3 > idle.3 + 70, "the bar opened downward: {menu:?}");
     shoot(&c, root, menu, "menu");
-    assert!(right_click().3 < idle.3 + 10, "a second one closes it");
+    assert!(right_click().3 < menu.3 - 5, "a second one closes it");
     // Leaving closes it too: a bar without the focus sees no click elsewhere.
     right_click();
-    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
-        .unwrap();
-    c.flush().unwrap();
+    point_at(&c, root, (5, 500));
     until("the menu to close", || {
         (geometry(&c, bar).3 < idle.3 + 10).then_some(())
     });
-    right_click();
-    click(&c, root, words, idle.1 + 6 + 44 + 19);
-    until("Settings", || window(&c, root, "Highdive settings"));
+    let choose = |y: i16| {
+        right_click();
+        let (x, y) = at_bar(&c, bar, 0, y);
+        click(&c, root, x, y);
+    };
+    choose(125);
+    let page = until("Settings", || window(&c, root, "Highdive settings"));
+    // With no window manager the newer window covers the menu.
+    c.configure_window(page, &ConfigureWindowAux::new().y(400))
+        .unwrap();
     // With Settings open, which refuses to close while Highdive runs.
-    right_click();
-    click(&c, root, words, idle.1 + 6 + 44 + 42 + 19);
+    choose(159);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
     assert!(left.success());
 }
@@ -1147,15 +1331,8 @@ fn the_close_button_stops_a_running_task_and_quits() {
     });
     let bar = until("the bar", || window(&c, root, "Highdive"));
     until("Stop at the right", || stop_shown(&c, bar).then_some(()));
-    // While it runs the buttons wait for the pointer; the drop with Stop is outside the body.
-    let g = geometry(&c, bar);
-    let (x, y) = (g.0 + g.2 as i16 / 2, g.1 + 32);
-    c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, x, y, 0)
-        .unwrap();
-    c.flush().unwrap();
-    pause(900);
-    let g = geometry(&c, bar);
-    click(&c, root, g.0 + g.2 as i16 - CLOSE - DROP, g.1 + 32);
+    // While it runs the buttons wait for the pointer: keyboard and close.
+    click_tool(&c, root, bar, tool(0, 2));
     asked_to_stop(&mut ui);
     let left = until("Highdive to quit", || ui.child.try_wait().unwrap());
     assert!(left.success());
@@ -1358,7 +1535,7 @@ fn the_end_of_the_model_list_leads_to_another_provider_by_keyboard() {
     shift_tab(&c);
     type_keys(&c, &[RETURN]);
     pause(600);
-    type_keys(&c, &[TAB, TAB, RETURN]);
+    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
     saved(&ui, r#"engine = "openai""#);
 }
 
@@ -1391,8 +1568,8 @@ fn a_new_install_has_no_provider_until_one_is_picked() {
     open_settings(&mut ui, &c, root);
     pause(500);
     assert!(ui.config_text().is_empty(), "opening chooses nothing");
-    // Without a provider, Model leads straight to the providers. The second one.
-    type_keys(&c, &[TAB, RETURN, TAB, TAB, RETURN]);
+    // Without a provider, Model leads straight to the providers. The third one.
+    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB, RETURN]);
     until("the picked provider", || {
         ui.config_text()
             .contains(r#"engine = "openai""#)
@@ -1473,9 +1650,9 @@ fn an_open_text_box_outlasts_whatever_the_task_does() {
         pause(250);
     };
     // A double-click opens it as a click does.
-    let g = geometry(&c, bar);
+    let (x, y) = at_bar(&c, bar, 0, DROP_Y);
     for _ in 0..2 {
-        click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
+        click(&c, root, x, y);
         pause(60);
     }
     let input = until("the text box", open);
@@ -1639,19 +1816,16 @@ fn the_bar_survives_clicks_keys_and_events_in_any_order() {
             } else {
                 match what {
                     8..=10 => {
-                        // Anywhere on the bar but on X, which ends Highdive: at the end, or before the Stop button.
+                        // Anywhere on the drop, the words or the tools; X ends Highdive, which is allowed for.
                         let Some(bar) = window(&c, root, "Highdive") else {
                             continue;
                         };
-                        let g = geometry(&c, bar);
-                        let from_right = any(g.2 as usize) as i16;
-                        if (20..=60).contains(&from_right) || (69..=109).contains(&from_right) {
-                            continue;
-                        }
-                        let x = g.0 + g.2 as i16 - from_right;
-                        done.push(format!("click {} of {}", x - g.0, g.2));
+                        let y = [DROP_Y, ROW_Y, ROW_Y, TOOLS_Y][any(4)];
+                        let off = any(161) as i16 - 80;
+                        let (x, y) = at_bar(&c, bar, off, y);
+                        done.push(format!("click {off} at {y}"));
                         for _ in 0..1 + any(2) {
-                            click(&c, root, x, g.1 + g.3 as i16 / 2);
+                            click(&c, root, x, y);
                         }
                     }
                     11 => {
@@ -1789,7 +1963,7 @@ fn painted(c: &RustConnection, bar: Window, area: (i16, i16, u16, u16), rgb: [u8
 
 /// The orb is a soft gradient: a colour is "about" this one.
 fn about(p: [u8; 3], rgb: [u8; 3]) -> bool {
-    p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 22)
+    p.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= 12)
 }
 
 /// The part of the bar window that takes clicks: its width, height and pixels.
@@ -1825,22 +1999,34 @@ fn pixels(c: &RustConnection, bar: Window) -> (u16, u16, Vec<u8>) {
 }
 
 const TEXT: [u8; 3] = [0xf5, 0xf8, 0xff];
+/// The level bars, in the state's own colour.
 const BLUE: [u8; 3] = [0x78, 0xc0, 0xff];
-const AMBER: [u8; 3] = [0xff, 0xb0, 0x4f];
-const RED: [u8; 3] = [0xff, 0x5a, 0x5f];
-const GREEN: [u8; 3] = [0x74, 0xf7, 0xc0];
+/// The pill's edge: the state's colour, toned down.
+const AMBER: [u8; 3] = [157, 116, 66];
+const RED: [u8; 3] = [157, 68, 75];
+const GREEN: [u8; 3] = [81, 155, 129];
+/// All of the bar there can be.
+const ALL: (i16, i16, u16, u16) = (0, 0, 900, 500);
 /// A filled button.
 const STRONG: [u8; 3] = [0xf2, 0xf4, 0xf8];
 
-/// Where the white square of Stop begins, in the drop at the right of the bar: the only solid white block.
+/// Where the white square of Stop begins, in its grey disc at the right: from the left of the box in use.
 fn stop_at(c: &RustConnection, bar: Window) -> Option<usize> {
     let (width, height, bgr) = pixels(c, bar);
-    let solid = |x: usize, y: usize| {
-        (0..8).all(|dx| (0..8).all(|dy| about(pixel(&bgr, width, x + dx, y + dy), TEXT)))
+    let is = |x: usize, y: usize, rgb| about(pixel(&bgr, width, x, y), rgb);
+    let square = |x: usize, y: usize| {
+        (0..6).all(|dx| (0..6).all(|dy| is(x + dx, y + dy, [0xf2, 0xf4, 0xf8])))
+            // Red under the pointer.
+            && (is(x - 5, y + 3, [0x26, 0x2a, 0x33]) || is(x - 5, y + 3, [0xff, 0x5a, 0x5f]))
     };
-    // Its height follows the text size.
-    (usize::from(width / 2)..usize::from(width).saturating_sub(8))
-        .find(|&x| (16..usize::from(height).saturating_sub(8).min(60)).any(|y| solid(x, y)))
+    // Only in the row of words, at normal or large text: the microphone's button under it is white too.
+    let top = whole(c, bar).1 - geometry(c, bar).1;
+    [ROW_Y, ROW_Y * 3 / 2].into_iter().find_map(|y| {
+        let row = (top + y).max(8) as usize;
+        let rows = row - 8..(row + 8).min(usize::from(height).saturating_sub(8));
+        (usize::from(width / 2)..usize::from(width).saturating_sub(8))
+            .find(|&x| rows.clone().any(|y| square(x, y)))
+    })
 }
 
 fn stop_shown(c: &RustConnection, bar: Window) -> bool {
@@ -1866,7 +2052,7 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     // Idle is one small body with its buttons (44 high, with room for its light), below the panel and centred.
     pause(700);
     let g = geometry(&c, bar);
-    assert!(g.2 < 360 && g.3 == 68, "idle bar {g:?}");
+    assert!(g.2 < 80 && g.3 < 80, "idle is only the drop: {g:?}");
     assert!(
         g.1 >= PANEL as i16 + 8,
         "the bar sits below the panel, not on it: y = {}",
@@ -1875,23 +2061,22 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
 
     let start = Instant::now();
     ui.send(&VoiceEvent::Push { down: true });
-    until("the lit edge", || {
-        (painted(&c, bar, (0, 0, 400, 9), BLUE) > 50).then_some(())
-    });
+    until("the pill", || (geometry(&c, bar).3 > g.3).then_some(()));
     let elapsed = start.elapsed();
-    eprintln!("push event to Listening pixels {elapsed:?}");
+    eprintln!("push event to Listening {elapsed:?}");
     assert!(elapsed < Duration::from_millis(150));
-    let quiet = painted(&c, bar, (16, 10, 48, 46), BLUE);
+    pause(600);
+    let quiet = painted(&c, bar, ALL, BLUE);
     for _ in 0..22 {
         ui.send(&VoiceEvent::Level { percent: 90 });
         pause(10);
     }
-    until("a bigger mark", || {
-        (painted(&c, bar, (16, 10, 48, 46), BLUE) > quiet + 100).then_some(())
+    until("taller bars", || {
+        (painted(&c, bar, ALL, BLUE) > quiet + 40).then_some(())
     });
 
     until("the word Listening", || {
-        (painted(&c, bar, (68, 14, 160, 36), TEXT) > 60).then_some(())
+        (painted(&c, bar, (0, 70, 400, 60), TEXT) > 60).then_some(())
     });
     let listening = reach(&c, bar);
     ui.send(&VoiceEvent::Push { down: false });
@@ -1900,10 +2085,10 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
         done: false,
     });
     pause(900);
-    // The user knows what they said: with nothing to tell yet there is only the light.
+    // The user knows what they said: the pill does not repeat it.
     let request = reach(&c, bar);
     assert!(
-        request + 40 < listening,
+        request < listening + 40,
         "the bar repeats the request: {request} {listening}"
     );
 
@@ -1923,7 +2108,7 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
     pause(900);
     let step = reach(&c, bar);
     assert!(
-        step + 40 < long,
+        step + 30 < long,
         "the bar kept the room of longer words: {step} {long}"
     );
 
@@ -1952,25 +2137,23 @@ fn the_bar_follows_voice_agent_and_reply_state_by_state() {
         text: "Paused. Say continue.".into(),
     });
     until("amber", || {
-        (painted(&c, bar, (0, 0, 400, 60), AMBER) > 100).then_some(())
+        (painted(&c, bar, ALL, AMBER) > 30).then_some(())
     });
     ui.send(&VoiceEvent::Status {
         state: "failed".into(),
         text: "Could not find the Save button.".into(),
     });
-    until("red", || {
-        (painted(&c, bar, (0, 0, 400, 60), RED) > 100).then_some(())
-    });
+    until("red", || (painted(&c, bar, ALL, RED) > 30).then_some(()));
     ui.send(&VoiceEvent::Status {
         state: "done".into(),
         text: "Opened the settings.".into(),
     });
     until("green", || {
-        (painted(&c, bar, (0, 0, 400, 60), GREEN) > 100).then_some(())
+        (painted(&c, bar, ALL, GREEN) > 30).then_some(())
     });
     // The tick goes after two seconds.
     until("the tick to go", || {
-        (painted(&c, bar, (0, 0, 400, 60), GREEN) < 50).then_some(())
+        (painted(&c, bar, ALL, GREEN) < 10).then_some(())
     });
     let _ = &ui.daemon;
 }
@@ -1991,7 +2174,8 @@ fn an_approval_names_the_action_ignores_clicks_at_first_and_answers_once() {
     });
     let g = geometry(&c, bar);
     // Two equal buttons in the last row: the way out first (left), Allow right of it.
-    let allow = (g.0 + 250, g.1 + g.3 as i16 - 55);
+    let right = g.2 as i16 / 2 + 60;
+    let allow = (g.0 + right, g.1 + g.3 as i16 - 28);
     // Settled, but not yet armed: a click at once is not an answer.
     ui.daemon.set_nonblocking(true).unwrap();
     let early = Instant::now();
@@ -2007,16 +2191,16 @@ fn an_approval_names_the_action_ignores_clicks_at_first_and_answers_once() {
     let g = geometry(&c, bar);
     let spot = (0..g.3 as i16)
         .rev()
-        .find(|&y| painted(&c, bar, (250, y, 1, 1), TEXT) == 1)
+        .find(|&y| painted(&c, bar, (right, y, 1, 1), TEXT) == 1)
         .expect("the Allow button");
-    click(&c, root, g.0 + 250, g.1 + spot - 10);
+    click(&c, root, g.0 + right, g.1 + spot - 10);
     ui.daemon.set_nonblocking(false).unwrap();
     assert_eq!(
         asked(&mut ui, "{\"answered\":true}\n"),
         r#"{"command":"approve","id":7,"yes":true}"#
     );
     until("the prompt to go", || {
-        (geometry(&c, bar).3 < 80).then_some(())
+        (geometry(&c, bar).3 < 150).then_some(())
     });
 }
 
@@ -2046,11 +2230,8 @@ fn bar_layout_follows_desktop_text_size_and_high_contrast() {
         (geometry(&c, bar).3 >= 100).then_some(())
     });
     pause(500);
-    assert!(painted(&c, bar, (0, 0, 200, 60), [0, 0, 0]) > 2000, "black");
-    assert!(
-        painted(&c, bar, (0, 0, 400, 16), [255, 255, 255]) > 100,
-        "a white edge"
-    );
+    assert!(painted(&c, bar, ALL, [0, 0, 0]) > 2000, "black");
+    assert!(painted(&c, bar, ALL, [255, 255, 255]) > 100, "a white edge");
     let _ = &mut ui;
 }
 
@@ -2093,22 +2274,28 @@ fn shoot(c: &RustConnection, root: Window, area: (i16, i16, u16, u16), name: &st
         let g = geometry(c, root);
         (g.2, g.3)
     };
-    let bgr = screen(c, root, w, h);
     let (x0, y0) = (area.0.max(0) as usize, area.1.max(0) as usize);
     let (cw, ch) = (
         (area.2 as usize).min(w as usize - x0),
         (area.3 as usize).min(h as usize - y0),
     );
     let mut rgb = Vec::with_capacity(cw * ch * 3);
-    for y in y0..y0 + ch {
-        for x in x0..x0 + cw {
-            rgb.extend(pixel(&bgr, w, x, y));
+    // A busy machine shows a window before it has drawn in it.
+    let drawn = Instant::now() + Duration::from_secs(10);
+    loop {
+        let bgr = screen(c, root, w, h);
+        rgb.clear();
+        for y in y0..y0 + ch {
+            for x in x0..x0 + cw {
+                rgb.extend(pixel(&bgr, w, x, y));
+            }
         }
+        if rgb.chunks(3).any(|p| p != &rgb[..3]) {
+            break;
+        }
+        assert!(Instant::now() < drawn, "{name} is one flat colour");
+        std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(
-        rgb.chunks(3).any(|p| p != &rgb[..3]),
-        "{name} is one flat colour"
-    );
     let Some(dir) = std::env::var_os("HIGHDIVE_SHOTS") else {
         return;
     };
@@ -2147,13 +2334,13 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         // Everything near the bar and the panel above it, so the picture shows where it sits.
         let shot = |name: &str| {
             let g = geometry(&c, bar);
-            assert!(g.1 >= PANEL as i16 + 8, "{name}: y = {}", g.1);
+            assert!(g.1 >= PANEL as i16, "{name}: y = {}", g.1);
             let area = (g.0 - 40, 0, g.2 + 80, (g.1 + g.3 as i16 + 70) as u16);
             shoot(&c, root, area, &format!("en/{name}"));
         };
         pause(700);
         shot("01-idle");
-        hover_tool(&c, root, bar, CLOSE);
+        hover_tool(&c, root, bar, tool(0, 4));
         shot("01-idle-hint");
         c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
             .unwrap();
@@ -2169,8 +2356,7 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         }
         pause(500);
         shot("02-listening");
-        enter(&c, root, bar);
-        hover_tool(&c, root, bar, CLOSE + DROP);
+        hover_tool(&c, root, bar, tool(0, 1));
         shot("03-listening-hover");
         c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
             .unwrap();
@@ -2213,8 +2399,7 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         });
         pause(900);
         shot("05-acting");
-        enter(&c, root, bar);
-        hover_tool(&c, root, bar, CLOSE + DROP);
+        hover_tool(&c, root, bar, tool(0, 2));
         shot("05-acting-hover");
         c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
             .unwrap();
@@ -2239,8 +2424,7 @@ fn every_state_of_the_bar_is_drawn_below_the_panel() {
         say(&mut ui, "paused", "Paused. Say continue.");
         pause(700);
         shot("07-paused");
-        enter(&c, root, bar);
-        hover_tool(&c, root, bar, CLOSE + DROP);
+        hover_tool(&c, root, bar, tool(0, 1));
         shot("07-paused-hover");
         c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
             .unwrap();
@@ -2677,13 +2861,22 @@ fn an_old_setting_and_a_file_that_is_gone_are_said_on_the_voice_page() {
 /// Why no model could be listed is for the user to fix, so the page says how.
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
-    for (name, why) in [
-        ("codex-missing", "codex not found; install it"),
-        ("codex-signed-out", "sign in to Codex with ChatGPT first"),
+fn a_missing_or_signed_out_program_is_explained_on_the_ai_page() {
+    for (name, engine, why) in [
+        ("codex-missing", "codex", "codex not found; install it"),
+        (
+            "codex-signed-out",
+            "codex",
+            "sign in to Codex with ChatGPT first",
+        ),
+        (
+            "claude-missing",
+            "claude-code",
+            "could not start Claude Code: claude not found; install Claude Code",
+        ),
     ] {
         let stub = format!("#!/bin/sh\necho 'highdive: {why}' >&2\nexit 1\n");
-        let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", &stub);
+        let (_dir, mut ui) = bar_with_stub(&format!("engine = \"{engine}\"\n"), &stub);
         let (c, root, w, h) = connect();
         let page = open_settings(&mut ui, &c, root);
         pause(750);
@@ -2698,31 +2891,42 @@ fn a_missing_or_signed_out_codex_is_explained_on_the_ai_page() {
 
 #[test]
 #[ignore = "opens windows with a stub highdive, only inside dedicated xvfb-run"]
-fn a_signed_out_codex_is_signed_in_with_one_button() {
-    let stub = r#"#!/bin/sh
-if [ "$*" = "setup codex --json-progress" ]; then touch "$XDG_RUNTIME_DIR/signed-in"; exit 0; fi
-if [ -e "$XDG_RUNTIME_DIR/signed-in" ]; then echo gpt-test; exit 0; fi
-echo 'highdive: sign in to Codex with ChatGPT first' >&2
+fn a_signed_out_program_is_signed_in_with_one_button() {
+    for (engine, command, why) in [
+        ("codex", "codex", "sign in to Codex with ChatGPT first"),
+        (
+            "claude-code",
+            "claude",
+            "sign in to Claude Code with your Claude plan first",
+        ),
+    ] {
+        let stub = format!(
+            r#"#!/bin/sh
+if [ "$*" = "setup {command} --json-progress" ]; then touch "$XDG_RUNTIME_DIR/signed-in"; exit 0; fi
+if [ -e "$XDG_RUNTIME_DIR/signed-in" ]; then echo a-model; exit 0; fi
+echo 'highdive: {why}' >&2
 exit 1
-"#;
-    let (_dir, mut ui) = bar_with_stub("engine = \"codex\"\n", stub);
-    let (c, root, w, h) = connect();
-    let page = open_settings(&mut ui, &c, root);
-    pause(750);
-    type_keys(&c, &[TAB, TAB, RETURN]);
-    let g = geometry(&c, page);
-    until("the notice", || {
-        (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
-    });
-    shoot_page(&c, root, page, "codex-sign-in");
-    // Past "Change provider" to "Sign in".
-    type_keys(&c, &[TAB, TAB]);
-    type_keys(&c, &text_keys(" "));
-    let done = ui._runtime.path().join("signed-in");
-    until("the sign-in", || done.exists().then_some(()));
-    until("the notice to go", || {
-        (reddish(&screen(&c, root, w, h), w, g) < 5).then_some(())
-    });
+"#
+        );
+        let (_dir, mut ui) = bar_with_stub(&format!("engine = \"{engine}\"\n"), &stub);
+        let (c, root, w, h) = connect();
+        let page = open_settings(&mut ui, &c, root);
+        pause(750);
+        type_keys(&c, &[TAB, TAB, RETURN]);
+        let g = geometry(&c, page);
+        until("the notice", || {
+            (reddish(&screen(&c, root, w, h), w, g) > 100).then_some(())
+        });
+        shoot_page(&c, root, page, &format!("{command}-sign-in"));
+        // Past "Change provider" to "Sign in".
+        type_keys(&c, &[TAB, TAB]);
+        type_keys(&c, &text_keys(" "));
+        let done = ui._runtime.path().join("signed-in");
+        until("the sign-in", || done.exists().then_some(()));
+        until("the notice to go", || {
+            (reddish(&screen(&c, root, w, h), w, g) < 5).then_some(())
+        });
+    }
 }
 
 #[test]
@@ -2866,6 +3070,38 @@ fn recording_problems_is_turned_on_and_off_in_settings() {
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn saved_chats_are_switched_off_and_deleted_in_settings() {
+    let (_dir, mut ui) = bar_with_stub("engine = \"openai\"\n", VOICE_STUB);
+    let chats = ui.config.path().join("highdive/chats");
+    std::fs::create_dir_all(&chats).unwrap();
+    let chat = chats.join("chat-old.jsonl");
+    std::fs::write(&chat, "{}\n").unwrap();
+    let (c, root, _, _) = connect();
+    let page = open_settings(&mut ui, &c, root);
+    // From the end of the home page: "Setup guide", "Record problems", the two buttons, the switch.
+    for _ in 0..5 {
+        shift_tab(&c);
+    }
+    pause(600);
+    shoot_page(&c, root, page, "save-chats");
+    type_keys(&c, &text_keys(" "));
+    saved(&ui, "save_chats = false");
+    pause(600);
+    shoot_page(&c, root, page, "save-chats-off");
+    assert!(chat.exists(), "switching off keeps what is there");
+    // "Delete all chats", then from "Cancel", where the question starts, to its yes.
+    type_keys(&c, &[TAB, TAB]);
+    type_keys(&c, &text_keys(" "));
+    pause(600);
+    shoot_page(&c, root, page, "delete-all-chats");
+    assert!(chat.exists(), "not before the yes");
+    type_keys(&c, &[TAB]);
+    type_keys(&c, &text_keys(" "));
+    until("the chats to be gone", || (!chat.exists()).then_some(()));
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn a_guide_closed_midway_returns_and_is_driven_by_the_keyboard() {
     let (_dir, mut ui) = bar_with_stub("show_guide = true\n", VOICE_STUB);
     let (c, root, _, _) = connect();
@@ -2898,9 +3134,9 @@ fn a_finished_guide_runs_the_first_task_with_one_button() {
     let (_dir, mut ui) = bar_with_stub("show_guide = true\n", &stub);
     let (c, root, _, _) = connect();
     let page = settings_window(&c, root);
-    // The four most have, then "More providers", where typing finds the others.
+    // The five most have, then "More providers", where typing finds the others.
     shoot_page(&c, root, page, "guide-providers");
-    type_keys(&c, &[TAB; 5]);
+    type_keys(&c, &[TAB; 6]);
     type_keys(&c, &[RETURN]);
     shoot_page(&c, root, page, "guide-more-providers");
     type_keys(&c, &"openr".chars().map(u32::from).collect::<Vec<_>>());
@@ -3211,66 +3447,111 @@ fn status(ui: &mut Ui, state: &str, text: &str) {
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn playful_words_fill_the_wait_without_moving_the_bar() {
     let mut ui = Ui::start("");
-    let (c, root, _, _) = connect();
+    let (c, root, w, h) = connect();
     status(&mut ui, "working", "click {}");
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(1200);
-    let light = reach(&c, bar);
+    // The room of the longest words is taken at once: the box the agent's pictures leave out stays.
+    let room = geometry(&c, bar);
     let shot = |name: &str| {
         let g = geometry(&c, bar);
         shoot(&c, root, (g.0 - 40, g.1 - 10, g.2 + 80, g.3 + 20), name);
     };
-    shot("musing-0-light");
+    shot("musing-0");
+    // The end of the words, left of Stop. Some words are as wide as others, so Stop may stay where it is.
+    let (x, y) = stop_button(&c, bar);
+    let words = || {
+        let seen = screen(&c, root, w, h);
+        let at = |y: i16| (y as usize * usize::from(w) + x as usize) * 3;
+        (y - 5..y + 5)
+            .flat_map(|y| seen[at(y) - 3 * 60..at(y) - 3 * 14].to_vec())
+            .collect::<Vec<_>>()
+    };
+    let first = words();
     pause(2300);
-    let words = reach(&c, bar);
-    assert!(
-        words > light + 60,
-        "no words after two seconds: {light} {words}"
-    );
-    shot("musing-1");
-    for n in 2..5 {
-        pause(5000);
+    assert!(words() != first, "no playful words after two seconds");
+    for n in 1..4 {
+        let now = geometry(&c, bar);
         assert!(
-            reach(&c, bar).abs_diff(words) <= 2,
-            "new words moved the bar"
+            now.0.abs_diff(room.0) <= 1 && now.2.abs_diff(room.2) <= 1 && now.3 == room.3,
+            "new words changed the box: {room:?} {now:?}"
         );
         shot(&format!("musing-{n}"));
+        pause(5000);
     }
-    status(&mut ui, "working", r#"open_app {"name":"Discord"}"#);
-    pause(900);
-    shot("musing-5-step");
-    status(&mut ui, "stopped", "");
-    pause(900);
-    status(&mut ui, "working", "click {}");
-    pause(900);
-    assert!(reach(&c, bar) + 40 < words, "words of the last task stayed");
 }
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
-fn a_message_during_a_task_is_confirmed_beside_the_buttons_not_under_them() {
+fn a_message_during_a_task_does_not_move_stop_from_under_the_pointer() {
     let mut ui = Ui::start("");
     let (c, root, _, _) = connect();
     status(&mut ui, "working", "click {}");
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(600);
     enter(&c, root, bar);
-    let buttons = reach(&c, bar);
-    // Before the first playful words there is only the light and the buttons.
-    status(&mut ui, "steer", "continue");
-    pause(400);
-    let g = geometry(&c, bar);
-    shoot(
-        &c,
-        root,
-        (g.0 - 40, g.1 - 10, g.2 + 80, g.3 + 20),
-        "steer-with-buttons",
+    let (x, y) = stop_button(&c, bar);
+    point_at(&c, root, (x, y));
+    for words in ["continue", LONG] {
+        status(&mut ui, "steer", words);
+        status(
+            &mut ui,
+            "working",
+            &format!(r#"open_app {{"name":"{words}"}}"#),
+        );
+        pause(900);
+        let now = stop_button(&c, bar);
+        assert!(
+            now.0.abs_diff(x) <= 2,
+            "Stop moved from {x} to {}: {words}",
+            now.0
+        );
+    }
+    click(&c, root, x, y);
+    let (mut stream, _) = accept(&ui.daemon, &mut ui.child);
+    let mut line = String::new();
+    BufReader::new(stream.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line.trim(), r#"{"command":"stop"}"#);
+    stream.write_all(b"{\"status\":\"stopping\"}\n").unwrap();
+}
+
+/// The drop's and the pill's own shapes take clicks; beside the drop they go to the app below.
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn only_the_drop_and_the_pill_take_clicks_and_the_drop_opens_the_text_box() {
+    let mut ui = Ui::start("");
+    let (c, root, _, _) = connect();
+    let bar = until("the bar", || window(&c, root, "Highdive"));
+    pause(700);
+    let parts = || {
+        shape::get_rectangles(&c, bar, shape::SK::INPUT)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .rectangles
+    };
+    assert_eq!(parts().len(), 1, "idle is the drop alone: {:?}", parts());
+    status(
+        &mut ui,
+        "failed",
+        "A long enough reason to make the pill wide.",
     );
-    let told = reach(&c, bar);
-    assert!(
-        told > buttons + 60,
-        "no room for the words: {buttons} {told}"
-    );
+    pause(900);
+    let all = parts();
+    let under = |x: i16, y: i16| {
+        all.iter()
+            .any(|r| x >= r.x && x < r.x + r.width as i16 && y >= r.y && y < r.y + r.height as i16)
+    };
+    let middle = whole(&c, bar).2 as i16 / 2;
+    assert!(under(middle, DROP_Y) && under(middle, ROW_Y), "{all:?}");
+    assert!(under(middle - 60, ROW_Y), "the pill: {all:?}");
+    assert!(!under(middle - 60, DROP_Y), "beside the drop: {all:?}");
+    assert!(!under(middle, TOOLS_Y + 30), "below the pill: {all:?}");
+    status(&mut ui, "stopped", "");
+    pause(900);
+    assert_eq!(parts().len(), 1, "{:?}", parts());
 }
 
 const LONG: &str = "no, not that one: open the spreadsheet with last month's numbers, fix the total in the third column, then save it and send it to Sam";
@@ -3286,20 +3567,24 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
     pause(3000);
     let width = |c: &RustConnection| geometry(c, bar).2;
     let busy = width(&c);
-    // A correction is confirmed inside the bar as it is.
+    // A correction is confirmed inside the bar without widening what takes clicks.
     status(&mut ui, "steer", LONG);
     pause(900);
     assert_eq!(width(&c), busy, "a message widened the bar");
     // The pointer's buttons take room only while it is there.
+    let height = geometry(&c, bar).3;
     enter(&c, root, bar);
-    assert!(width(&c) > busy);
+    assert!(geometry(&c, bar).3 > height);
     c.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, 0, root, 5, 500, 0)
         .unwrap();
     c.flush().unwrap();
-    // It may settle narrower still: at first it had the room of the idle bar's words.
-    until("the buttons' room to go", || {
-        (width(&c) <= busy).then_some(())
-    });
+    // It may settle narrower still: at first it had the room of the idle bar's words. The message that
+    // ends meanwhile starts the eight seconds again.
+    let end = Instant::now() + Duration::from_secs(30);
+    while width(&c) > busy || geometry(&c, bar).3 > height {
+        assert!(Instant::now() < end, "the buttons' room stayed");
+        pause(200);
+    }
     // A long step widens it, short ones keep it still for a while, and it settles back later.
     status(
         &mut ui,
@@ -3326,8 +3611,8 @@ fn the_users_words_and_the_pointer_leave_no_room_behind() {
         text: LONG.into(),
         done: true,
     });
-    pause(900);
-    assert_eq!(width(&c), idle, "heard words widened the bar");
+    until("the words", || (width(&c) > idle).then_some(()));
+    until("the drop alone again", || (width(&c) == idle).then_some(()));
 }
 
 #[test]
@@ -3357,7 +3642,7 @@ fn an_answer_stays_while_the_task_goes_on_and_a_wait_for_the_user_is_shown() {
     status(&mut ui, "working", "click {}");
     status(&mut ui, "waiting", "Enter your password in the window.");
     until("amber", || {
-        (painted(&c, bar, (0, 0, 400, 60), AMBER) > 100).then_some(())
+        (painted(&c, bar, ALL, AMBER) > 30).then_some(())
     });
     until("what to do", || reply(&c));
     pause(5000);
@@ -3366,14 +3651,12 @@ fn an_answer_stays_while_the_task_goes_on_and_a_wait_for_the_user_is_shown() {
     status(&mut ui, "waiting", "");
     until("the text to go", || reply(&c).is_none().then_some(()));
     until("work again", || {
-        (painted(&c, bar, (0, 0, 400, 60), AMBER) < 50).then_some(())
+        (painted(&c, bar, ALL, AMBER) < 10).then_some(())
     });
     assert!(stop_shown(&c, bar));
     // A wait for an administrator's window carries the button that restarts with those rights.
-    let button = |c: &RustConnection| {
-        let wide = geometry(c, bar).2.saturating_sub(70);
-        painted(c, bar, (0, 0, wide, 60), STRONG)
-    };
+    // Below the drop, whose shine is white too.
+    let button = |c: &RustConnection| painted(c, bar, (0, 70, 600, 50), STRONG);
     assert!(button(&c) < 500);
     status(
         &mut ui,
@@ -3509,6 +3792,20 @@ fn the_text_box_grows_to_six_lines_keeps_line_breaks_and_says_when_it_cuts() {
         "nothing older is lost"
     );
     assert_eq!(text.chars().count(), 8000);
+    // Counted as characters, not as the two units Qt keeps an emoji in: 5000 fit.
+    clipboard(&"🙂".repeat(5000));
+    press_control(&c, u32::from(b'v'));
+    // So that what is read back is the box's and not what was put there.
+    type_keys(&c, &text_keys("x"));
+    until("all of them in the box", || {
+        press_control(&c, u32::from(b'a'));
+        press_control(&c, u32::from(b'c'));
+        let held = Command::new("xclip")
+            .args(["-selection", "clipboard", "-o"])
+            .output()
+            .unwrap();
+        (String::from_utf8(held.stdout).unwrap().chars().count() == 5001).then_some(())
+    });
 }
 
 #[test]
@@ -4088,7 +4385,7 @@ fn the_bar_says_live_in_every_state_and_ends_it_at_once() {
     live(&mut ui, "listening", "", false);
     pause(900);
     // The button with a task's Stop beside it: microphone, keyboard, close.
-    click_tool(&c, root, bar, MIC - 34 + DROP);
+    click_tool(&c, root, bar, tool(2, 3));
     heard("open\nclose\n");
     live(&mut ui, "ended", "Ended by you.", false);
     pause(900);
@@ -4097,8 +4394,8 @@ fn the_bar_says_live_in_every_state_and_ends_it_at_once() {
     live(&mut ui, "speaking", "", false);
     until("Stop", || stop_shown(&c, bar).then_some(()));
     pause(900);
-    let g = geometry(&c, bar);
-    click(&c, root, g.0 + g.2 as i16 - 36, g.1 + 28);
+    let (x, y) = stop_button(&c, bar);
+    click(&c, root, x, y);
     heard("open\nclose\nclose\n");
     asked_to_stop(&mut ui);
     until("the bar to be idle", || {
@@ -4117,8 +4414,8 @@ fn a_typed_request_reaches_the_live_model_with_its_microphone_closed() {
     let (c, root, _, _) = connect();
     let bar = until("the bar", || window(&c, root, "Highdive"));
     pause(750);
-    let g = geometry(&c, bar);
-    click(&c, root, g.0 + 80, g.1 + g.3 as i16 / 2);
+    let (x, y) = at_bar(&c, bar, 0, DROP_Y);
+    click(&c, root, x, y);
     let input = until("the text box", || window(&c, root, "Highdive input"));
     let g = geometry(&c, input);
     click(&c, root, g.0 + 100, g.1 + 20);
@@ -4144,7 +4441,7 @@ fn a_typed_request_reaches_the_live_model_with_its_microphone_closed() {
     live(&mut ui, "ready", "", false);
     pause(900);
     // The button opens the microphone; it does not close what never listened.
-    click_tool(&c, root, bar, MIC - 34 + DROP);
+    click_tool(&c, root, bar, tool(2, 3));
     until("the microphone to open", || {
         (std::fs::read_to_string(&lines).unwrap_or_default() == "\"open paint\"\nopen\n")
             .then_some(())

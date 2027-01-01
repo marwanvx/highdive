@@ -183,6 +183,8 @@ struct Output {
     jitter: Arc<Mutex<Jitter>>,
     lost: Arc<AtomicBool>,
     rate: u32,
+    /// For a speaker that plays less than the voice holds.
+    low: Option<Resampler>,
 }
 
 impl Output {
@@ -215,6 +217,7 @@ impl Output {
             jitter,
             lost,
             rate,
+            low: None,
         })
     }
 }
@@ -275,7 +278,13 @@ fn resample(pcm: &[i16], from: u32, to: u32) -> impl Iterator<Item = f32> + '_ {
 impl Speaker for Output {
     fn play(&mut self, pcm: &[i16], rate: u32) {
         let mut jitter = self.jitter.lock().unwrap_or_else(|e| e.into_inner());
-        jitter.push(resample(pcm, rate, self.rate));
+        // A headset in a call plays 16 kHz: what is above its reach must not fold into the speech.
+        if self.rate == echo::RATE && rate > self.rate {
+            let low = self.low.get_or_insert_with(|| Resampler::new(rate));
+            jitter.push((pcm.iter()).filter_map(|s| low.push(f32::from(*s) / 32768.)));
+        } else {
+            jitter.push(resample(pcm, rate, self.rate));
+        }
     }
 
     fn hold(&mut self, on: bool) {

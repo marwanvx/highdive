@@ -7,6 +7,7 @@ use highdive_core::{
     live::Model,
     task::{EndKind, TaskEvent},
 };
+use highdive_desktop::elements::{Controls, new_names};
 use serde_json::Value;
 use std::{
     collections::VecDeque,
@@ -78,10 +79,15 @@ const SHARP_LEAST: usize = 200_000;
 /// Nothing but zeros from the start this long (15 s at 16 kHz) is a muted or dead microphone. Some
 /// give zeros in a quiet room too, so one that was heard once is never called silent.
 const MUTE: usize = 240_000;
+/// In the middle of a request, words are kept back until the model has been silent this long, or
+/// has talked for longer than a remark on its next step: a call that comes first drops them.
+const NO_CALL: Duration = Duration::from_millis(600);
+const REMARK: Duration = Duration::from_secs(2);
 /// The model's words are shown as they come, this often at most.
 const SHOWN: Duration = Duration::from_millis(250);
-/// Words after a longer pause than this are a new reply.
-const PAUSE: Duration = Duration::from_millis(1500);
+/// Words after a longer pause than this are a new reply, as are those after a step. Google's models
+/// were seen to leave 4 s between two parts of one sentence.
+const PAUSE: Duration = Duration::from_secs(5);
 const NO_SOUND: &str = "Your microphone gives no sound. Check that it is not muted.";
 
 /// Where the model's voice goes.
@@ -127,6 +133,8 @@ pub struct Link {
 
 /// See [`Session::status`].
 pub type Status = Box<dyn FnMut(&str, &str, bool) + Send>;
+/// Takes a piece of what was said: by the model when the flag is set.
+pub type Words = Box<dyn FnMut(bool, &str) + Send>;
 
 pub struct Session {
     pub model: &'static Model,
@@ -152,6 +160,8 @@ pub struct Session {
     /// A state name, what to tell the user (why it ended, or why it cannot see) and whether the
     /// model sees the screen. The state "said" is not one: its text is what the model said.
     pub status: Status,
+    /// Every piece of what the user said (false) and what the model said (true), shown or not.
+    pub words: Words,
     pub phrases: Phrases,
 }
 
@@ -159,7 +169,8 @@ pub struct Session {
 enum Note {
     /// It waits for the user's click.
     Waiting(u64),
-    Progress(String),
+    /// A step runs, so nothing is waited for any more.
+    Runs,
     /// The run, whether it succeeded, what it said and how to put that.
     Done(u64, bool, String, &'static str),
     /// A picture with its number, what it was asked for and which request it was.
@@ -167,8 +178,8 @@ enum Note {
     Stops(Option<u64>),
 }
 
-/// A picture's number, its JPEG and the open apps.
-type Seen = (u64, Vec<u8>, String);
+/// A picture's number, its JPEG, the open apps, and its controls by name with their window.
+type Seen = (u64, Vec<u8>, String, Controls);
 
 enum Want {
     /// The next video frame.
@@ -205,6 +216,14 @@ struct Run {
     show: bool,
 }
 
+/// What the model said after a step, not shown or played yet.
+struct Aside {
+    since: Instant,
+    last: Instant,
+    words: String,
+    pcm: Vec<i16>,
+}
+
 struct State {
     link: Link,
     daemon: PathBuf,
@@ -216,6 +235,9 @@ struct State {
     said: String,
     replied: Instant,
     unshown: Option<Instant>,
+    aside: Option<Aside>,
+    /// Since its last call the model said more than an aside.
+    talks: bool,
     /// The connection being made is to a new session.
     anew: bool,
     /// For that, and whether the user spoke last.
@@ -228,6 +250,7 @@ struct State {
     owes: Option<Instant>,
     aloud: bool,
     speaker: Box<dyn Speaker>,
+    words: Words,
     notes: mpsc::UnboundedSender<Note>,
     jobs: JoinSet<()>,
     runs: Vec<Run>,
@@ -259,7 +282,6 @@ struct State {
     unsaid: String,
     /// The picture after a step is on its way.
     awaits: bool,
-    told: Instant,
     active: Instant,
     spoke: Option<Instant>,
     stops: Option<u64>,
@@ -277,6 +299,8 @@ struct State {
     acted_at: Option<Instant>,
     /// The positions last clicked, and the picture request after which one shows their effect.
     clicked: Option<(Vec<[Value; 2]>, u64)>,
+    /// The controls the model was last told of.
+    told: Controls,
     /// Samples of silence received in a row.
     hushed: usize,
     /// The model never stops sending sound.
@@ -341,6 +365,8 @@ impl Session {
             said: String::new(),
             replied: now,
             unshown: None,
+            aside: None,
+            talks: false,
             anew: false,
             talk: self.talk,
             heard: false,
@@ -349,6 +375,7 @@ impl Session {
             owes: None,
             aloud: self.aloud,
             speaker: self.speaker,
+            words: self.words,
             notes,
             jobs: JoinSet::new(),
             runs: Vec::new(),
@@ -372,7 +399,6 @@ impl Session {
             delegation: None,
             unsaid: String::new(),
             awaits: false,
-            told: now,
             active: now,
             spoke: None,
             stops: None,
@@ -384,6 +410,7 @@ impl Session {
             sent: None,
             silent: None,
             clicked: None,
+            told: Default::default(),
             acted_at: None,
             hushed: 0,
             unbroken,
@@ -585,6 +612,7 @@ impl State {
     fn cut(&mut self) {
         record("interrupted");
         self.held = None;
+        self.aside = None;
         self.speaker.cut();
         self.speaker.hold(false);
     }
@@ -615,8 +643,11 @@ impl State {
             }
             Event::Audio(pcm) => {
                 let now = Instant::now();
-                if pcm.iter().any(|s| s.unsigned_abs() > 200) {
-                    self.owes = None;
+                let loud = pcm.iter().any(|s| s.unsigned_abs() > 200);
+                if loud {
+                    if !self.keeps_back() {
+                        self.owes = None;
+                    }
                     self.active = now;
                     self.hushed = 0;
                 } else {
@@ -633,6 +664,12 @@ impl State {
                     return;
                 }
                 self.stale = None;
+                if self.keeps_back() {
+                    if loud || self.aside.is_some() {
+                        self.aside().pcm.extend(pcm);
+                    }
+                    return;
+                }
                 // Queued, endless silence would be "speaking" for ever.
                 if self.aloud && self.hushed <= second {
                     self.speaker.play(&pcm, self.link.output_rate);
@@ -645,6 +682,7 @@ impl State {
                 self.stale = None;
             }
             Event::Heard(words) => {
+                (self.words)(false, &words);
                 self.active = Instant::now();
                 self.utterance.push_str(&words);
                 self.asked.push_str(&words);
@@ -659,18 +697,23 @@ impl State {
                 }
             }
             Event::Said(words) => {
-                self.owes = None;
+                (self.words)(true, &words);
                 self.active = Instant::now();
                 self.utterance.clear();
                 self.remember(false, &words);
-                if self.replied.elapsed() >= PAUSE && !self.speaker.playing() {
-                    self.said.clear();
+                if self.keeps_back() {
+                    self.aside().words.push_str(&words);
+                    return;
                 }
-                self.said.push_str(&words);
-                self.replied = self.active;
-                self.unshown.get_or_insert(self.active);
+                self.owes = None;
+                self.reply_shown(&words);
             }
-            Event::Call(call) => self.call(call),
+            Event::Call(call) => {
+                self.aside = None;
+                self.talks = false;
+                self.said.clear();
+                self.call(call);
+            }
             Event::Delegated(id) => {
                 record("delegated");
                 self.delegation = Some((id, Instant::now() + SETTLE));
@@ -694,6 +737,7 @@ impl State {
             // It knows none of the calls that still run: how they end is news to it.
             Event::Anew => {
                 self.queue.clear();
+                self.told = Default::default();
                 self.anew = true;
                 self.dropped = self.pictures;
                 for run in &mut self.runs {
@@ -704,6 +748,48 @@ impl State {
                 );
             }
         }
+    }
+
+    /// Whether what the model says now may only be a remark on its next step.
+    fn keeps_back(&self) -> bool {
+        self.aside.is_some()
+            || (self.acted && !self.talks && self.link.calls_tools && !self.unbroken)
+    }
+
+    fn aside(&mut self) -> &mut Aside {
+        let now = Instant::now();
+        let aside = self.aside.get_or_insert_with(|| Aside {
+            since: now,
+            last: now,
+            words: String::new(),
+            pcm: Vec::new(),
+        });
+        aside.last = now;
+        aside
+    }
+
+    /// No call followed: it was meant for the user.
+    fn speak_up(&mut self) {
+        let Some(aside) = self.aside.take() else {
+            return;
+        };
+        self.talks = true;
+        self.owes = None;
+        if self.aloud && !aside.pcm.is_empty() {
+            self.speaker.play(&aside.pcm, self.link.output_rate);
+        }
+        if !aside.words.is_empty() {
+            self.reply_shown(&aside.words);
+        }
+    }
+
+    fn reply_shown(&mut self, words: &str) {
+        if self.replied.elapsed() >= PAUSE && !self.speaker.playing() {
+            self.said.clear();
+        }
+        self.said.push_str(words);
+        self.replied = Instant::now();
+        self.unshown.get_or_insert(self.replied);
     }
 
     fn remember(&mut self, user: bool, words: &str) {
@@ -785,7 +871,8 @@ impl State {
             return self.queue.push_back(call);
         }
         self.active = Instant::now();
-        self.owes = None;
+        // After a look it goes on.
+        self.owes = (call.name == "look").then(Instant::now);
         match call.name.as_str() {
             // Aimed on the picture before the one that is on its way.
             "do" if self.awaits && aimed(&call.args["steps"]) => {
@@ -895,8 +982,8 @@ impl State {
                 TaskEvent::Approve { .. } => {
                     let _ = notes.send(Note::Waiting(id));
                 }
-                TaskEvent::Call { text } => {
-                    let _ = notes.send(Note::Progress(text.clone()));
+                TaskEvent::Call { .. } => {
+                    let _ = notes.send(Note::Runs);
                 }
                 TaskEvent::Result { text, .. } => lines.push(text.clone()),
                 _ => {}
@@ -933,13 +1020,7 @@ impl State {
                     "Waiting for the user's click in the Highdive bar. It is not done yet.";
                 self.defer(id, ASK, true);
             }
-            Note::Progress(text) => {
-                self.waiting = false;
-                if self.link.takes_news && self.told.elapsed() >= Duration::from_secs(5) {
-                    self.told = Instant::now();
-                    self.news(format!("Running: {text}"), false, None);
-                }
-            }
+            Note::Runs => self.waiting = false,
             Note::Done(id, ok, text, how) => self.done(id, ok, text, how),
             Note::Picture(picture, want, ticket) => self.pictured(picture, want, ticket),
             Note::Stops(stops) => {
@@ -1012,7 +1093,7 @@ impl State {
     }
 
     fn pictured(&mut self, picture: Option<Seen>, want: Want, ticket: u64) {
-        let apps = (picture.as_ref()).map_or_else(String::new, |(.., apps)| apps.clone());
+        let apps = (picture.as_ref()).map_or_else(String::new, |(_, _, apps, _)| apps.clone());
         let early = !self.link.stills && self.sent.is_some_and(|at| at.elapsed() < FRAME);
         match want {
             Want::Video => {
@@ -1046,7 +1127,18 @@ impl State {
                 }
             }
             Want::Again => self.show(picture, ticket, format!("{AGAIN}{apps}"), false),
-            Want::Typed(text) => self.show(picture, ticket, format!("{text}{apps}"), false),
+            Want::Typed(text) => {
+                // Without them the first click on an icon is a guess from its drawing.
+                // A request of the user's names them all.
+                self.told = Default::default();
+                let controls = self.name_news(picture.as_ref());
+                let text = if controls.is_empty() {
+                    format!("{text}{apps}")
+                } else {
+                    format!("{text}\n\n[Added by Highdive, not the user's words]{apps}{controls}")
+                };
+                self.show(picture, ticket, text, false)
+            }
             Want::Silent => {
                 if picture.is_some() {
                     self.show(picture, ticket, apps.trim().into(), true);
@@ -1061,18 +1153,35 @@ impl State {
                 let words = match (&picture, ok) {
                     (None, _) => "No picture of the screen could be taken.",
                     (_, true) => {
-                        "The screen after that step. Check on it that it worked. If something of the request is left, do the next step now without a word. If nothing is, say so in a few words."
+                        "The screen after that step. Check on it that it worked. If something of the request is left, do the next step now, without a word."
                     }
                     (_, false) => "The screen now, after that step failed.",
                 };
-                self.show(picture, ticket, format!("{report}{words}{apps}"), false);
+                // In a window the step opened it would else aim by eye.
+                let controls = self.name_news(picture.as_ref());
+                self.show(
+                    picture,
+                    ticket,
+                    format!("{report}{words}{apps}{controls}"),
+                    false,
+                );
             }
         }
     }
 
+    /// The names of the picture's controls that are new to the model, as a line of their own.
+    fn name_news(&mut self, picture: Option<&Seen>) -> String {
+        let Some((.., controls)) = picture else {
+            return String::new();
+        };
+        let news = new_names(&mut self.told, controls.clone());
+        news.strip_prefix(' ')
+            .map_or_else(String::new, |news| format!("\n{news}"))
+    }
+
     /// One frame of video.
     fn video(&mut self, picture: Option<Seen>, ticket: u64) -> bool {
-        let Some((number, jpeg, _)) = picture else {
+        let Some((number, jpeg, ..)) = picture else {
             return false;
         };
         let sent = self.link.commands.send(Command::Picture(jpeg)).is_ok();
@@ -1088,7 +1197,7 @@ impl State {
 
     /// A full picture as a message of its own.
     fn show(&mut self, picture: Option<Seen>, ticket: u64, text: String, silent: bool) {
-        let jpeg = picture.map(|(number, jpeg, _)| {
+        let jpeg = picture.map(|(number, jpeg, ..)| {
             self.gave(number);
             self.seen_since(ticket);
             jpeg
@@ -1157,14 +1266,17 @@ impl State {
                 _ => ((room * 3).max(SHARP_LEAST), SHARP_SIDE),
             };
             if room > 0
-                && let Some((number, jpeg, apps)) =
-                    picture.take_if(|(_, jpeg, _)| jpeg.len() > most)
+                && let Some((number, jpeg, apps, controls)) =
+                    picture.take_if(|(_, jpeg, ..)| jpeg.len() > most)
             {
                 // Not on the thread that carries the voice.
                 let smaller = tokio::task::spawn_blocking(move || {
                     highdive_desktop::capture::fit_jpeg(&jpeg, most, side).unwrap_or(jpeg)
                 });
-                picture = smaller.await.ok().map(|jpeg| (number, jpeg, apps));
+                picture = smaller
+                    .await
+                    .ok()
+                    .map(|jpeg| (number, jpeg, apps, controls));
             }
             let _ = notes.send(Note::Picture(picture, want, ticket));
         });
@@ -1195,6 +1307,10 @@ impl State {
                 self.start(Asker::News(Some(id)), Work::Task(request), PATIENCE);
             }
         }
+        if (self.aside.as_ref()).is_some_and(|a| now - a.last >= NO_CALL || now - a.since >= REMARK)
+        {
+            self.speak_up();
+        }
         let late: Vec<u64> = (self.runs.iter())
             .filter(|r| matches!(r.asker, Asker::Call(_)) && !r.show && now >= r.patience)
             .map(|r| r.id)
@@ -1202,7 +1318,7 @@ impl State {
         for id in late {
             self.defer(
                 id,
-                "Still running, not done yet. Highdive shows the result in the bar.",
+                "Still running, not done yet. The result follows.",
                 false,
             );
         }

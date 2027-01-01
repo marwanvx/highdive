@@ -8,7 +8,6 @@ use crate::{
     run::Tools,
     supervisor::Supervisor,
 };
-use highdive_core::recording::{IN_RECORDING, Recording};
 use highdive_core::{
     action::{
         Button, Context, Control, Display, Effect, ElementOp, InputEvent, MemoryChange, Open,
@@ -20,6 +19,11 @@ use highdive_core::{
         ToolCall, clip, clip_to,
     },
 };
+use highdive_core::{
+    chats,
+    recording::{IN_RECORDING, Recording},
+};
+use serde_json::json;
 use std::{
     io,
     pin::Pin,
@@ -265,11 +269,11 @@ impl Link {
             let phase = match error {
                 EngineError::NoConsent | EngineError::SharingChanged => Phase::SharingDenied,
                 EngineError::DesktopUnavailable(_) => Phase::DesktopUnavailable,
-                EngineError::Launch(_) => Phase::EngineLaunchFailed,
-                EngineError::NotSignedIn => Phase::SignInRequired,
-                EngineError::Forbidden(_) => Phase::ForbiddenTool,
-                EngineError::Protocol(_) => Phase::ProtocolError,
-                EngineError::Failed(_) => Phase::EngineFailed,
+                EngineError::Launch(..) => Phase::EngineLaunchFailed,
+                EngineError::NotSignedIn(_) => Phase::SignInRequired,
+                EngineError::Forbidden(..) => Phase::ForbiddenTool,
+                EngineError::Protocol(..) => Phase::ProtocolError,
+                EngineError::Failed(..) => Phase::EngineFailed,
             };
             self.event(TaskEvent::Progress { phase });
         }
@@ -319,22 +323,25 @@ impl Link {
             let Some((events, answers)) = active else {
                 return false;
             };
+            let question = text.clone();
             let _ = events.send(TaskEvent::Approve { text, id });
             let mut answers = answers.lock().await;
             let deadline = tokio::time::sleep(wait);
             tokio::pin!(deadline);
-            loop {
+            let allowed = loop {
                 tokio::select! {
-                    () = &mut deadline => return false,
+                    () = &mut deadline => break false,
                     // Neither state is a yes.
-                    () = supervisor.interrupted() => return false,
+                    () = supervisor.interrupted() => break false,
                     answer = answers.recv() => match answer {
-                        Some(Answer { id: answered, yes }) if answered == id => return yes,
+                        Some(Answer { id: answered, yes }) if answered == id => break yes,
                         Some(_) => {}
-                        None => return false,
+                        None => break false,
                     },
                 }
-            }
+            };
+            chats::record(json!({"event": "asked", "question": question, "allowed": allowed}));
+            allowed
         }
     }
 
@@ -347,6 +354,7 @@ impl Link {
         let attempted = self.text_attempted.clone();
         Tools::new(desktop, move |preview| approve.approve(preview))
             .with_progress(move |phase| progress.event(TaskEvent::Progress { phase }))
+            .with_chat(chats::record)
             .with_text_dispatch(move || attempted.store(true, Ordering::Relaxed))
             .with_answer(move |text| answer.event(TaskEvent::Answer { text: clip(text) }))
             .with_memory_notice(move |line| remembered.lock().unwrap().push(line))
@@ -701,6 +709,13 @@ fn describe(outcome: io::Result<Outcome>) -> Ended {
     }
 }
 
+/// How a task ended, for the saved chat.
+fn saved_end(end: &Ended) {
+    chats::record(json!({
+        "event": "end", "how": end.kind, "success": end.success, "text": end.text,
+    }));
+}
+
 fn sharing_refusal() -> (io::Result<Outcome>, Left) {
     (
         Ok(Outcome::Refused(EngineError::SharingChanged.to_string())),
@@ -795,12 +810,14 @@ where
     S: Session,
     F: Future<Output = Result<S, String>>,
 {
-    worker_with_startup_sharing(move |link, _| make(link))
+    worker_with_startup_sharing(move |link, _| make(link), || {})
 }
 
 /// Lets the factory install the destination guard before it waits for the provider or desktop.
+/// `ahead` runs when a request is likely and no session exists yet.
 pub(crate) fn worker_with_startup_sharing<S, F>(
     make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F + Send + 'static,
+    ahead: impl FnMut() + Send + 'static,
 ) -> impl FnOnce(Jobs) + Send
 where
     S: Session,
@@ -811,7 +828,7 @@ where
             .enable_all()
             .build()
             .expect("a runtime for the agent");
-        runtime.block_on(serve_with_startup_sharing(jobs, make));
+        runtime.block_on(serve_with_startup_sharing(jobs, make, ahead));
     }
 }
 
@@ -820,12 +837,13 @@ where
     S: Session,
     F: Future<Output = Result<S, String>>,
 {
-    serve_with_startup_sharing(jobs, move |link, _| make(link)).await
+    serve_with_startup_sharing(jobs, move |link, _| make(link), || {}).await
 }
 
 async fn serve_with_startup_sharing<S, F>(
     mut jobs: Jobs,
     mut make: impl FnMut(Link, oneshot::Sender<Sharing>) -> F,
+    mut ahead: impl FnMut(),
 ) where
     S: Session,
     F: Future<Output = Result<S, String>>,
@@ -841,8 +859,9 @@ async fn serve_with_startup_sharing<S, F>(
             biased;
             job = jobs.next() => job,
             () = supervisor.opened() => {
-                if let Some(live) = &session {
-                    live.warm();
+                match &session {
+                    Some(live) => live.warm(),
+                    None => ahead(),
                 }
                 continue;
             }
@@ -874,6 +893,25 @@ async fn serve_with_startup_sharing<S, F>(
         }
         link.text_attempted.store(false, Ordering::Relaxed);
         link.remembered.lock().unwrap().clear();
+        // None held and none to hand on: the model knows nothing of what was said before. A live
+        // model's step comes in the middle of its talk.
+        if session.is_none() && past.is_none() && kind == JobKind::Ask {
+            chats::new_conversation();
+        }
+        if kind == JobKind::Ask {
+            let (provider, model) = highdive_core::engine_ids();
+            let text = if recording.is_some() {
+                chats::SPOKEN
+            } else {
+                &request
+            };
+            chats::record(json!({
+                "event": "user", "text": text, "provider": provider, "model": model,
+                "thinking": highdive_core::request_settings().ok().map(|s| s.thinking.name()),
+                "version": env!("CARGO_PKG_VERSION"), "system": std::env::consts::OS,
+                "session": std::env::var("XDG_SESSION_TYPE").ok(),
+            }));
+        }
         *link.active.lock().unwrap() = Some(Active {
             events: events.clone(),
             answers: Arc::new(AsyncMutex::new(answers)),
@@ -906,6 +944,7 @@ async fn serve_with_startup_sharing<S, F>(
                         phase: Phase::SessionStartFailed,
                     });
                 }
+                saved_end(&end);
                 let _ = events.send(TaskEvent::End(end));
                 *link.active.lock().unwrap() = None;
                 continue;
@@ -947,10 +986,16 @@ async fn serve_with_startup_sharing<S, F>(
                 }
             };
             // No model took part, so whatever happened the conversation stands.
-            if !matches!(outcome, Ok(Outcome::Done { .. })) {
+            let failed = !matches!(outcome, Ok(Outcome::Done { .. }));
+            if failed {
                 live.interrupted().await;
             }
-            let _ = events.send(TaskEvent::End(link.finish(outcome)));
+            let end = link.finish(outcome);
+            // A step that worked is all told by its calls.
+            if failed {
+                saved_end(&end);
+            }
+            let _ = events.send(TaskEvent::End(end));
             continue;
         }
         let (outcome, left) = {
@@ -1081,6 +1126,7 @@ async fn serve_with_startup_sharing<S, F>(
         {
             end.text = clip(&format!("{} Correction not applied: {unread}", end.text));
         }
+        saved_end(&end);
         let _ = events.send(TaskEvent::End(end));
     }
 }

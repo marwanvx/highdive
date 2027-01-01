@@ -364,6 +364,25 @@ fn nothing_else_of_the_system_is_reachable() {
     assert!(b.fails("let x = 1;\nx.nope()").contains("at line 2"));
 }
 
+/// Both are what a model wrote for real: JavaScript, in one line too long to search.
+#[test]
+fn a_syntax_error_shows_the_place_and_how_to_write_it() {
+    let mut b = bench(true);
+    let long = "x".repeat(3000);
+    let text = b.fails(&format!(
+        "let t = `{long}`; for(let s of stars) {{ print(s) }}"
+    ));
+    assert!(text.contains("for(let s of stars)"), "{text}");
+    assert!(text.contains("for x in list"), "{text}");
+    let text = b.fails(&format!("print(`{long}`); print(info('/tmp/cat.svg'));"));
+    assert!(text.contains("print(info("), "{text}");
+    assert!(text.contains("single character"), "{text}");
+    assert!(text.len() < 500, "{text}");
+    // Not at the end of the code, in any alphabet, nor for an error of another kind.
+    b.fails("let قطة = [");
+    assert!(!b.fails("nope()").contains("JavaScript"));
+}
+
 #[test]
 fn an_endless_loop_is_ended_by_the_limits_and_by_stop() {
     let mut b = bench(true);

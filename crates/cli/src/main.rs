@@ -235,6 +235,7 @@ fn launch() -> std::io::Result<()> {
 
 fn main() -> ExitCode {
     highdive_core::debuglog::record_panics();
+    highdive_core::chats::enable();
     let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(windows)]
     {
@@ -511,7 +512,10 @@ fn main() -> ExitCode {
             debug_log(rest.first().and_then(|a| a.to_str()))
         }
         [cmd, mode] if cmd == "setup" && mode == "codex" => {
-            highdive_core::sign_in_to_codex().map_err(Into::into)
+            highdive_core::sign_in(highdive_core::engine::Program::Codex).map_err(Into::into)
+        }
+        [cmd, mode] if cmd == "setup" && mode == "claude" => {
+            highdive_core::sign_in(highdive_core::engine::Program::Claude).map_err(Into::into)
         }
         #[cfg(target_os = "linux")]
         [cmd, mode] if cmd == "setup" && mode == "extension" => {
@@ -577,7 +581,7 @@ fn main() -> ExitCode {
             }),
         _ => {
             let own = if cfg!(target_os = "linux") {
-                "doctor --gnome-bridge | setup codex | setup extension | setup screen | setup controls [on|off] | debug elements [--list] | "
+                "doctor --gnome-bridge | setup codex | setup claude | setup extension | setup screen | setup controls [on|off] | debug elements [--list] | "
             } else if cfg!(windows) {
                 "forget-keys | "
             } else {

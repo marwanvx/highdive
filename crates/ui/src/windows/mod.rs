@@ -7,8 +7,8 @@ use ::windows::{
         Graphics::{
             Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1},
             Gdi::{
-                CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
-                MONITORINFO, MonitorFromPoint, SetWindowRgn,
+                CombineRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST,
+                MONITORINFO, MonitorFromPoint, RGN_OR, SetWindowRgn,
             },
         },
         Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType},
@@ -368,15 +368,23 @@ fn titled(wanted: &str) -> Option<HWND> {
     found
 }
 
-/// Only this part of the window, in its own pixels, is drawn and takes clicks: the rest is click-through,
-/// as the X11 input shape makes it. A width of 0 means the whole window.
-pub fn settle(title: &str, x: i32, y: i32, width: i32, height: i32) {
+/// Only these parts of the window (x, y, width, height in its own pixels) are drawn and take clicks: the rest
+/// is click-through, as the X11 input shape makes it. None means the whole window.
+pub fn settle(title: &str, parts: &[[i32; 4]]) {
     let Some(window) = titled(title) else {
         return;
     };
-    // SAFETY: our window. On success Windows owns the region.
+    // SAFETY: our window, and regions of our own. On success Windows owns the one it is given.
     unsafe {
-        let region = (width > 0).then(|| CreateRectRgn(x, y, x + width, y + height));
+        let region = (!parts.is_empty()).then(|| {
+            let all = CreateRectRgn(0, 0, 0, 0);
+            for &[x, y, width, height] in parts {
+                let part = CreateRectRgn(x, y, x + width, y + height);
+                CombineRgn(Some(all), Some(all), Some(part), RGN_OR);
+                let _ = DeleteObject(part.into());
+            }
+            all
+        });
         if SetWindowRgn(window, region, true) == 0
             && let Some(region) = region
         {

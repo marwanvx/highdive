@@ -7,7 +7,7 @@ use crate::{
     },
     image::Image,
     linux::elements::{
-        field_toplevel, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
+        field_text, focused_elements, operation, pointed_toplevel, set_value, users_toplevel,
     },
 };
 use highdive_core::{
@@ -535,6 +535,7 @@ impl<S: SceneSource> PortalDesktop<S> {
         let (scenes, record) = (self.scenes.clone(), seen.clone());
         let scanned = Arc::new(Mutex::new(Scanned::default()));
         let painter = self.scenes.clone();
+        let limit = self.limit;
         // The monitor of the focused window decides which stream the frame comes from; the frame
         // itself checks again that the window is still on it.
         let index = if self.outputs.len() == 1 {
@@ -571,6 +572,7 @@ impl<S: SceneSource> PortalDesktop<S> {
                         return Err(denied("changed_monitor"));
                     }
                     scene.marks = marks;
+                    scene.limit = limit;
                     *record.lock().unwrap() = Some((
                         scene.transform,
                         scene.focused,
@@ -724,24 +726,7 @@ impl<S: SceneSource> Desktop for PortalDesktop<S> {
         &mut self,
         query: highdive_desktop::elements::FieldQuery<'_>,
     ) -> io::Result<Option<highdive_desktop::elements::FieldSample>> {
-        use highdive_desktop::elements::FieldQuery;
-        if matches!(query, FieldQuery::After(None)) {
-            return self.values.focused(None, query).await;
-        }
-        let id = self.focused_window().await;
-        if let FieldQuery::After(Some(target)) = query
-            && id != Some(target.window())
-        {
-            return Ok(None);
-        }
-        let top = self.scenes.toplevels().await.ok().and_then(field_toplevel);
-        let sample = self.values.focused(id.zip(top), query).await?;
-        if sample.as_ref().is_some_and(|value| value.target.is_some())
-            && self.focused_window().await != id
-        {
-            return Ok(None);
-        }
-        Ok(sample)
+        field_text!(self, self.scenes.toplevels().await.ok(), query)
     }
 
     async fn listen(&mut self) {
@@ -935,6 +920,7 @@ mod tests {
             passwords: vec![],
             occluders: vec![],
             marks: vec![],
+            limit: None,
         }
     }
 

@@ -23,6 +23,9 @@ pub enum Button {
     Middle,
 }
 
+/// The most wheel notches of one scroll: more is a mistake, and is refused.
+pub const MOST_NOTCHES: u32 = 120;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum InputEvent {
     /// Global logical coordinates.

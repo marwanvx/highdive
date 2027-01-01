@@ -601,6 +601,37 @@ async fn as_a_standard_user() {
     );
 }
 
+/// What the guard is told, not what the screen shows: Windows has no call that says whether the pointer is hidden.
+#[tokio::test]
+#[ignore = "takes over the screen"]
+async fn the_users_pointer_is_hidden_from_our_movement_until_theirs() {
+    let (mut injector, _watch, _noticed, _) = rig();
+    let told = std::env::temp_dir().join(format!("highdive-guard-{}", std::process::id()));
+    let mut guard = Command::new(testwin());
+    guard.arg("--guard-lines").arg(&told);
+    injector.guard(guard).unwrap();
+    let lines = |want: &str| {
+        wait_until(want, || {
+            (std::fs::read_to_string(&told).ok()? == want).then_some(())
+        });
+    };
+    move_to(&mut injector, (200., 200.)).await;
+    injector.arrow(true);
+    move_to(&mut injector, (210., 200.)).await;
+    move_to(&mut injector, (220., 200.)).await;
+    lines("pointer\n");
+    mouse_by(30, 10);
+    lines("pointer\n\n");
+    move_to(&mut injector, (230., 200.)).await;
+    lines("pointer\n\npointer\n");
+    injector.arrow(false);
+    lines("pointer\n\npointer\n\n");
+    move_to(&mut injector, (240., 200.)).await;
+    drop(injector);
+    lines("pointer\n\npointer\n\n");
+    std::fs::remove_file(told).unwrap();
+}
+
 /// Holds Shift and a mouse button in a process that is then killed.
 #[tokio::test]
 #[ignore = "run by the test below"]
@@ -1174,6 +1205,10 @@ async fn measure(
             );
             if let Some(edit) = app.edit {
                 differs(&typed, content(edit).as_deref());
+            } else {
+                // Edge's title says how many characters came, so late and lost can be told apart.
+                let now = Win32::connect().unwrap().identity(app.window);
+                println!("its title now: {:?}", now.map(|w| w.title));
             }
         }
     }

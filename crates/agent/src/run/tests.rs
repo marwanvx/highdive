@@ -67,8 +67,8 @@ fn positions_from_0_to_1000_land_on_the_same_spots_as_pixels() {
     assert!(!early.ok, "nothing was shown yet");
     run(&mut t, "screenshot", "{}");
     events(&s);
-    // The middle of 1280x720 is pixel (640, 360): logical (100 + 640 / 2, 50 + 360 / 2).
-    let (x, y) = (420., 230.);
+    // The middle of 1280x720 lies between two pixels, at (639.5, 359.5): logical (100 + 639.5 / 2, 50 + 359.5 / 2).
+    let (x, y) = (419.75, 229.75);
     assert!(run(&mut t, "move", r#"{"at":{"x":500,"y":500}}"#).ok);
     assert_eq!(events(&s), [InputEvent::Move { x, y }]);
     // The far corner is the last pixel, not one past it.
@@ -459,6 +459,7 @@ fn button(name: &str, x: i32) -> Element {
             height: 20,
         },
         handle: None,
+        borrowed: false,
     }
 }
 
@@ -609,6 +610,7 @@ fn named(role: &'static str, name: &str, x: i32) -> Element {
             height: 20,
         },
         handle: None,
+        borrowed: false,
     }
 }
 
@@ -616,6 +618,7 @@ fn named(role: &'static str, name: &str, x: i32) -> Element {
 fn reachable(role: &'static str, name: &str, x: i32) -> Element {
     Element {
         handle: Some(highdive_desktop::elements::Handle::new(":1.1", "/field")),
+        borrowed: false,
         ..named(role, name, x)
     }
 }
@@ -649,6 +652,17 @@ async fn live_call(
 ) -> std::io::Result<crate::agent::Outcome> {
     let name = name.into();
     crate::replay::run(t, highdive_core::task::ToolCall { name, args, view }).await
+}
+
+/// Most views are video frames, whose names reach no model: each view's list must still be complete.
+#[tokio::test(start_paused = true)]
+async fn every_view_names_all_its_controls() {
+    let (mut t, s) = tools(true);
+    offer(&s, vec![button("Export", 100)]);
+    for _ in 0..2 {
+        crate::replay::view(&mut t).await.unwrap();
+        assert_eq!(t.supervisor.controls().1, [r#"button "Export""#]);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -725,7 +739,7 @@ async fn a_live_picture_has_no_numbers_and_a_number_presses_nothing() {
     let last = t.last.as_ref().unwrap();
     assert!(last.unmarked.is_some(), "the frame had numbers");
     assert_eq!(*jpeg, last.ordinary().to_jpeg().unwrap());
-    (t.live, t.unwaited) = (true, true);
+    (t.live, t.pace) = (true, Pace::Unwatched);
     let r = run_async(&mut t, "click", r#"{"element":"1"}"#).await;
     assert!(!r.ok && r.text.contains("Save"), "{}", r.text);
     assert!(operated(&s).is_empty());
@@ -863,7 +877,7 @@ async fn a_live_models_position_is_on_the_picture_it_got_and_passes_the_same_che
         let shown = layout.generation();
         layout
             .to_logical(&highdive_desktop::coords::ModelPoint::new(
-                shown, 0, 640., 719.,
+                shown, 0, 639.5, 719.,
             ))
             .unwrap()
     };
@@ -1003,6 +1017,140 @@ fn typing_into_a_hidden_field_asks_and_the_text_is_never_shown() {
     let r = run(&mut t, "type_text", r#"{"text":"hunter2"}"#);
     assert!(r.ok, "{}", r.text);
     assert_eq!(*s.approvals.lock().unwrap(), 0);
+}
+
+/// The tools with their saved-chat lines gathered.
+fn saving(tools: Tools<Fake>) -> (Tools<Fake>, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let saved = lines.clone();
+    let tools = tools.with_chat(move |line| saved.lock().unwrap().push(line.to_string()));
+    (tools, lines)
+}
+
+#[test]
+fn the_saved_chat_keeps_typed_text_only_for_a_field_known_to_be_open() {
+    let cases = [
+        (Some("textbox"), r#"{"text":"hunter2"}"#, true),
+        (Some("password text"), r#"{"text":"hunter2"}"#, false),
+        // No answer to what field it is: it could be a password's.
+        (None, r#"{"text":"hunter2"}"#, false),
+        (
+            Some("textbox"),
+            r#"{"text":"hunter2","sensitive":true}"#,
+            false,
+        ),
+        // A Tab takes what follows it to the next field.
+        (Some("textbox"), r#"{"text":"ann\thunter2"}"#, false),
+    ];
+    for (role, args, kept) in cases {
+        let (t, s) = tools(true);
+        let (mut t, lines) = saving(t);
+        if let Some(role) = role {
+            *s.context.lock().unwrap() = context(role, "Field");
+        }
+        let r = run(&mut t, "type_text", args);
+        assert!(r.ok, "{}", r.text);
+        let saved = lines.lock().unwrap().join("\n");
+        assert_eq!(saved.contains("hunter2"), kept, "{role:?} {args}: {saved}");
+        assert!(saved.contains(r#""tool":"type_text""#), "{saved}");
+        assert_eq!(saved.contains("[hidden]"), !kept, "{saved}");
+    }
+    // One key at a time spells it too; Enter says nothing.
+    let (t, s) = tools(true);
+    let (mut t, lines) = saving(t);
+    *s.context.lock().unwrap() = context("password text", "Password");
+    assert!(run(&mut t, "press_keys", r#"{"keys":["q"]}"#).ok);
+    assert!(run(&mut t, "press_keys", r#"{"keys":["enter"]}"#).ok);
+    let saved = lines.lock().unwrap().join("\n");
+    assert!(!saved.contains(r#"["q"]"#), "{saved}");
+    assert!(saved.contains(r#"["enter"]"#), "{saved}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_saved_chat_says_what_the_ai_asked_for_and_what_it_was_sent() {
+    let (t, s) = tools(true);
+    let (mut t, lines) = saving(t);
+    t.thread_keeps_images = true;
+    offer(&s, vec![button("Save", 100)]);
+    let batch = steps(r#"[{"op":"key","keys":"down"},{"op":"wait","ms":100}]"#);
+    let mut result = t.group("1", &batch).await;
+    t.show_screen(&mut result).await;
+    assert!(result.image.is_some());
+    t.show_screen(&mut ToolResult::failed("2", String::new()))
+        .await;
+    let saved = lines.lock().unwrap().join("\n");
+    assert!(saved.contains(r#""steps":["1 key","2 wait"]"#), "{saved}");
+    let pictures: Vec<_> = saved
+        .lines()
+        .filter(|l| l.contains(r#""picture""#))
+        .collect();
+    assert_eq!(pictures.len(), 2, "{saved}");
+    assert!(pictures[0].contains(r#""new":true"#), "{saved}");
+    assert!(pictures[1].contains(r#""new":false"#), "{saved}");
+    let sent = (saved.lines()).find(|l| l.contains(r#""event":"sent""#));
+    assert!(sent.is_some_and(|l| l.contains("Save")), "{saved}");
+}
+
+#[test]
+fn the_saved_chat_never_holds_a_refused_or_unfinished_password_or_the_clipboard() {
+    // The user says no.
+    let (t, s) = tools(false);
+    let (mut t, lines) = saving(t);
+    *s.context.lock().unwrap() = context("password text", "Password");
+    assert!(!run(&mut t, "type_text", r#"{"text":"hunter2"}"#).ok);
+    // Stopped before it ended: the call is there, without its text.
+    let (t, s) = tools(true);
+    let (mut t, stopped) = saving(t);
+    *s.context.lock().unwrap() = context("textbox", "Field");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let call = parse("type_text", r#"{"text":"hunter2"}"#).unwrap();
+            let mut running = std::pin::pin!(t.run("1", call));
+            // One poll, then dropped, as a stop drops a task.
+            std::future::poll_fn(|cx| {
+                let _ = running.as_mut().poll(cx);
+                std::task::Poll::Ready(())
+            })
+            .await;
+        });
+    for saved in [lines, stopped] {
+        let saved = saved.lock().unwrap().join("\n");
+        assert!(saved.contains(r#""tool":"type_text""#), "{saved}");
+        assert!(!saved.contains("hunter2"), "{saved}");
+    }
+    // A script's own code holds what it types or copies.
+    for code in [
+        r#"tool("type", #{text: "hunter2", sensitive: true})"#,
+        r#"tool("copy", #{text: "hunter2"})"#,
+    ] {
+        let (t, s) = tools(true);
+        let (mut t, lines) = saving(t);
+        *s.context.lock().unwrap() = context("textbox", "Field");
+        let (r, _) = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(t.script("1", code));
+        assert!(r.ok, "{}", r.text);
+        let saved = lines.lock().unwrap().join("\n");
+        assert!(saved.contains(r#""tool":"script""#), "{saved}");
+        assert!(!saved.contains("hunter2"), "{saved}");
+    }
+    let (t, _) = tools(true);
+    let (mut t, lines) = saving(t);
+    let r = run(&mut t, "clipboard_write", r#"{"text":"hunter2"}"#);
+    let read = run(&mut t, "clipboard_read", "{}");
+    let saved = lines.lock().unwrap().join("\n");
+    assert!(
+        !saved.contains("hunter2"),
+        "{} {} {saved}",
+        r.text,
+        read.text
+    );
+    assert!(!saved.contains(&read.text), "{} {saved}", read.text);
 }
 
 fn opened(s: &Shared) -> Vec<Open> {
@@ -1426,7 +1574,7 @@ fn volume_and_media_reach_the_desktop_only_as_controls() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_frame() {
+async fn a_wait_says_whether_and_when_the_screen_changed_and_leaves_the_picture_to_the_end() {
     let (mut t, s) = tools(true);
     run_async(&mut t, "screenshot", "{}").await;
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":300}"#).await;
@@ -1442,7 +1590,7 @@ async fn a_quiet_wait_times_out_without_an_image_and_a_change_returns_a_stamped_
         *tint.lock().unwrap() = 200;
     });
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#).await;
-    assert!(r.ok && r.image.is_some(), "{}", r.text);
+    assert!(r.ok && r.image.is_none(), "{}", r.text);
     let elapsed: f64 = r
         .text
         .strip_prefix("changed after ")
@@ -1496,7 +1644,7 @@ fn wait_compares_the_unmarked_pixels_under_numbered_screenshot_labels() {
     *s.fixture.lock().unwrap() = Some(changed.clone());
     let changed_result = run(&mut t, "wait_for_change", r#"{"timeout_ms":100}"#);
     assert!(changed_result.ok && changed_result.text.starts_with("changed after"));
-    assert_eq!(changed_result.image, Some(changed));
+    assert_eq!(t.last.unwrap().ordinary(), &changed);
 }
 
 #[test]
@@ -1578,9 +1726,10 @@ fn annotate_draws_on_an_element_or_a_point_sends_no_input_and_goes_with_the_next
         drawn(&s),
         Some((
             vec![
+                // Up and to the left whatever is there: another monitor can be. The desktop cuts it to its screens.
                 Shape::Arrow {
                     x: 6,
-                    y: 0,
+                    y: -20,
                     tx: 96,
                     ty: 70
                 },
@@ -1846,10 +1995,27 @@ fn an_element_click_goes_through_accessibility_without_touching_the_pointer() {
     *s.inert.lock().unwrap() = true;
     let r = run(&mut t, "click", r#"{"element":"1"}"#);
     assert!(
-        r.ok && r.text == "clicked button \"Save\", with no visible change",
+        r.ok && r.text == "clicked button \"Save\", with no visible change yet",
         "{}",
         r.text
     );
+}
+
+/// Between steps nothing is watched long enough to call a click a miss.
+#[tokio::test(start_paused = true)]
+async fn only_the_last_step_of_a_group_is_said_to_have_changed_nothing() {
+    let (mut t, s) = tools(true);
+    *s.inert.lock().unwrap() = true;
+    let steps = [
+        r#"{"op":"click","at":{"x":100,"y":60}}"#,
+        r#"{"op":"click","at":{"x":200,"y":60}}"#,
+    ]
+    .map(|s| serde_json::from_str(s).unwrap());
+    run_async(&mut t, "screenshot", "{}").await;
+    let r = t.group("g", &steps).await;
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(r.text.matches("no visible change").count(), 1, "{}", r.text);
+    assert!(r.text.contains("with no visible change yet."), "{}", r.text);
 }
 
 /// A live model gets the controls without their numbers.
@@ -2082,6 +2248,7 @@ fn text_goes_through_accessibility_into_the_proven_field() {
     offer(
         &s,
         vec![Element {
+            borrowed: false,
             handle: Some(highdive_desktop::elements::Handle::new(
                 ":1.1",
                 "/elsewhere",
@@ -2310,6 +2477,30 @@ async fn the_real_pointer_jumps_to_its_target_at_every_pointer_speed() {
     assert!(run_async(&mut t, "drag", drag).await.ok);
     let went = cues(&s);
     assert!(went.last().unwrap().ends_with(" 200ms"), "{went:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drag_stays_on_every_point_of_its_path_for_a_whole_frame() {
+    let (mut t, s) = tools(true);
+    run_async(&mut t, "screenshot", "{}").await;
+    let (app, seen) = (s.clone(), Arc::new(std::sync::Mutex::new(vec![])));
+    let frames = seen.clone();
+    // What an app that reads the pointer once a frame gets to see.
+    let reader = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_micros(16_667)).await;
+            frames.lock().unwrap().push(last_move(&app));
+        }
+    });
+    let corners = [(100., 300.), (200., 100.), (204., 100.), (300., 300.)];
+    let each = Duration::from_millis(32);
+    t.follow(&corners, each).await.unwrap();
+    reader.abort();
+    let seen = seen.lock().unwrap();
+    for (x, y) in corners {
+        let corner = (x as i32, y as i32);
+        assert!(seen.contains(&corner), "{corner:?} was lost: {seen:?}");
+    }
 }
 
 #[test]
@@ -2768,7 +2959,8 @@ mod covered {
         // Once the changed pixels are sent, their new window and geometry can be used.
         *screen.lock().unwrap() = 1;
         let changed = run_on(&mut t, "wait_for_change", args);
-        assert_eq!(changed.image, Some(picture(50)));
+        assert!(changed.ok, "{}", changed.text);
+        assert_eq!(t.last.as_ref().unwrap().image, picture(50));
         assert!(run_on(&mut t, "move", old_point).ok);
         assert_eq!(
             *events.lock().unwrap(),
@@ -3318,7 +3510,7 @@ async fn a_window_that_holds_still_while_loading_is_waited_for() {
         *app.fixture.lock().unwrap() = Some(flat(Some((700, 300))));
     });
     let started = VerificationTime::now();
-    t.await_paint().await;
+    t.await_paint(false).await;
     assert!(started.elapsed() >= Duration::from_millis(900));
     assert!(started.elapsed() < Duration::from_millis(1200));
 }
@@ -3383,7 +3575,7 @@ async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
         _ => with_caret(Some((700, 300))),
     });
     let began = VerificationTime::now();
-    t.await_paint().await;
+    t.await_paint(false).await;
     // Seen drawn at 800 or one poll later, then still for LATE.
     assert!(began.elapsed() >= Duration::from_millis(800) + LATE);
     assert!(began.elapsed() <= Duration::from_millis(900) + LATE);
@@ -3391,8 +3583,29 @@ async fn a_new_window_is_not_held_by_a_caret_nor_past_the_cap() {
     let (mut t, s) = tools(true);
     animate(&s, |n| flat(Some((200 + 300 * (n % 3), 300))));
     let began = VerificationTime::now();
-    t.await_paint().await;
+    t.await_paint(false).await;
     assert_eq!(began.elapsed(), PAINT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_is_waited_for_while_only_the_spinner_in_its_bars_moves() {
+    let (mut t, s) = tools(true);
+    animate(&s, |n| match n {
+        0..50 if n % 2 == 0 => flat(Some((100, 20))),
+        0..50 => with_caret(Some((100, 20))),
+        _ => flat(Some((700, 300))),
+    });
+    let began = VerificationTime::now();
+    t.await_paint(true).await;
+    assert!(began.elapsed() >= Duration::from_secs(2) + LATE);
+    assert!(began.elapsed() < BLANK);
+
+    // A page with little on it holds still, and is not held up.
+    let (mut t, s) = tools(true);
+    *s.fixture.lock().unwrap() = Some(flat(Some((100, 20))));
+    let began = VerificationTime::now();
+    t.await_paint(true).await;
+    assert!(began.elapsed() <= LATE + POLL);
 }
 
 /// Shows each frame from its time on, in milliseconds.
@@ -3426,7 +3639,8 @@ async fn a_wait_outlasts_a_splash_and_ends_at_its_limit_or_a_stop() {
     play(&s, [(0, flat(Some((200, 200)))), (400, content.clone())]);
     let began = VerificationTime::now();
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":5000}"#).await;
-    assert_eq!(r.image.expect("changed").bgr, content.bgr, "{}", r.text);
+    assert!(r.text.starts_with("changed"), "{}", r.text);
+    assert_eq!(t.last.as_ref().unwrap().image.bgr, content.bgr);
     assert!(began.elapsed() < Duration::from_millis(1100));
 
     // Something that never holds still ends at the limit, with the view it has.
@@ -3435,7 +3649,7 @@ async fn a_wait_outlasts_a_splash_and_ends_at_its_limit_or_a_stop() {
     play(&s, (0..400).map(endless));
     let began = VerificationTime::now();
     let r = run_async(&mut t, "wait_for_change", r#"{"timeout_ms":30000}"#).await;
-    assert!(r.image.is_some(), "{}", r.text);
+    assert!(r.text.starts_with("changed"), "{}", r.text);
     assert!(began.elapsed() >= MAX_WAIT && began.elapsed() < MAX_WAIT + POLL * 2);
 
     let took = stop_after(&mut t, 250, "wait_for_change", r#"{"timeout_ms":10000}"#).await;

@@ -2189,7 +2189,7 @@ fn a_new_request_after_a_costly_conversation_keeps_only_the_task_before_it() {
 
 #[tokio::test]
 async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
-    let cases: [(usize, &str, &str); 5] = [
+    let cases: [(usize, &str, &str); 6] = [
         (
             2,
             r#"data: {"candidates":[{"content":{"parts":[]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#,
@@ -2215,6 +2215,14 @@ async fn a_reply_that_ends_early_is_still_billed_and_still_an_error() {
             3,
             r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}
 data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":7}}
+data: [DONE]"#,
+            "length",
+        ),
+        // xAI counts the thinking in the total only.
+        (
+            3,
+            r#"data: {"choices":[{"delta":{},"finish_reason":"length"}]}
+data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"completion_tokens_details":{"reasoning_tokens":5},"total_tokens":17}}
 data: [DONE]"#,
             "length",
         ),
@@ -2401,8 +2409,8 @@ fn a_picture_limit_is_the_models_documented_one() {
         ("anthropic", "claude-haiku-4-5-20251001", Some((1456, 819))),
         ("anthropic", "claude-opus-4-20250514", Some((1456, 819))),
         ("anthropic", "claude-mythos-preview", None),
-        ("openai", "gpt-6.2-sol", None),
-        ("openai", "gpt-5.5", None),
+        ("openai", "gpt-6.2-sol", Some((3200, 1800))),
+        ("openai", "gpt-5.5", Some((3200, 1800))),
         ("openai", "gpt-5.4-2026-03-05", Some((2048, 1152))),
         ("gemini", "gemini-3.8-flash", None),
         ("compatible", "claude-sonnet-5-5", None),

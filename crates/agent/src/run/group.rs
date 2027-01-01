@@ -1,7 +1,7 @@
 //! Several actions from one reply, run in order with one view at the end. Each step is an ordinary
 //! call through [`Tools::run`]: the same parsing, policy, approvals, focus and Stop checks.
 use super::*;
-use crate::tools::step;
+use crate::tools::{GROUP, step};
 
 /// A step changed more of the view than this: a new page, dialog or scroll position.
 const NAVIGATED: f64 = 0.2;
@@ -41,11 +41,10 @@ fn moved_on(call: &Call, drawn: &[Region], seen: &Image, now: &Image) -> bool {
             (Some(a), Some(b)) if !a.plain() && a.share_changed(&b) < 0.02)
     };
     covered(&points, drawn, seen, now)
-        || seen.share_changed_beside(now, drawn) > NAVIGATED
-            && (points.is_empty() || !points.iter().all(holds))
+        || seen.share_changed_beside(now, drawn) > NAVIGATED && !points.iter().all(holds)
 }
 
-/// Where a step aims. None: at an element's number.
+/// Where a step aims. None: at a control, by its number.
 fn points(call: &Call) -> Vec<Point> {
     match call {
         Call::Click { at, .. } | Call::Move { at, .. } | Call::Scroll { at, .. } => {
@@ -81,8 +80,8 @@ fn covered(points: &[Point], drawn: &[Region], seen: &Image, now: &Image) -> boo
     })
 }
 
-/// Positions and element numbers belong to the view the model saw. A name is looked up when its
-/// step runs.
+/// Positions and element numbers belong to the view the model saw: a new one deals new numbers. Until
+/// then a number is the control it was shown on, wherever that is now. A name is looked up when its step runs.
 fn aims(call: &Call) -> bool {
     let number = |element: &Option<String>| {
         (element.as_ref()).is_some_and(|e| e.trim().parse::<u32>().is_ok())
@@ -103,6 +102,8 @@ fn aims(call: &Call) -> bool {
 pub(crate) struct Footing {
     /// The view the model saw, to tell when its positions stop applying.
     pub(super) seen: Option<Image>,
+    /// The controls that were in it.
+    pub(super) controls: Vec<Element>,
     pub(super) stale: bool,
     /// Where drags went since.
     pub(super) drawn: Vec<Region>,
@@ -145,10 +146,17 @@ impl<D: Desktop> Tools<D> {
                     }
             ) {
                 self.late = Some(seen.clone());
-            } else {
+            } else if !points(call).is_empty() {
                 let now = self.settled().await;
-                let moved = now.is_none_or(|now| moved_on(call, &footing.drawn, seen, &now));
-                footing.stale = moved;
+                let aimed = points(call);
+                footing.stale = match now {
+                    None => true,
+                    Some(now) => {
+                        moved_on(call, &footing.drawn, seen, &now)
+                            && (covered(&aimed, &[], seen, &now)
+                                || !self.still_there(&aimed, &footing.controls).await)
+                    }
+                };
                 if self.supervisor.state() != State::Running {
                     return Err(STOPPED);
                 }
@@ -162,6 +170,33 @@ impl<D: Desktop> Tools<D> {
         Ok(())
     }
 
+    /// Whether each point is on a control that the app still reports as the same one in the same place,
+    /// though it looks different, such as a tool that is no longer the chosen one.
+    async fn still_there(&mut self, points: &[Point], before: &[Element]) -> bool {
+        let mut aimed = Vec::new();
+        for p in points {
+            let Ok((x, y)) = self.desktop.locate(p.x, p.y).await else {
+                return false;
+            };
+            // The pixel the pointer goes to.
+            let (x, y) = (x.round() as i32, y.round() as i32);
+            // A place in a text is not a place on a control.
+            let on = before.iter().filter(|e| {
+                let r = e.rect;
+                e.handle.is_some()
+                    && !TEXT.contains(&e.role)
+                    && (r.x..r.x + r.width).contains(&x)
+                    && (r.y..r.y + r.height).contains(&y)
+            });
+            let Some(on) = on.min_by_key(|e| i64::from(e.rect.width) * i64::from(e.rect.height))
+            else {
+                return false;
+            };
+            aimed.push(on.clone());
+        }
+        self.refresh().await.is_ok() && aimed.iter().all(|e| self.elements.items().contains(e))
+    }
+
     pub(crate) async fn group(
         &mut self,
         id: &str,
@@ -169,7 +204,10 @@ impl<D: Desktop> Tools<D> {
     ) -> ToolResult {
         let expanded: Vec<(&str, Vec<_>)> = match steps.iter().map(step).collect() {
             Ok(steps) => steps,
-            Err(reject) => return ToolResult::failed(id, reject.to_string()),
+            Err(reject) => {
+                self.save_failure(GROUP, "bad arguments");
+                return ToolResult::failed(id, reject.to_string());
+            }
         };
         // More steps than one call may run without a look: the rest waits for the next one.
         let within = (expanded.iter().take(crate::tools::MAX_STEPS))
@@ -191,6 +229,8 @@ impl<D: Desktop> Tools<D> {
             })
             .collect();
         let total = steps.len();
+        let ops: Vec<_> = steps.iter().map(|(label, _)| label.as_str()).collect();
+        self.log(GROUP, serde_json::json!({"steps": ops}));
         let mut footing = Footing::default();
         // A note touches nothing: the steps around it behave as if it were not there.
         let note = |c: &Call| matches!(c, Call::Note { .. });
@@ -201,7 +241,9 @@ impl<D: Desktop> Tools<D> {
             .any(|(_, c)| aims(c))
         {
             footing.seen = self.clean_sample().await;
+            footing.controls = self.elements.items().to_vec();
         }
+        let numbers = self.elements.numbers();
         let mut lines = Vec::with_capacity(total);
         let mut stopped = None;
         let mut untouched = true;
@@ -224,12 +266,17 @@ impl<D: Desktop> Tools<D> {
             let last = n == within;
             let handoff = call.policy() == Policy::Handoff;
             let scrolls = matches!(call, Call::Scroll { .. });
-            self.quiet = !last;
             let keys = |c: &Call| matches!(c, Call::PressKeys { .. });
-            self.typing_on = keys(call) && steps.get(n).is_some_and(|(_, next)| keys(next));
+            let pace = self.pace;
+            if !last {
+                let typing = keys(call) && steps.get(n).is_some_and(|(_, next)| keys(next));
+                self.pace = if typing { Pace::Keys } else { Pace::Step };
+            }
+            if aims(call) {
+                self.elements.renumber(numbers.clone());
+            }
             let result = self.run(id, call.clone()).await;
-            self.quiet = false;
-            self.typing_on = false;
+            self.pace = pace;
             let failed = if result.ok { "" } else { " failed" };
             lines.push(format!("{label}{failed}: {}", result.text));
             if !result.ok || self.has_ended() || self.limited {
@@ -272,6 +319,8 @@ impl<D: Desktop> Tools<D> {
             text.push('.');
         }
         if let Some(why) = stopped {
+            // The steps that ran are saved; why the rest did not is said only here.
+            self.save_failure(GROUP, &why);
             self.release_pointer().await;
             text.push_str(&format!(" {why}"));
             if ran < total {
@@ -311,7 +360,7 @@ impl<D: Desktop> Tools<D> {
         self.clean_sample().await
     }
 
-    /// Before a replace that was not waited for falls back to the keyboard or pointer.
+    /// Before a replace after a step that was not waited for falls back to the pointer.
     pub(super) async fn moved_late(&mut self) -> bool {
         let Some(seen) = self.late.take() else {
             return false;

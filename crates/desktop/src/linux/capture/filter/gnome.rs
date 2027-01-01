@@ -24,10 +24,27 @@ const FADE: Duration = Duration::from_millis(600);
 async fn bounded<T, F: Future<Output = T>>(work: impl FnMut() -> F) -> Option<T> {
     highdive_core::budget::retried(BRIDGE_BUDGET, work).await
 }
+
+/// How long the name may stay taken: the session before, dropped for a new one (another provider, say), closes its
+/// connection a moment later.
+const HANDOVER: Duration = Duration::from_secs(1);
+
+async fn released<T>(mut claim: impl AsyncFnMut() -> zbus::Result<T>) -> zbus::Result<T> {
+    let end = tokio::time::Instant::now() + HANDOVER;
+    loop {
+        match claim().await {
+            Err(zbus::Error::NameTaken) if tokio::time::Instant::now() < end => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            claimed => return claimed,
+        }
+    }
+}
+
 /// The bundled bridge ABI, not the extension catalog version or GNOME Shell release.
 pub const MIN_BRIDGE_VERSION: u32 = 4;
 /// The version this Highdive ships, in `gnome-extension/metadata.json`.
-pub const SHIPPED_VERSION: u32 = 12;
+pub const SHIPPED_VERSION: u32 = 13;
 /// The first bridge that puts the user's pointer back after the agent used it and reports the
 /// user's own motion during that time. Bridge 6 hid the native pointer instead; it is never used.
 pub const POINTER_WATCH_VERSION: u32 = 7;
@@ -188,9 +205,10 @@ impl Shell {
     pub async fn connect_ready() -> Result<Self, BridgeError> {
         // Outside the inner check's scaled limit and its retry.
         let outer = highdive_core::budget::ceiling(BRIDGE_BUDGET)
-            + highdive_core::budget::scaled(BRIDGE_BUDGET);
+            + highdive_core::budget::scaled(BRIDGE_BUDGET)
+            + HANDOVER;
         timeout(outer, async {
-            let mut shell = Self::claim().await.map_err(|e| match e {
+            let mut shell = released(Self::claim).await.map_err(|e| match e {
                 zbus::Error::NameTaken => BridgeError::NameInUse,
                 _ => BridgeError::SessionBus,
             })?;
@@ -784,6 +802,7 @@ fn scene(
             notifications: banners.into_iter().map(rect).collect(),
             passwords: vec![],
             marks: vec![],
+            limit: None,
             occluders,
         },
         Toplevel {
@@ -828,6 +847,7 @@ fn whole(
             notifications: banners.into_iter().map(rect).collect(),
             passwords: vec![],
             marks: vec![],
+            limit: None,
             occluders: vec![],
         },
         Toplevel {
@@ -1488,6 +1508,32 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         assert_eq!(std::fs::read_to_string(typed).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a nested GNOME Shell with the extension"]
+    async fn nested_shell_serves_a_session_right_after_the_one_before() {
+        for _ in 0..20 {
+            drop(Shell::connect_ready().await.unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_still_taken_is_waited_for_but_not_for_long() {
+        let mut left = 3;
+        let freed = released(async || {
+            left -= 1;
+            if left > 0 {
+                Err(zbus::Error::NameTaken)
+            } else {
+                Ok(())
+            }
+        });
+        freed.await.unwrap();
+        let begun = tokio::time::Instant::now();
+        let kept = released(async || Err::<(), _>(zbus::Error::NameTaken)).await;
+        assert!(matches!(kept, Err(zbus::Error::NameTaken)));
+        assert!(begun.elapsed() < 2 * HANDOVER);
     }
 
     /// Needs the nested Shell with the extension; see docs/DEVELOPMENT.md. Never run in the live session.

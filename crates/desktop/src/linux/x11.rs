@@ -687,7 +687,7 @@ impl X11 {
                 })));
             }
             InputEvent::Scroll { dx, dy } => {
-                if dx.unsigned_abs().max(dy.unsigned_abs()) > 120 {
+                if dx.unsigned_abs().max(dy.unsigned_abs()) > highdive_core::action::MOST_NOTCHES {
                     return Err(ErrorKind::InvalidInput.into());
                 }
                 for (delta, negative, positive) in [(dy, 4, 5), (dx, 6, 7)] {

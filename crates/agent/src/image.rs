@@ -17,6 +17,11 @@ const MIN_PIXELS: usize = 12;
 /// A PNG up to this size is sent as it is: exact pixels, and a JPEG would save no noticeable time.
 const SMALL_PNG: usize = 60_000;
 
+fn one_colour(bgr: &[u8]) -> bool {
+    // Every pixel equals the one before it. One slice comparison is fast in a dev build too.
+    bgr.len() <= 3 || bgr[3..] == bgr[..bgr.len() - 3]
+}
+
 impl Image {
     /// Don't arm a fresh window target for a malformed image the transport could not publish.
     pub(crate) fn has_tight_rows(&self) -> bool {
@@ -70,8 +75,12 @@ impl Image {
 
     /// One flat colour: nothing has been drawn.
     pub(crate) fn is_blank(&self) -> bool {
-        // Every pixel equals the one before it. One slice comparison is fast in a dev build too.
-        self.bgr.len() <= 3 || self.bgr[3..] == self.bgr[..self.bgr.len() - 3]
+        one_colour(&self.bgr)
+    }
+
+    /// One flat colour under the top quarter, where a browser keeps its bars: no page shows yet.
+    pub(crate) fn is_bare_below_bars(&self) -> bool {
+        one_colour(&self.bgr[(self.height / 4 * self.width * 3) as usize..])
     }
 
     /// The share of pixels that differ visibly, 1 for a different size.

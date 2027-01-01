@@ -56,7 +56,7 @@ pub struct Tokens {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Billing {
-    /// The user's ChatGPT plan through Codex, or a server on this computer: no money moves, so
+    /// The user's ChatGPT or Claude plan, or a server on this computer: no money moves, so
     /// requests are counted, never priced.
     Plan,
     Paid {
@@ -128,7 +128,7 @@ pub struct Day {
     pub day: u32,
     pub nano_usd: u64,
     pub paid_requests: u64,
-    /// Turns sent through the ChatGPT plan: counted, never priced.
+    /// Turns sent through a plan: counted, never priced.
     pub plan_turns: u64,
 }
 
@@ -266,8 +266,7 @@ impl Meter {
                     // A 5-minute cache write costs 1.25 times the input rate on every Claude model, and any
                     // cache write does on OpenAI.
                     .saturating_add(
-                        used.cache_written
-                            .saturating_mul(price.input + price.input / 4),
+                        (used.cache_written.saturating_mul(price.input)).saturating_mul(5) / 4,
                     )
                     .saturating_add(used.output.saturating_mul(price.output));
                 delta.paid_requests = 1;

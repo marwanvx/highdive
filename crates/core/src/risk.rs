@@ -325,7 +325,7 @@ pub fn private_field(e: &Element) -> bool {
 
 /// Whether this puts something into the field that has the keyboard: text, a paste, or a key that
 /// prints. Moving, selecting and Enter do not.
-fn types(event: &InputEvent) -> bool {
+pub fn types(event: &InputEvent) -> bool {
     match event {
         InputEvent::Text(_) | InputEvent::Element(ElementOp::Replace(_)) => true,
         InputEvent::Chord(codes) | InputEvent::Hold(codes) => {

@@ -391,7 +391,8 @@ async fn handle(
             }
             Ok(Request::View { fresh }) => {
                 let picture = events.view(&jobs, fresh).await;
-                door::write_picture(&mut writer, picture, events.supervisor.apps()).await?;
+                let named = (events.supervisor.apps(), events.supervisor.controls());
+                door::write_picture(&mut writer, picture, named).await?;
                 continue;
             }
             Ok(Request::Composing { open }) => {
@@ -401,7 +402,11 @@ async fn handle(
             Ok(Request::Say { text, context }) => match events.route(&text, context) {
                 Routed::Reply(reply) => reply,
                 // The bar passes it on to the session, which is the listener's.
-                Routed::Request if context.typed && live().is_some_and(|m| m.reads()) => LIVE,
+                Routed::Request if context.typed && live().is_some_and(|m| m.reads()) => {
+                    let line = serde_json::json!({"event": "user", "text": text});
+                    crate::chats::record(line);
+                    LIVE
+                }
                 Routed::Request => {
                     events
                         .task(
@@ -622,6 +627,11 @@ pub enum VoiceEvent {
     /// The current push-to-talk hold reached its limit without a release.
     TalkTimedOut,
     Idle,
+    /// A piece of what the user or a live model said, for the saved chat alone: never sent on.
+    Words {
+        ai: bool,
+        text: String,
+    },
     /// A prompt waits for the user (the bar shows Allow and Deny, and the voice client listens for
     /// yes or no); id 0 means no prompt is open any more.
     Approval {
@@ -1016,6 +1026,7 @@ impl VoiceBus {
             model: Id::new(&model),
         });
         let click_only = !matches!(from, From::User);
+        let step = matches!(from, From::Act(_));
         // Declared after the foreground lock, so it is dropped before the next task takes over.
         let speech = self.speech.as_ref().filter(|_| !click_only).map(|s| {
             s.interrupt();
@@ -1117,7 +1128,14 @@ impl VoiceBus {
                     }
                     _ => {}
                 }
-                self.show(&event);
+                match &event {
+                    // What came of a live model's step is told to the model, not to the user.
+                    TaskEvent::End(end) if step => self.show(&TaskEvent::End(Ended {
+                        text: String::new(),
+                        ..end.clone()
+                    })),
+                    event => self.show(event),
+                }
                 use crate::task::EndKind::{Asked, Done, Partial, Said};
                 let spoken = match &event {
                     TaskEvent::Answer { text } => Some(text),
@@ -1258,8 +1276,15 @@ impl VoiceBus {
                     | VoiceEvent::Push { .. }
                     | VoiceEvent::Live { .. }
                     | VoiceEvent::Level { percent: 0..=100 }
+                    | VoiceEvent::Words { .. }
             ) {
                 break;
+            }
+            if let VoiceEvent::Words { ai, text } = &event {
+                if let Some(model) = live() {
+                    crate::chats::words(*ai, text, model.id);
+                }
+                continue;
             }
             if matches!(event, VoiceEvent::Push { down: true }) {
                 // A request is likely to follow. Not composing: that would hold actions.
@@ -2464,6 +2489,33 @@ mod tests {
             drop(queued);
             read_line(&mut second).await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn the_report_of_a_live_models_step_goes_to_the_model_and_not_to_the_bar() {
+        let events = bus();
+        let mut bar = events.tx.subscribe();
+        let (jobs, mut worker) = mpsc::unbounded_channel();
+        let act = "{\"command\":\"tool\",\"name\":\"do\",\"args\":{\"steps\":[]}}\n";
+        let mut client = connection(&events, &jobs, act).await;
+        let job = worker.recv().await.unwrap();
+        let report = "Ran 1 of 2 actions. Controls here: Open; Close.";
+        let failed = Ended {
+            kind: crate::task::EndKind::Failed,
+            text: report.into(),
+            success: false,
+        };
+        job.events.send(TaskEvent::End(failed)).unwrap();
+        let told = read_line(&mut client).await.unwrap();
+        assert!(String::from_utf8(told).unwrap().contains(report));
+        let shown = loop {
+            if let VoiceEvent::Status { state, text } = bar.recv().await.unwrap()
+                && state == "failed"
+            {
+                break text;
+            }
+        };
+        assert_eq!(shown, "");
     }
 
     #[tokio::test]

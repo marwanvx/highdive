@@ -1,9 +1,11 @@
 //! Finding and starting `codex app-server` with everything that runs code switched off.
 use super::{DISABLED_FEATURES, EngineError};
+pub(super) use crate::engine::process::{Tree, spawn};
+use crate::engine::{Program, process};
 use serde_json::{Value, json};
 use std::{
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -14,44 +16,19 @@ use tempfile::{NamedTempFile, TempDir, TempPath};
 use tokio::{process::Command, time::timeout};
 
 fn launch(e: impl std::fmt::Display) -> EngineError {
-    EngineError::Launch(e.to_string())
+    EngineError::Launch(Program::Codex, e.to_string())
 }
 
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(windows)]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
-        && path.extension().is_some_and(|e| {
-            ["exe", "cmd", "bat", "com"]
-                .iter()
-                .any(|x| e.eq_ignore_ascii_case(x))
-        })
-}
-
-/// What an installation is called. npm installs a `.cmd` shim on Windows.
-const NAMES: &[&str] = if cfg!(windows) {
-    &["codex.exe", "codex.cmd", "codex.bat"]
-} else {
-    &["codex"]
-};
-
-/// The configured `codex_path`, else PATH, `~/.local/bin`, `~/.nvm/versions/node/*/bin`, then on
-/// Linux `/usr/local/bin`, and on Windows the folders of npm and of
-/// Codex's own installer: a desktop launcher does not carry the shell's PATH. Last comes the copy
-/// inside the desktop app, for a user who has only that.
-/// shortcut: nvm folders are compared as text, so node v9 sorts after v24; pin `codex_path` if that picks the wrong one.
+/// The configured `codex_path`, else the usual [`process::folders`], then `/usr/local/bin` on Linux and
+/// the folder of Codex's own installer on Windows. Last comes the copy inside the desktop app, for a
+/// user who has only that.
 pub(super) fn find_codex(
     configured: Option<&Path>,
     path: Option<&OsStr>,
     home: Option<&Path>,
 ) -> Result<PathBuf, EngineError> {
     if let Some(file) = configured {
-        return if is_executable(file) {
+        return if process::is_executable(file) {
             Ok(file.into())
         } else {
             Err(launch(format!(
@@ -60,106 +37,48 @@ pub(super) fn find_codex(
             )))
         };
     }
-    // A relative PATH entry would let the current folder supply the program.
-    let mut dirs: Vec<PathBuf> = path
-        .map(|p| env::split_paths(p).filter(|d| d.is_absolute()).collect())
-        .unwrap_or_default();
-    if let Some(home) = home {
-        dirs.push(home.join(".local/bin"));
-        let mut nvm: Vec<PathBuf> = fs::read_dir(home.join(".nvm/versions/node"))
+    let mut dirs = process::folders(path, home);
+    if cfg!(windows)
+        && let Some(home) = home
+    {
+        dirs.push(home.join("AppData/Local/Programs/OpenAI/Codex/bin"));
+        // The app's own package folder refuses other programs; it keeps a copy here, in a new
+        // subfolder after each update.
+        let app = home.join("AppData/Local/OpenAI/Codex/bin");
+        let mut copies: Vec<_> = fs::read_dir(&app)
             .into_iter()
             .flatten()
             .flatten()
-            .map(|e| e.path().join("bin"))
+            .map(|e| e.path())
             .collect();
-        nvm.sort_by(|a, b| b.cmp(a));
-        dirs.extend(nvm);
-        if cfg!(windows) {
-            dirs.push(home.join("AppData/Roaming/npm"));
-            dirs.push(home.join("AppData/Local/Programs/OpenAI/Codex/bin"));
-            // The app's own package folder refuses other programs; it keeps a copy here, in a new
-            // subfolder after each update.
-            let app = home.join("AppData/Local/OpenAI/Codex/bin");
-            let mut copies: Vec<_> = fs::read_dir(&app)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .collect();
-            copies.sort_by_key(|dir| {
-                let changed = fs::metadata(dir.join("codex.exe")).and_then(|m| m.modified());
-                std::cmp::Reverse(changed.ok())
-            });
-            dirs.extend(copies);
-            dirs.push(app);
-        }
+        copies.sort_by_key(|dir| {
+            let changed = fs::metadata(dir.join("codex.exe")).and_then(|m| m.modified());
+            std::cmp::Reverse(changed.ok())
+        });
+        dirs.extend(copies);
+        dirs.push(app);
     }
     // Not on Windows, where it would name a folder on the current drive that anyone may create.
     if cfg!(unix) {
         dirs.push("/usr/local/bin".into());
         dirs.push("/usr/lib/chatgpt/resources".into());
     }
-    dirs.iter()
-        .flat_map(|d| NAMES.iter().map(|name| d.join(name)))
-        .find(|f| is_executable(f))
+    process::first(&dirs, "codex")
         .ok_or_else(|| launch("codex not found; install it or set codex_path in the config"))
 }
 
-/// The npm shim starts with `env node`, so the folder holding codex (node sits beside it under nvm) goes first.
-fn child_path(codex: &Path, inherited: Option<OsString>) -> OsString {
-    let first = codex.parent().map(Path::to_path_buf).into_iter();
-    let rest = inherited.iter().flat_map(env::split_paths);
-    env::join_paths(first.chain(rest)).unwrap_or_default()
-}
-
-/// What a helper started, to be ended with it. npm's shim runs `node` under `cmd.exe`, and ending
-/// that alone leaves `node` running. Elsewhere the helper is the program itself.
-#[cfg(windows)]
-pub(super) type Tree = Option<std::os::windows::io::OwnedHandle>;
-#[cfg(not(windows))]
-pub(super) type Tree = ();
-
-/// Start a helper that must not outlive Highdive, nor the `Tree` given with it.
-pub(super) fn spawn(cmd: &mut Command) -> std::io::Result<(tokio::process::Child, Tree)> {
-    let child = cmd.spawn()?;
-    #[cfg(windows)]
-    let tree = match child.raw_handle() {
-        // On failure the drop ends the child.
-        Some(process) => {
-            crate::end_with_highdive(process)?;
-            Some(crate::windows::job::job_of_its_own(process)?)
-        }
-        None => None,
-    };
-    #[cfg(not(windows))]
-    let tree = ();
-    Ok((child, tree))
-}
-
 fn base(codex: &Path) -> Command {
-    let mut cmd = Command::new(codex);
-    cmd.env("PATH", child_path(codex, env::var_os("PATH")))
-        // Keep plan access: a stray API key in the environment would bill money instead.
-        .env_remove("OPENAI_API_KEY")
-        .env_remove("CODEX_API_KEY")
-        .current_dir(env::temp_dir())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(::windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
-        // cmd.exe, which runs npm's shim, would otherwise take a `node` from the current folder.
-        .env("NoDefaultCurrentDirectoryInExePath", "1");
+    let mut cmd = process::base(codex);
+    // Keep plan access: a stray API key in the environment would bill money instead.
+    cmd.env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY");
     cmd
 }
 
-/// Codex's own sign-in, which opens the browser and ends once the user is done there.
-pub(super) fn login(configured: Option<&Path>) -> Result<std::process::Command, EngineError> {
-    let home = env::home_dir();
+pub(super) fn login(configured: Option<&Path>) -> Result<Command, EngineError> {
+    let home = process::home();
     let codex = find_codex(configured, env::var_os("PATH").as_deref(), home.as_deref())?;
-    let mut cmd = base(&codex).into_std();
-    cmd.arg("login")
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit());
+    let mut cmd = base(&codex);
+    cmd.arg("login");
     Ok(cmd)
 }
 
@@ -325,11 +244,7 @@ pub(super) fn app_server_args(mcp_off: &[String]) -> Vec<String> {
 pub(super) async fn command(
     configured: Option<&Path>,
 ) -> Result<(Command, Option<TempPath>, Option<TempDir>, bool), EngineError> {
-    let home = if cfg!(windows) {
-        env::home_dir()
-    } else {
-        env::var_os("HOME").map(PathBuf::from)
-    };
+    let home = process::home();
     let codex = find_codex(configured, env::var_os("PATH").as_deref(), home.as_deref())?;
     let (servers, catalog) = tokio::join!(list_mcp(&codex), catalog(&codex));
     let mcp_off = mcp_off_args(&servers?)?;
@@ -422,7 +337,7 @@ mod tests {
         for bad in [plain, dir.path().join("missing")] {
             assert!(matches!(
                 find_codex(Some(&bad), None, None),
-                Err(EngineError::Launch(_))
+                Err(EngineError::Launch(..))
             ));
         }
     }
@@ -432,13 +347,6 @@ mod tests {
         if let Ok(found) = find_codex(None, Some(OsStr::new("bin:.")), None) {
             assert!(found.is_absolute());
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn child_path_starts_with_the_codex_folder() {
-        let path = child_path(Path::new("/n/bin/codex"), Some("/usr/bin".into()));
-        assert_eq!(path, OsString::from("/n/bin:/usr/bin"));
     }
 
     #[test]
@@ -524,7 +432,7 @@ mod tests {
             h.join(dir).join(name)
         };
         let none = || find_codex(None, Some(OsStr::new("relative")), Some(h));
-        assert!(matches!(none(), Err(EngineError::Launch(_))));
+        assert!(matches!(none(), Err(EngineError::Launch(..))));
         // The desktop app's copies: the newest wins, and any separate installation wins over them.
         let aged = |file: &Path, seconds| {
             let time = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);

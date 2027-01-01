@@ -4,6 +4,51 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+- **Use your Claude plan, without an API key.** Choose **Claude plan** under **Settings → AI provider and key**. It runs the Claude Code you are signed in to, on Linux and Windows. Nobody has tried it on a real Windows PC yet.
+- **The bar has a new look**: a small drop of water with two eyes that shows what Highdive is doing and reacts when you carry or poke it, over a pill only as wide as its words.
+- **On Linux, the AI now sees the buttons and fields of web pages in Chrome** without starting it with a special option. Before, it had only the picture and had to guess positions.
+- **Surer clicks, typing and drawing.** Clicks land closer to where the AI aims, also on rotated screens. Lines and drags keep every corner; before, mountains turned into a flat hill. Enter goes to the field the AI just filled in; before, it could press another button.- **Your mouse stays yours.** Your pointer no longer sits on top of Highdive's orange one: it is hidden while Highdive uses the mouse and back as soon as you move, click or scroll, or when the task ends. On GNOME, moving it while Highdive is clicking, scrolling or dragging now stops the task over app windows too.
+- **Chats are saved on your computer**, so you can see what was asked, what the AI said and did when something goes wrong. On unless you switch off **Settings → Save chats**; never pictures, sound, keys or what goes into a password box. [What is saved](https://github.com/marwanvx/highdive/blob/main/docs/PRIVACY.md#saved-chats).
+- **Quieter and shorter.** Replies sound more like a person, and Gemini Live and Gemini 4 Live no longer comment on every step.
+
+### The AI at work
+
+- When you name an app, the AI does the work in that app instead of making the result in code. The error for a script it wrote wrongly now shows where and how to write it.
+- It no longer stops at a button because a list in the window, such as the last actions, repeats its name, and a button it aims at by number is no longer skipped because the picture changed.
+- It is no longer told that a click changed nothing when it was not watched long enough or a window opened, and after a wait it always gets the new picture. It is also reminded less pushily to finish a task.
+- A step written slightly differently, such as Enter as a step of its own or a plan line that is too long, now runs instead of failing.
+- On 4K and wide screens, Codex and OpenAI models no longer click beside things on the right, and the numbers drawn on the AI's picture no longer hide the buttons they belong to.
+- Opening a web address now waits up to 3 seconds for a slow page to show, so the AI less often takes an empty window for a broken site.
+- Gemini Live and Gemini 4 Live now get the names of a window's buttons, with a request you type and in each window they open. They press the wrong button less often and give up less.
+- With ChatGPT through Codex, the first request starts about a second and a half sooner, because Codex starts when you open the text box or hold the talk key. A new thinking level now begins a new conversation; before, GPT-6 Luna could give up early after such a change.
+
+### Linux
+
+- Rows in side lists and on web pages can now be clicked by their text. Before, asking for "Archive" could press a button such as "Archive all" instead.
+- Icon buttons, menu items and fields without a name of their own now get the name of their label or tooltip, so the AI can press "Save" or "Undo" and fill in "Hex" by name.
+- Menu items in GTK apps are pressed directly. Before, the click could land on the item above.
+- On GNOME, the text box no longer stays invisible after a request of two lines or more, and the first request after you change the provider no longer fails with "Another Highdive instance is using the GNOME bridge".
+- On X11, GTK 3 apps that keep the keyboard focus on a hidden window of their own can be seen by the AI, and on scaled screens the bar keeps clear of the panel and the dock.
+
+### Windows and X11
+
+- A scroll by many pages in a large window no longer fails.
+- With several scaled monitors the bar goes to the one the AI draws on, and an arrow on a monitor left of or above the main one starts beside its target.
+
+### Voice
+
+- A live voice sounds clean on a headset that plays only 16 kHz, very short words are less often dropped, and long news in Chinese or Japanese reaches GPT-Live.
+- The start of a live model's sentence no longer disappears when it pauses while speaking, and the report of a failed step can no longer appear on the screen.
+
+### Settings and the bar
+
+- New models and current prices from [models.dev](https://models.dev), among them Claude Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2.
+- Settings show the thinking level that is really used for models without "Low". The daily limit now counts the thinking of xAI's models too.
+- The text box takes 8,000 characters of any kind, also emoji, and a dragged reply or bar no longer runs past the pointer on a busy PC.
+- The guides were checked against the app, corrected and rewritten in plainer words.
+
 ## [0.4.0] - 2026-12-30
 
 - **More than 200 more providers**, such as Mistral, Groq, xAI, Together AI, Fireworks, NVIDIA, Hugging Face, Ollama Cloud and Z.AI. Open **More providers** in Settings and search for yours; each shows the address your key goes to. They come from [models.dev](https://models.dev) and have not been tried with real accounts.
@@ -227,7 +272,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/marwanvx/highdive/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/marwanvx/highdive/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/marwanvx/highdive/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/marwanvx/highdive/compare/v0.2.7...v0.3.0

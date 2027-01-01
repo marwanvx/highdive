@@ -74,8 +74,9 @@ jobs:
         if: needs.changes.outputs.docs_only != 'true'
         run: |
           mkdir -p ~/apt-archives/partial
-          sudo apt-get update
-          sudo apt-get -o Dir::Cache::archives="$HOME/apt-archives" install -y --no-install-recommends $PACKAGES
+          # A mirror that stopped answering once held a job for its whole hour.
+          for try in 1 2 3; do sudo timeout 120 apt-get update && break; done
+          sudo timeout 600 apt-get -o Dir::Cache::archives="$HOME/apt-archives" install -y --no-install-recommends $PACKAGES
 
       - name: Restore Cargo downloads and build output
         id: cargo
@@ -203,6 +204,7 @@ jobs:
           xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked --workspace --test x11 -- --ignored
           cargo test --locked --workspace --lib filter::x11 -- --ignored
           xvfb-run -a env XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked --workspace --lib suite::wm -- --ignored
+          cargo test --locked --workspace --test cursor -- --ignored
       # The daemon's own worker thread and AT-SPI, on a private bus; both tests use one window title.
       - name: Controls through the daemon
         run: xvfb-run -a dbus-run-session -- env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HIGHDIVE_TEST_XVFB=1 cargo test --locked --workspace --test live -- --ignored --test-threads=1

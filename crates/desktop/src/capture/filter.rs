@@ -1,6 +1,6 @@
 //! The model boundary. Raw frames and desktop metadata stay local.
 use super::{Frame, stack::Unseen};
-use crate::blocked::Block;
+use crate::{blocked::Block, coords::Limit};
 use highdive_core::capture_stats::record;
 use std::{fmt, io, time::Duration};
 
@@ -46,6 +46,8 @@ pub struct Scene {
     pub occluders: Vec<Rect>,
     /// Element ids and rectangles to number on the model's copy of the frame.
     pub marks: Vec<(u32, Rect)>,
+    /// What the frame is shrunk to afterwards, so that the numbers stay legible.
+    pub limit: Option<Limit>,
 }
 
 /// Packed BGR, without source padding, desktop coordinates, labels or IDs.
@@ -272,7 +274,8 @@ impl Scene {
             })
             .collect();
         let mut unmarked_bgr = (!marks.is_empty()).then(|| bgr.clone());
-        marks::draw(&mut bgr, width, &marks);
+        let sent = (self.limit).map_or(width, |l| l.size(width as u32, height as u32).0 as usize);
+        marks::draw(&mut bgr, width, sent, &marks);
         for rect in self
             .overlays
             .iter()

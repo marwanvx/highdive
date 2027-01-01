@@ -21,7 +21,7 @@ Window {
         textScale: bar.textScale
         talking: bar.live !== ""
         transientParent: null
-        clearOfBar: bar.windows && bar.spot === "" ? bar.home.y - bar.core - bar.full.y + Math.ceil((pill.brim + pill.tall + pill.foot) * bar.textScale) + bar.gap
+        clearOfBar: bar.windows && bar.spot === "" ? bar.home.y - bar.core - bar.full.y + Math.ceil(pill.below * bar.textScale) + bar.gap
             + daemon.titleBar(bar.monitor ? bar.monitor.devicePixelRatio : Screen.devicePixelRatio) : 0
         // Settings shows it too, so a busy bar need not.
         onUpdateReady: version => { if (bar.phase === "Idle" && !bar.inFlight) said.say(bar.words.updateReady.arg(version)) }
@@ -53,10 +53,12 @@ Window {
     property rect published: Qt.rect(0, 0, 0, 0)
     readonly property rect work: {
         if (published.width <= 0) return full
-        const x0 = Math.max(full.x, published.x), y0 = Math.max(full.y, published.y)
-        const x1 = Math.min(full.x + full.width, published.x + published.width)
-        const y1 = Math.min(full.y + full.height, published.y + published.height)
-        return x1 > x0 && y1 > y0 ? Qt.rect(x0, y0, x1 - x0, y1 - y0) : full
+        // X11 speaks in the screen's own pixels: Qt keeps the monitor's corner there and scales from it.
+        const f = windows || !monitor ? 1 : monitor.devicePixelRatio
+        const x0 = Math.max(0, (published.x - full.x) / f), y0 = Math.max(0, (published.y - full.y) / f)
+        const x1 = Math.min(full.width, (published.x + published.width - full.x) / f)
+        const y1 = Math.min(full.height, (published.y + published.height - full.y) / f)
+        return x1 > x0 && y1 > y0 ? Qt.rect(full.x + x0, full.y + y0, x1 - x0, y1 - y0) : full
     }
     // Some sessions report no work area: then assume the usual GNOME panel rather than sit on it.
     // Windows always says, and has no top panel by default.
@@ -69,9 +71,9 @@ Window {
     onFullChanged: Qt.callLater(locate)
     Screen.onDevicePixelRatioChanged: { again.start(); locate() }
     readonly property real gap: Math.round(9 * textScale)
-    // The middle of its line of words, from the top of the window.
-    readonly property real core: (pill.brim + pill.tall / 2) * textScale
-    readonly property point home: Qt.point(work.x + work.width / 2, work.y + (work.y > full.y ? 0 : panelGuess) + gap + core)
+    // The middle of its row of words, from the top of the window: the place that is kept.
+    readonly property real core: pill.core * textScale
+    readonly property point home: Qt.point(work.x + work.width / 2, work.y + (work.y > full.y ? 0 : panelGuess) + core)
     // Where the user put it, as "x y" in thousandths of the work area; empty: at home.
     property string spot: preferencesWindow.config.bar_place ?? ""
     property bool dragged: false
@@ -81,15 +83,32 @@ Window {
         const at = spot.split(" ").map(Number)
         return spot !== "" && at.length === 2 ? Qt.point(work.x + work.width * at[0] / 1000, work.y + work.height * at[1] / 1000) : home
     }
-    // At an edge it moves in as it grows. The space for a hint is always kept, or the bar would jump under the pointer.
-    x: Math.round(Math.max(work.x + pill.room.width / 2, Math.min(work.x + work.width - pill.room.width / 2, middle.x)) - pill.width / 2)
-    y: Math.round(Math.max(work.y, Math.min(work.y + work.height - Math.max(pill.room.height, (pill.brim + pill.tall + 36) * textScale), middle.y - core)))
-    function drag(dx, dy) {
-        grip = Qt.point(x + pill.width / 2 + dx, y + core + dy)
+    // At an edge it moves in as it grows, but never while the pointer is on it. The space for its tools and a hint is
+    // always kept, or the bar would jump under the pointer.
+    readonly property real wantHalf: (Math.max(pill.rowWidth, pill.toolsWidth, pill.phase === "Waiting" ? pill.askWidth : 0) / 2 + 3) * textScale
+    property real half: wantHalf
+    function reclamp() { if (!pill.near || dragged) half = wantHalf }
+    onWantHalfChanged: reclamp()
+    x: Math.round(Math.max(work.x + half, Math.min(work.x + work.width - half, middle.x)) - pill.width / 2)
+    y: Math.round(Math.max(work.y, Math.min(work.y + work.height - Math.max(pill.room.y + pill.room.height, pill.reserve * textScale), middle.y - core)))
+    // Where in the window it was taken hold of. Not x plus the way moved: the window may not be there yet.
+    function drag(heldX, heldY) {
+        // It swings by how far the place it is held at moved. A copy: a point read from a property follows it.
+        const was = dragged ? Qt.point(grip.x, grip.y) : Qt.point(x + pill.width / 2, y + core)
+        const at = daemon.pointer()
+        grip = Qt.point(at.x - heldX + pill.width / 2, at.y - heldY + core)
         dragged = true
         follow(grip.x, grip.y)
+        pill.carried(grip.x - was.x, grip.y - was.y)
+        // Pushed on past an edge of the screen: one small bump for it.
+        const off = Math.abs(grip.x - x - pill.width / 2) > 8 || Math.abs(grip.y - y - core) > 8
+        if (off && !against) pill.bump()
+        against = off
     }
+    property bool against: false
     function drop() {
+        against = false
+        pill.putDown()
         let cx = x + pill.width / 2
         const cy = y + core
         if (Math.abs(cx - home.x) < 30) cx = home.x
@@ -119,12 +138,12 @@ Window {
         running: bar.windows && bar.visible
         onTriggered: daemon.keepOnTop()
     }
-    readonly property rect room: pill.room
-    // Later, once: the room's width and height change one after the other.
-    onRoomChanged: Qt.callLater(settle)
+    readonly property var area: pill.area
+    // Later, once: its parts change one after the other.
+    onAreaChanged: Qt.callLater(settle)
     function settle() {
         const s = Screen.devicePixelRatio
-        daemon.settle(title, room.x * s, room.y * s, room.width * s, room.height * s)
+        daemon.settle(title, area.map(r => [r.x * s, r.y * s, r.width * s, r.height * s].map(Math.round).join(" ")).join(" "))
     }
     width: drawn ? pill.width : 1
     height: drawn ? pill.height : 1
@@ -193,15 +212,9 @@ Window {
         talkTimedOut: qsTr("Time limit reached. Release and press again to retry."),
         updateReady: qsTr("Highdive %1 is ready. Open Settings to install it.")
     })
-    // What kind of work a tool is, for the dots.
-    readonly property var kinds: ({
-        screenshot: "read", zoom: "read", elements: "read", read_text: "read", clipboard_read: "read", wait_for_change: "read",
-        move: "click", click: "click", drag: "click",
-        type_text: "type", set_value: "type", press_keys: "type", clipboard_write: "type", note: "type",
-        scroll: "scroll",
-        open_app: "open", open_url: "open", open_file: "open", open_folder: "open", switch_window: "open", focus_window: "open"
-    })
-    property string doing: "act"
+    // Tools that only look: the drop thinks, and does not look like it acts.
+    readonly property var looking: ["screenshot", "zoom", "elements", "read_text", "clipboard_read", "wait_for_change"]
+    property bool pondering: false
     // Only what is news to the user: a click or a look at the screen is not.
     readonly property var steps: ({
         open_app: qsTr("Opening %1"),
@@ -211,7 +224,6 @@ Window {
         volume: qsTr("Changing the volume"),
         media: qsTr("Controlling the player"),
         annotate: qsTr("Showing you"),
-        script: qsTr("Running a script"),
         memory: qsTr("Updating memory")
     })
 
@@ -230,7 +242,7 @@ Window {
             return ""
         }
         const text = bar.steps[name]
-        doing = kinds[name] ?? "act"
+        pondering = looking.includes(name)
         if (typeof text !== "string") return ""
         if (text.indexOf("%1") < 0) return text
         // The name of an app on screen is untrusted and may be in another script: isolate it.
@@ -244,7 +256,7 @@ Window {
         current = 0
         said.hush()
         step = ""
-        doing = "act"
+        pondering = false
         note = ""
     }
 
@@ -296,7 +308,7 @@ Window {
         milestones: bar.milestones
         current: bar.current
         queued: bar.queued
-        doing: bar.doing
+        pondering: bar.pondering
         note: bar.note
         approval: bar.approvalId !== 0 ? bar.approvalText || bar.words.allowTitle : ""
         armed: bar.armed
@@ -308,6 +320,7 @@ Window {
         liveScreen: bar.liveScreen
         level: bar.phase === "Listening" || bar.live !== "" ? bar.peak / 100 : 0
         maxWidth: bar.work.width - 32
+        leftRoom: (bar.x + width / 2 - bar.work.x) / bar.textScale
         onMicrophone: {
             const start = !bar.voice
             // A voice model chosen outside Settings since then counts too.
@@ -319,11 +332,12 @@ Window {
             }
             bar.microphone(start)
         }
-        onDragged: (dx, dy) => bar.drag(dx, dy)
+        onDragged: (x, y) => bar.drag(x, y)
         onDropped: bar.drop()
         // The second half of a double-click is not a wish to close it.
         onType: if (!bar.typing) bar.typing = true
                 else if (Date.now() - box.opened > 500) bar.closeBox()
+        onNearChanged: bar.reclamp()
         onSettings: preferencesWindow.openSettings()
         onQuit: {
             // So that a log tells this from a bar that vanished.
@@ -387,10 +401,10 @@ Window {
         contrast: bar.highContrast
         width: Math.round(Math.min(bar.work.width - 32, 440 * bar.textScale))
         x: Math.round(Math.max(bar.work.x + 16, Math.min(bar.work.x + bar.work.width - 16 - width, bar.middle.x - width / 2)))
-        readonly property real below: bar.y + Math.round(pill.needH * bar.textScale)
+        readonly property real below: bar.y + Math.round((pill.pillTop + Math.max(pill.wantH + 4, pill.below - pill.pillTop)) * bar.textScale)
         // By its tallest, so that it does not change sides while the user types.
         readonly property bool above: below + tallest > bar.work.y + bar.work.height
-        y: above ? bar.y - height : below
+        y: above ? bar.y + Math.round(pill.dropTop * bar.textScale) - height : below
         onSubmitted: function(text) {
             sent = true
             bar.closeBox()
@@ -402,7 +416,8 @@ Window {
 
     Reply {
         id: said
-        onReady: daemon.settle(title, 0, 0, 0, 0)
+        pointer: () => daemon.pointer()
+        onReady: daemon.settle(title, "")
         transientParent: null
         unit: bar.textScale
         reduced: !bar.animations
@@ -412,9 +427,10 @@ Window {
         size: bar.subtitleSize
         work: bar.work
         drawing: marks.shapes.length > 0 ? marks.area : Qt.rect(0, 0, 0, 0)
+        // Under the room of the tools, so that it does not move when they come.
         under: Qt.point(bar.x + bar.width / 2,
-                        bar.y + Math.round((pill.brim + pill.wantH) * bar.textScale) + (bar.typing && !box.above ? box.height + Math.round(18 * bar.textScale) : 0))
-        over: bar.y + Math.round(pill.brim * bar.textScale) - (bar.typing && box.above ? box.height + Math.round(6 * bar.textScale) : 0)
+                        bar.y + Math.round((pill.pillTop + Math.max(pill.wantH + 4, pill.below - pill.pillTop)) * bar.textScale) + (bar.typing && !box.above ? box.height + Math.round(6 * bar.textScale) : 0))
+        over: bar.y + Math.round(pill.dropTop * bar.textScale) - (bar.typing && box.above ? box.height + Math.round(6 * bar.textScale) : 0)
         talking: bar.phase === "Speaking" || bar.live === "speaking"
         // Saved in config.toml, so they are still there after a restart.
         onMoved: spot => bar.keep({ reply_place: spot })
@@ -492,8 +508,7 @@ Window {
             said.spot = place
         }
         onWorkArea: function(x, y, width, height) {
-            bar.published = Qt.rect(x, y, width, height)
-        }
+            bar.published = Qt.rect(x, y, width, height)        }
         onAppearance: function(scale, contrast, animations) {
             bar.textScale = scale
             bar.highContrast = contrast
@@ -503,7 +518,10 @@ Window {
         }
         onAnnotate: function(json, seconds) {
             const shapes = JSON.parse(json)
-            if (shapes.length > 0) bar.follow(shapes[0].x, shapes[0].y)
+            if (shapes.length > 0) {
+                const at = marks.toScreen(shapes[0].x, shapes[0].y)
+                bar.follow(at.x, at.y)
+            }
             marks.show(json, seconds)
         }
         onApproval: function(id, text) {
@@ -577,7 +595,7 @@ Window {
             if (bar.inFlight && !said.answer && bar.live === "") said.hush()
             if (["checking", "recovering", "model", "capturing"].includes(state)) {
                 bar.reset("Acting")
-                bar.doing = state === "capturing" || state === "checking" ? "read" : "think"
+                bar.pondering = true
             } else if (state === "working") {
                 bar.reset("Acting")
                 bar.step = bar.stepLine(text)
@@ -598,7 +616,7 @@ Window {
             } else if (state === "failed") {
                 bar.reset("Error")
                 bar.step = ""
-                said.say(text, true)
+                if (text !== "") said.say(text, true)
                 errorTimer.restart()
             } else {
                 bar.reset(state === "partial" ? "Partial" : state === "done" ? "Done" : state === "question" ? "Question" : "Idle")

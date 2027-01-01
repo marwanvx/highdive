@@ -22,6 +22,7 @@ pub(crate) fn scene() -> Scene {
         notifications: vec![rect(-4, 11, 1, 1)],
         passwords: vec![rect(-4, 11, 2, 2)],
         marks: vec![],
+        limit: None,
         occluders: vec![rect(-2, 12, 2, 1)],
     }
 }
@@ -61,6 +62,7 @@ fn marks_are_drawn_on_the_model_copy_only_and_masks_still_win() {
             // Entirely outside the window: no mark, and no underflow.
             (13, rect(300, 0, 5, 5)),
         ],
+        limit: None,
     };
     let at = |m: &ModelFrame, x: usize, y: usize| m.bgr[(y * 200 + x) * 3..][..3].to_vec();
     let marked = s.filter(&raw).unwrap();
@@ -98,6 +100,46 @@ fn marks_are_drawn_on_the_model_copy_only_and_masks_still_win() {
         "no extra copy without marks"
     );
     assert_eq!(marked.unmarked_bgr.as_ref(), Some(&ordinary.bgr));
+}
+
+/// A 2560 px wide frame that is sent whole has the labels of a small one, and twice that when it is halved.
+#[test]
+fn labels_are_larger_only_on_a_frame_that_is_shrunk() {
+    let label = |limit| {
+        let (w, h) = (2560, 100);
+        let r = rect(0, 0, w, h);
+        let s = Scene {
+            transform: Transform {
+                logical: r,
+                rotation: Rotation::Upright,
+            },
+            focused: r,
+            overlays: vec![],
+            notifications: vec![],
+            passwords: vec![],
+            occluders: vec![],
+            marks: vec![(7, rect(50, 30, 60, 60))],
+            limit,
+            ..scene()
+        };
+        let raw = Frame {
+            width: w as u32,
+            height: h as u32,
+            pixels: [10, 20, 30, 255].repeat((w * h) as usize).into(),
+            timestamp: Duration::ZERO,
+        };
+        let bgr = s.filter(&raw).unwrap().bgr;
+        // The column inside the box's left side is red only as far down as the label goes.
+        (31..89)
+            .filter(|y| bgr[(y * w as usize + 51) * 3..][..3] == [0, 0, 255])
+            .count()
+    };
+    let half = Limit {
+        edge: 1280,
+        ..Limit::GPT
+    };
+    assert_eq!(label(Some(Limit::GPT)), 13);
+    assert_eq!(label(Some(half)), 27);
 }
 
 #[test]

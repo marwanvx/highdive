@@ -41,6 +41,15 @@ For work on Highdive, or for an Ubuntu version or distribution without a package
 
 4. Start it with `./run` and keep that terminal open. Then follow the [README](../README.md#start-in-3-steps), with `./run` in place of `highdive` in commands.
 
+5. For the talk and type shortcuts, newer desktops want an installed application entry before they accept them:
+
+   ```sh
+   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
+   for id in io.github.marwanvx.highdive io.github.marwanvx.highdive.voice; do
+     sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" "packaging/linux/$id.desktop" > "$apps/$id.desktop"
+   done
+   ```
+
 ## Build and check
 
 Use the toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml). `./run` puts it on `PATH`, builds both binaries and starts Highdive; `./run --version` only builds and prints the version. From the checkout:
@@ -54,7 +63,7 @@ node --test crates/ui/tests/settings-readiness.test.cjs crates/ui/tests/pill.tes
 gjs -m gnome-extension/test.js
 ```
 
-`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test. After a change to `extension.js`, run `gnome-extension/test-update.sh`: it updates the extension inside a private GNOME Shell.
+`gjs` tests the extension's logic with fake objects. It is not a live GNOME Shell test. After a change to `extension.js` or to how the user's pointer is hidden, run `gnome-extension/test-update.sh`: it updates the extension and moves two mice inside a private GNOME Shell.
 
 ## Isolate desktop tests
 
@@ -72,7 +81,7 @@ isolated() {
 }
 ```
 
-`env -i` matters: services that the private bus starts inherit the outer environment. `xvfb-run -a` picks a free display, so parallel worktrees do not collide; with a fixed `-n` number, reusing it right after another suite can fail with "Xvfb failed to start". A snap or distribution `cargo` wrapper can fail inside `dbus-run-session`; put the rustup toolchain's `bin` folder first on `PATH`.
+`env -i` matters: services that the private bus starts inherit the outer environment. `xvfb-run -a` picks a free display, so parallel worktrees do not collide. A snap or distribution `cargo` wrapper can fail inside `dbus-run-session`; put the rustup toolchain's `bin` folder first on `PATH`.
 
 ## X11 suites (run by CI)
 
@@ -96,11 +105,12 @@ isolated crates/agent/tests/ui.sh   # the bar and Settings
 
 ## Windows
 
-The [Windows workflow](../.github/workflows/windows.yml) runs on Windows Server 2025, with the same documentation-only filter on pull requests, as three jobs side by side:
+The [Windows workflow](../.github/workflows/windows.yml) runs on Windows Server 2025, with the same documentation-only filter on pull requests, as jobs side by side:
 
 - **Windows**: Clippy and `cargo test` without the bar, a run with German formats, the core, agent and CLI tests again as a standard user with a Unicode name ([windows-standard-user.ps1](../.github/windows-standard-user.ps1), which creates and removes a local account: CI only).
 - **Desktop**: capture, input, key watch, UI Automation and whole-task tests on the runner's own desktop, set to 1920x1080.
 - **Bar**, on two machines (`looks` and `use`): builds the bar and runs [screen.ps1](../crates/ui/tests/windows/screen.ps1), which clicks, types, changes accessibility settings and uploads screenshots as the `windows-bar` artifacts. The `test-driver` feature lets [Drive.qml](../crates/ui/tests/windows/Drive.qml) stand in for the daemon; never ship a build with it. The last part runs the real daemon and bar, with [stand_in_daemon.rs](../crates/core/examples/stand_in_daemon.rs) in place of the agent.
+- **Clippy for the bar**, with and without the test driver.
 
 While fixing one Windows test, put only its commands in [try.ps1](../.github/try.ps1) and push a `try/windows-*` branch: [windows-try.yml](../.github/workflows/windows-try.yml) runs just that.
 
@@ -114,9 +124,9 @@ cargo test -p highdive-desktop --test windows_input -- --ignored --test-threads=
 cargo test -p highdive-desktop --test elements -- --ignored --test-threads=1 --nocapture
 ```
 
-A failed desktop test keeps a screenshot in CI; `HIGHDIVE_TYPING_RUNS=30` repeats the typing measurement in full.
+A failed desktop test keeps a screenshot in CI.
 
-[testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on: it writes down every message it gets and can freeze, hide from capture, disable or minimize on command. Tests drive it through [support](../crates/desktop/tests/support/mod.rs), which waits for conditions instead of sleeping. The [UI Automation tests](../crates/desktop/tests/elements.rs) also start Edge, Notepad, Settings, a console and small WinForms and WPF windows, and print list times. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.
+[testwin](../crates/desktop/examples/testwin/main.rs) is the window they act on; tests drive it through [support](../crates/desktop/tests/support/mod.rs). The [UI Automation tests](../crates/desktop/tests/elements.rs) also start Edge, Notepad, Settings, a console and small WinForms and WPF windows. [normal_user](../crates/desktop/tests/normal_user/mod.rs) reruns a test with a standard user's rights, because the runner is elevated.
 
 [windows_task.rs](../crates/cli/tests/windows_task.rs) runs whole tasks through the real daemon with a scripted model on 127.0.0.1 (`cargo test -p highdive-cli --test windows_task -- --ignored --nocapture`, after building testwin; `HIGHDIVE_TASK` picks tasks by name). It names the app suite's tasks that it does not run. Run elevated, as on CI, it first stops Explorer and hides every window, then runs everything with a standard user's rights: a throwaway machine only.
 
@@ -149,13 +159,15 @@ Processors without AVX are not emulated: [windows-package-cpu.ps1](../.github/wi
 | Covers | Command | Needs |
 |---|---|---|
 | Double Escape on X11 | `isolated cargo test --locked -p highdive-desktop --test keys -- --ignored` and `isolated cargo test --locked -p highdive-agent --lib double_escape -- --ignored` | |
+| Hiding the user's pointer on X11 | `cargo test --locked -p highdive-desktop --test cursor -- --ignored` | |
 | Setting values in real toolkits | `isolated cargo test --locked -p highdive-desktop --test set gtk3 -- --ignored` (or `gtk4`, one toolkit per run; see [set.rs](../crates/desktop/tests/set.rs) for the others) | the toolkit, at-spi2-core |
 | Element positions | `cargo build --locked -p highdive-cli`, then `isolated node crates/desktop/tests/manual/elements.mjs` | Chrome, GTK 4, Node |
 | Real Secret Service | `isolated sh -c 'echo x \| gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test --locked --lib a_real_keyring -- --ignored'` | gnome-keyring |
 | Installed Codex offers only Highdive's tools | `cargo test --locked --lib installed_codex -- --ignored` | Codex CLI; calls no model |
-| Speech timing and Piper | `cargo test --locked -p highdive-voice <name> -- --ignored --nocapture` with `paced_commands`, `partials_vs_final`, `english_pcm`, or `loaded_finals` (add `--release`) | the installed models |
+| The same for Claude Code | `cargo test --locked --lib installed_claude -- --ignored` | Claude Code; calls no model |
+| Speech recognition and Piper | `cargo test --locked -p highdive-voice <name> -- --ignored --nocapture` with `whisper_hears_the_english_commands` or `english_pcm` | the installed models |
 
-Run the keyring line only through `isolated`: on your own session it writes to your keyring. The speech tests read the models installed in your own home, so they run outside `isolated`. The pipeline colour-latency test ([capture.rs](../crates/desktop/tests/capture.rs)) needs a private PipeWire node built from `tests/manual/colour.c`; there is no ready recipe for it.
+Run the keyring line only through `isolated`: on your own session it writes to your keyring. The speech tests read the models installed in your own home, so they run outside `isolated`. The pipeline colour-latency test ([capture.rs](../crates/desktop/tests/capture.rs)) needs a private PipeWire node built from `tests/manual/colour.c`, and has no recipe.
 
 ### Tests that spend money or quota
 
@@ -178,7 +190,7 @@ HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_deliver
 
 ## Nested GNOME Shell check
 
-Three tests in [filter/gnome.rs](../crates/desktop/src/linux/capture/filter/gnome.rs) draw, move the pointer, read the focused window and type in several languages through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
+Four tests in [filter/gnome.rs](../crates/desktop/src/linux/capture/filter/gnome.rs) draw, move the pointer, take over from the session before, read the focused window and type in several languages through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
 
 ```sh
 cargo test --locked -p highdive-desktop --lib --no-run     # prints "Executable ... (target/debug/.../highdive_desktop-HASH)"
@@ -234,7 +246,7 @@ The Shell's output is in `$n/shell.log`. It still sees the system bus.
 | `prepare` to `send` | Building the provider request, pictures included. |
 | `send` to `first_data` | Upload, network and provider until the first event. |
 | `first_data` to `stream_end` | Rest of the reply; a tool may already be running. |
-| `tool` to `tool_ok` / `tool_error` | The local call, including approvals. |
+| an action, such as `click`, to `tool_ok` / `tool_error` | The local call, including approvals. |
 | `verify` | Waiting for the window to settle; `visual_changing` or `visual_unchanged` may follow. |
 
 Intervals can overlap; do not add them. Labels for a stuck launch: `open_unresolved` (target not found, nothing launched), `launch_focus` (the launch call returned, window not yet found), `focus_unconfirmed` (the window did not take focus), `launch_already_sent` (repeat suppressed), `launch_timeout` followed by the last thing seen (for example `no_matching_window`). A missing `open_app` proves it was not tried only if the trace runs from `start` to the end.

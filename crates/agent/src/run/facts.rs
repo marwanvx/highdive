@@ -202,6 +202,11 @@ impl<D: Desktop> Tools<D> {
         self.supervisor.name_apps(apps);
     }
 
+    /// For a live model: the controls of the view just taken, which read them already.
+    pub(crate) fn name_view_controls(&mut self) {
+        self.supervisor.name_controls(self.listed());
+    }
+
     fn add_facts(&mut self, request: &mut String, now: SystemTime) {
         if let Some(now) = local(now) {
             request.push('\n');

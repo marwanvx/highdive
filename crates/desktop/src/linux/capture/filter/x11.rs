@@ -71,6 +71,7 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 notifications: vec![],
                 passwords: vec![],
                 marks: vec![],
+                limit: None,
             });
         }
         pid = pid.or_else(|| pid_of(conn, pid_atom, node));
@@ -124,9 +125,10 @@ pub fn snapshot(conn: &impl Connection, generation: u64, overlays: Vec<Rect>) ->
                 {
                     return Err(denied("x11_opacity"));
                 }
-                focused = Some(match focused {
-                    Some(inner) => shared(inner, rect).ok_or_else(|| denied("invalid_rect"))?,
-                    None => rect,
+                // GTK 3 keeps the focus on a window of one pixel, just outside the one people see.
+                focused = focused.and_then(|inner| shared(inner, rect)).or_else(|| {
+                    occluders.clear();
+                    Some(rect)
                 });
             } else if !attrs.override_redirect || pid.is_none() || pid_of(conn, pid_atom, id) != pid
             {
@@ -671,6 +673,30 @@ mod tests {
         desktop.conn.unmap_window(first).unwrap();
         desktop.conn.sync().unwrap();
         assert_eq!(toplevels(&desktop.conn, desktop.root).unwrap().len(), 1);
+    }
+
+    #[test]
+    #[ignore = "requires Xvfb on PATH"]
+    fn a_window_whose_focus_is_kept_on_a_pixel_beside_it_is_shown_whole() {
+        let desktop = Desktop::start();
+        let win = desktop.window(rect(50, 40, 200, 100), RED, false);
+        // As GTK 3 does when the window manager offers it the focus.
+        let focus = desktop.window(rect(0, 0, 1, 1), BLUE, false);
+        let inner = desktop.window(rect(0, 0, 60, 30), BLUE, false);
+        desktop.conn.reparent_window(focus, win, -1, -1).unwrap();
+        desktop.conn.reparent_window(inner, win, 10, 10).unwrap();
+        desktop
+            .conn
+            .set_input_focus(xproto::InputFocus::PARENT, focus, 0u32)
+            .unwrap();
+        desktop.conn.sync().unwrap();
+        let scene = snapshot(&desktop.conn, 1, vec![]).unwrap();
+        assert_eq!(scene.focused, rect(50, 40, 200, 100));
+        assert!(
+            scene.occluders.is_empty(),
+            "its own parts: {:?}",
+            scene.occluders
+        );
     }
 
     #[test]

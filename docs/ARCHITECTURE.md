@@ -20,8 +20,8 @@ Details are in four files:
 | `highdive-ui` | The bar, Settings and the drawing overlay. |
 | `highdive listen` | Microphone, speech recognition and reflexes. The bar's microphone button starts it. |
 | `highdive type-key` | Holds the type shortcut while the bar runs. |
-| `highdive release-guard` | Windows only: releases held keys and buttons if Highdive is killed. |
-| `codex app-server` | Child of the daemon, only when the provider is Codex. |
+| `highdive release-guard` | Windows only: hides and shows the user's pointer, and shows it and releases held keys and buttons if Highdive is killed. |
+| `codex app-server` or `claude -p` | Child of the daemon, only when the provider is that plan. |
 
 They talk over a same-user Unix socket (a named pipe on Windows). The key-based engines call the provider from the daemon over HTTPS (HTTP only for an endpoint on this computer).
 
@@ -29,7 +29,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 
 | Crate | Owns |
 |---|---|
-| [core](../crates/core/src/) | Configuration, the provider table, control socket, daemon, supervisor, action policy, reflex phrases, keyring, memory store, Codex client; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
+| [core](../crates/core/src/) | Configuration, the provider table, control socket, daemon, supervisor, action policy, reflex phrases, keyring, memory store, saved chats, Codex and Claude Code clients; the system calls in [linux](../crates/core/src/linux/) and [windows](../crates/core/src/windows/) |
 | [desktop](../crates/desktop/src/) | Screen capture and input, accessibility elements, shortcuts; shared types at the crate root, X11 and GNOME Wayland in [linux](../crates/desktop/src/linux/), Windows in [windows](../crates/desktop/src/windows/) |
 | [agent](../crates/agent/src/) | Tool catalogue, executor, agent loop, key-based engines, spend, task suite |
 | [voice](../crates/voice/src/) | Audio, recognizers, text-to-speech, pinned downloads |
@@ -37,7 +37,7 @@ They talk over a same-user Unix socket (a named pipe on Windows). The key-based 
 | [ui](../crates/ui/) | The `highdive-ui` binary (QML through cxx-qt) |
 | [bench](../crates/bench/src/) | Replay latency budgets and the voice model benchmark |
 
-`core` depends on no other workspace crate, and `voice` only on `core`. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
+`core` depends on no other workspace crate, and `voice` only on `core` and `desktop`. The toolchain is pinned in [rust-toolchain.toml](../rust-toolchain.toml).
 
 ## Path of a request
 
@@ -60,7 +60,7 @@ Keep these when changing code, with the product rules in the [contributor guidel
 - **No shell or MCP tool.** The model has a fixed catalogue, for every engine.
 - **Stop never waits.** The daemon owns the stop state and every effect reads it, so stopping does not depend on the worker, the engine or the bar. Long waits must be cancellable: the agent worker's single-threaded runtime also drives the GNOME Escape watcher. Stop cannot undo an effect already sent.
 - **The next picture is the proof.** A dispatched input is not a verified outcome, and Highdive does not claim one.
-- **Settings are not a content log.** Keys go to the desktop keyring (Credential Manager on Windows). Screen content and transcripts stay off disk.
+- **Settings are not a content log.** Keys go to the desktop keyring (Credential Manager on Windows). Pictures and audio stay off disk. Words and tool results go only to the [saved chats](PRIVACY.md#saved-chats) ([chats.rs](../crates/core/src/chats.rs)), which leave out what a password field got and the clipboard.
 
 ## Dependency choices
 
@@ -94,6 +94,6 @@ Keep these when changing code, with the product rules in the [contributor guidel
 | `gio trash` for script deletes | Fails rather than delete permanently | `trash` crate (unmaintained) |
 | Official `whisper-cli` build, downloaded on request | Picks CPU code at run time, and the user compiles nothing | Building from source |
 
-Other programs used at run time on Linux (Windows needs none of these but `codex`): `codex`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
+Other programs used at run time on Linux (Windows needs none of these but the first two): `codex`, `claude`, `xclip` or `wl-clipboard`, `wpctl` (volume), `gtk-launch`, `gio` and `xdg-utils` (opening things), and `gsettings` (GNOME text size, contrast and animation settings for the bar).
 
 The dev profile in [Cargo.toml](../Cargo.toml) optimizes the pixel, D-Bus and request-encoding crates because `./run` is a dev build and unoptimized they cost hundreds of milliseconds per action. The release profile uses thin LTO and one codegen unit, trading a longer build for a smaller program. Build and test commands are in [DEVELOPMENT.md](DEVELOPMENT.md).

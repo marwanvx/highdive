@@ -155,7 +155,7 @@ async fn check(bus: &Connection, handle: &Handle, element: &Element) -> io::Resu
     let same_role = INTERACTIVE
         .iter()
         .any(|(r, label)| *r == role && *label == element.role);
-    if !exposed.live() || !same_role || clean(&name) != element.name {
+    if !exposed.live() || !same_role || !element.still_named(&clean(&name)) {
         return Err(io::Error::other(
             "the element changed since the map: look again",
         ));
@@ -517,6 +517,7 @@ mod tests {
                 width: 10,
                 height: 10,
             },
+            borrowed: false,
             handle: Some(Handle {
                 app: APP.into(),
                 object: "/o".into(),

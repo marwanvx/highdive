@@ -41,6 +41,7 @@ const ALLOWED: &[&str] = &[
     "crates/voice/src/live/rtc.rs",
     "crates/voice/src/live/rtc_tests.rs",
     // An ignored test: a stand-in model provider that listens on 127.0.0.1 only.
+    "crates/core/src/engine/claude/tests/installed.rs",
     "crates/core/src/engine/codex/tests/installed.rs",
     // The same, ignored too: the scripted model of the whole-task test on Windows.
     "crates/cli/tests/windows_task.rs",

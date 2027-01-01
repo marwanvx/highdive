@@ -1,4 +1,5 @@
 use crate::{
+    engine::{Program, claude, codex, plan},
     folders::config_home,
     providers,
     subtitle::{StylePatch, SubtitleStyle},
@@ -258,6 +259,8 @@ pub(crate) struct Config {
     update_automatically: bool,
     /// Writes what happened, without any content, to a file in the state folder (see `debuglog`).
     debug_log: bool,
+    /// Saves what was asked, said and done to files in the state folder (see `chats`).
+    save_chats: bool,
     /// The live model that was chosen instead of `model` (see `live::MODELS`), or empty.
     live_model: String,
     /// Whether a live model that takes pictures also sees the focused window. Settings turns it on
@@ -313,6 +316,7 @@ impl Default for Config {
             show_guide: false,
             update_automatically: true,
             debug_log: false,
+            save_chats: true,
             live_model: String::new(),
             live_screen: false,
         }
@@ -328,11 +332,15 @@ impl Config {
         }
     }
 
-    fn codex_consent(self) -> Option<crate::engine::codex::Consent> {
-        (self.engine == "codex").then(|| {
-            let path = Some(PathBuf::from(self.codex_path)).filter(|p| !p.as_os_str().is_empty());
-            let model = Some(self.model).filter(|m| !m.trim().is_empty());
-            crate::engine::codex::Consent::granted(path, model)
+    fn plan_consent(self) -> Option<plan::Consent> {
+        let model = Some(self.model).filter(|m| !m.trim().is_empty());
+        Some(match providers::find(&self.engine)?.program()? {
+            Program::Codex => {
+                let path =
+                    Some(PathBuf::from(self.codex_path)).filter(|p| !p.as_os_str().is_empty());
+                plan::Consent::Codex(codex::Consent::granted(path, model))
+            }
+            Program::Claude => plan::Consent::Claude(claude::Consent { model }),
         })
     }
 
@@ -448,9 +456,9 @@ pub fn personal_settings() -> io::Result<Personal> {
     })
 }
 
-/// Some only when Codex is the chosen engine.
-pub fn codex_consent() -> io::Result<Option<crate::engine::codex::Consent>> {
-    Ok(load()?.codex_consent())
+/// Some only when the chosen engine is a plan, run by the user's own program.
+pub fn plan_consent() -> io::Result<Option<plan::Consent>> {
+    Ok(load()?.plan_consent())
 }
 
 /// The daily spend cap in US cents; 0 allows no paid request and `u64::MAX` is no limit.
@@ -612,6 +620,17 @@ pub fn debug_log_on() -> bool {
         .is_ok_and(|c| c.debug_log)
 }
 
+/// Whether chats are saved. As [`debug_log_on`], and on where there is no file yet.
+pub fn save_chats_on() -> bool {
+    let read = config_home().and_then(|home| fs::read_to_string(home.join("highdive/config.toml")));
+    match read {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+        read => read
+            .and_then(|text| Config::parse(&text))
+            .is_ok_and(|c| c.save_chats),
+    }
+}
+
 /// Replaces `path` with the finished file in one step.
 pub fn put_in_place(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
     let mut staged = Some(tmp);
@@ -724,6 +743,8 @@ fn settings_value(
                 "about": p.about,
                 "custom": p.custom(),
                 "needs_key": p.needs_key(),
+                // Empty unless the user's own program answers.
+                "program": p.program().map(|program| program.to_string()).unwrap_or_default(),
                 "model": p.model,
                 "key_page": p.key_page,
                 "mark": providers::mark(p.icon),
@@ -823,19 +844,20 @@ pub fn live_settings() -> io::Result<Option<LiveSettings>> {
 /// The chosen key-based engine: where requests go, which the user agreed to by choosing it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderConsent {
-    /// An id of [`providers::PROVIDERS`] other than codex.
+    /// An id of [`providers::PROVIDERS`] other than a plan's.
     pub engine: String,
     pub model: Option<String>,
     /// Only for the user's own server: a listed provider's address is in the table.
     pub base_url: Option<String>,
 }
 
-/// Some only when an engine other than Codex is chosen. Says nothing about the engine itself: an unknown name fails where it is built.
+/// Some only when an engine other than a plan is chosen. Says nothing about the engine itself: an unknown name fails where it is built.
 pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
     let c = load()?;
     let some = |s: String| Some(s).filter(|s| !s.trim().is_empty());
-    let keyed = !matches!(c.engine.as_str(), "" | "codex");
-    let custom = providers::find(&c.engine).is_some_and(providers::Provider::custom);
+    let known = providers::find(&c.engine);
+    let keyed = !c.engine.is_empty() && known.is_none_or(|p| p.program().is_none());
+    let custom = known.is_some_and(providers::Provider::custom);
     Ok(keyed.then(|| ProviderConsent {
         engine: c.engine,
         model: some(c.model),
@@ -844,7 +866,7 @@ pub fn provider_consent() -> io::Result<Option<ProviderConsent>> {
 }
 
 /// The chosen provider and model id, for the debug log.
-pub(crate) fn engine_ids() -> (String, String) {
+pub fn engine_ids() -> (String, String) {
     let c = load().unwrap_or_default();
     (c.engine, c.model)
 }
@@ -903,7 +925,7 @@ impl VoiceSettings {
 /// The signed-in ChatGPT plan's models that take audio, from Codex's model list, which runs no
 /// model; none when Codex is missing or signed out. Blocks: not for a runtime thread.
 pub fn plan_audio_models() -> io::Result<Vec<String>> {
-    use crate::engine::{EngineError, codex};
+    use crate::engine::EngineError;
     let path = Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
     let consent = codex::Consent::granted(path, None);
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -911,15 +933,18 @@ pub fn plan_audio_models() -> io::Result<Vec<String>> {
         .build()?;
     match runtime.block_on(codex::Codex::audio_models(&consent)) {
         Ok(ids) => Ok(ids),
-        Err(EngineError::Launch(_) | EngineError::NotSignedIn) => Ok(Vec::new()),
+        Err(EngineError::Launch(..) | EngineError::NotSignedIn(_)) => Ok(Vec::new()),
         Err(e) => Err(io::Error::other(e.to_string())),
     }
 }
 
-/// Codex's own sign-in in the browser, with the program the settings name.
-pub fn sign_in_to_codex() -> io::Result<()> {
+/// The program's own sign-in in the browser.
+pub fn sign_in(program: Program) -> io::Result<()> {
+    if program == Program::Claude {
+        return claude::sign_in();
+    }
     let path = Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
-    crate::engine::codex::sign_in(path.as_deref())
+    codex::sign_in(path.as_deref())
 }
 
 /// An unreadable config leaves English only.
@@ -1129,6 +1154,9 @@ mod tests {
         assert_eq!(saved, toml::Table::try_from(new_install()).unwrap());
         // A file from before the guide never gets it.
         assert!(!Config::parse("engine = 'openai'").unwrap().show_guide);
+        // A file written before the key existed saves chats too.
+        assert!(Config::parse("engine = 'openai'").unwrap().save_chats);
+        assert!(!Config::parse("save_chats = false").unwrap().save_chats);
         change_settings_in(home.path(), &[("show_guide".into(), "false".into())]).unwrap();
         assert!(Config::default().spoken_replies);
         change_settings_in(home.path(), &[("spoken_replies".into(), "false".into())]).unwrap();
@@ -1219,7 +1247,7 @@ mod tests {
         let c = load_from(home.path()).unwrap();
         assert_eq!(c.engine, "");
         assert_eq!(c.request_settings().cap_cents, u64::MAX, "no limit");
-        assert!(c.codex_consent().is_none());
+        assert!(c.plan_consent().is_none());
         let text = fs::read_to_string(home.path().join("highdive/config.toml")).unwrap();
         assert!(!text.contains("codex_path"), "{text}");
         assert!(
@@ -1422,7 +1450,7 @@ mod tests {
         let identity = |extra: &str| {
             Config::parse(&format!("engine = 'codex'\n{extra}"))
                 .unwrap()
-                .codex_consent()
+                .plan_consent()
         };
         let original = identity("model = 'first'\ncodex_path = '/opt/one/codex'");
         assert!(original.is_some());
@@ -1439,7 +1467,13 @@ mod tests {
             identity("model = 'first'\ncodex_path = '/opt/two/codex'")
         );
         let other = Config::parse("engine = 'compatible'").unwrap();
-        assert_eq!(other.codex_consent(), None);
+        assert_eq!(other.plan_consent(), None);
+        let claude = Config::parse("engine = 'claude-code'\nmodel = 'm'").unwrap();
+        let model = Some("m".into());
+        assert_eq!(
+            claude.plan_consent(),
+            Some(plan::Consent::Claude(claude::Consent { model }))
+        );
     }
 
     #[test]
@@ -1701,6 +1735,7 @@ mod tests {
         let all = r#"["low","medium","high"]"#;
         for (engine, model) in [
             ("codex", ""),
+            ("claude-code", ""),
             ("openai", ""),
             ("anthropic", ""),
             ("gemini", ""),

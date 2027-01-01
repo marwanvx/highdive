@@ -21,7 +21,7 @@ use std::{
     io::{self, Error, ErrorKind, Write},
     os::windows::process::CommandExt,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
@@ -61,6 +61,14 @@ impl Holding {
                 "highdive: the process that releases held keys after a crash is gone"
             );
             self.guard = None;
+            guard::show_pointer(true);
+        }
+    }
+
+    fn show_pointer(&mut self) {
+        if self.held.iter().any(|held| held == guard::POINTER) {
+            self.held.retain(|held| held != guard::POINTER);
+            self.tell();
         }
     }
 }
@@ -81,6 +89,8 @@ pub struct Injector {
     frame: Option<Frame>,
     /// The real pointer while a click, scroll, hover or drag of ours has it.
     aim: Option<Aim>,
+    /// Highdive's own pointer is on the screen.
+    arrow: bool,
     note: Option<String>,
     read: Option<ReadBack>,
     holding: Arc<Mutex<Holding>>,
@@ -164,6 +174,7 @@ impl Injector {
             watch,
             frame: None,
             aim: None,
+            arrow: false,
             note: None,
             read: None,
             holding: Arc::default(),
@@ -185,6 +196,32 @@ impl Injector {
             .spawn()?;
         self.holding.lock().unwrap().guard = Some(child);
         Ok(())
+    }
+
+    /// Highdive's own pointer appeared or left. While it is there our movement hides the user's, which would cover
+    /// it, until the user touches the mouse.
+    pub fn arrow(&mut self, up: bool) {
+        self.arrow = up;
+        if !up {
+            self.holding.lock().unwrap().show_pointer();
+        }
+    }
+
+    fn hide_pointer(&self) {
+        let mut holding = self.holding.lock().unwrap();
+        // Without the process that shows it again it is never hidden.
+        if holding.guard.is_none() || holding.held.iter().any(|held| held == guard::POINTER) {
+            return;
+        }
+        holding.held.push(guard::POINTER.to_owned());
+        holding.tell();
+        drop(holding);
+        let holding: Weak<_> = Arc::downgrade(&self.holding);
+        self.watch.when_touched(move || {
+            if let Some(holding) = holding.upgrade() {
+                holding.lock().unwrap().show_pointer();
+            }
+        });
     }
 
     /// The model was shown this window: input goes to it as long as it stays as it is and the user keeps away.
@@ -538,6 +575,9 @@ impl Injector {
             }
             InputEvent::Move { x, y } => {
                 self.desktop.inject(event)?;
+                if self.arrow {
+                    self.hide_pointer();
+                }
                 let to = (x.round() as i32, y.round() as i32);
                 self.aim = Some(Aim::moving(self.aim, to));
                 if cursor().is_none_or(|at| (at.x, at.y) != to) {

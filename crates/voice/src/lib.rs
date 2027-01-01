@@ -536,7 +536,7 @@ fn produce(
             for (index, frame) in history.drain(..).enumerate() {
                 send(Packet {
                     gap: std::mem::take(&mut gap),
-                    voiced: index == onset,
+                    voiced: index + ATTACK_FRAMES > onset,
                     frame,
                     ..Packet::marker(Kind::Audio, speech_end, number)
                 })?;

@@ -73,6 +73,19 @@ pub struct Keys {
     injected: Option<u16>,
 }
 
+/// The device that input sent through XTEST, such as ours, comes from.
+pub(super) fn injected(conn: &RustConnection, kind: xinput::DeviceType) -> io::Result<Option<u16>> {
+    let devices = xinput::xi_query_device(conn, 0u16) // XIAllDevices
+        .map_err(other)?
+        .reply()
+        .map_err(other)?;
+    Ok(devices
+        .infos
+        .iter()
+        .find(|d| d.type_ == kind && String::from_utf8_lossy(&d.name).contains("XTEST"))
+        .map(|d| d.deviceid))
+}
+
 impl Keys {
     /// Needs XInput 2.0. Selects raw key events on the root: observing, not grabbing.
     pub fn connect() -> io::Result<Self> {
@@ -99,17 +112,7 @@ impl Keys {
             .position(|syms| syms.contains(&KEYSYM_ESCAPE))
             .map(|i| u32::from(first) + i as u32)
             .ok_or_else(|| Error::new(ErrorKind::Unsupported, "the keymap has no Escape"))?;
-        let injected = xinput::xi_query_device(&conn, 0u16) // XIAllDevices
-            .map_err(other)?
-            .reply()
-            .map_err(other)?
-            .infos
-            .iter()
-            .find(|d| {
-                d.type_ == xinput::DeviceType::SLAVE_KEYBOARD
-                    && String::from_utf8_lossy(&d.name).contains("XTEST")
-            })
-            .map(|d| d.deviceid);
+        let injected = injected(&conn, xinput::DeviceType::SLAVE_KEYBOARD)?;
         let mask = xinput::EventMask {
             deviceid: 1, // XIAllMasterDevices
             mask: vec![XIEventMask::RAW_KEY_PRESS],

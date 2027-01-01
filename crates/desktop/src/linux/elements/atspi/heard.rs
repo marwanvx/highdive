@@ -158,24 +158,6 @@ async fn role(bus: &Connection, app: &str, path: &str) -> zbus::Result<u32> {
     Ok(call!(bus, app, path, "Accessible", "GetRole", &()))
 }
 
-async fn property(
-    bus: &Connection,
-    app: &str,
-    path: &str,
-    name: &str,
-) -> zbus::Result<OwnedVariant> {
-    bus.call_method(
-        Some(app),
-        path,
-        Some("org.freedesktop.DBus.Properties"),
-        "Get",
-        &("org.a11y.atspi.Accessible", name),
-    )
-    .await?
-    .body()
-    .deserialize()
-}
-
 /// Role and quoted name, with the dialog it is in, or for a nameless object what it belongs to.
 async fn describe(bus: &Connection, app: &str, path: &str) -> zbus::Result<String> {
     let own = role(bus, app, path).await?;
@@ -185,11 +167,12 @@ async fn describe(bus: &Connection, app: &str, path: &str) -> zbus::Result<Strin
     let (mut said, named) = label(bus, app, path).await?;
     let mut at = path.to_owned();
     for _ in 0..CLIMB {
-        let parent: (String, OwnedObjectPath) =
-            property(bus, app, &at, "Parent").await?.try_into()?;
-        at = parent.1.to_string();
+        let Some(parent) = parent(bus, app, &at).await? else {
+            break;
+        };
+        at = parent;
         let role = role(bus, app, &at).await?;
-        if parent.0 != app || [FRAME, WINDOW].contains(&role) {
+        if [FRAME, WINDOW].contains(&role) {
             break;
         }
         let (outer, has_name) = label(bus, app, &at).await?;
@@ -203,7 +186,13 @@ async fn describe(bus: &Connection, app: &str, path: &str) -> zbus::Result<Strin
 
 async fn label(bus: &Connection, app: &str, path: &str) -> zbus::Result<(String, bool)> {
     let role: String = call!(bus, app, path, "Accessible", "GetRoleName", &());
-    let name: String = property(bus, app, path, "Name").await?.try_into()?;
+    let mut name = accessible_name(bus, app, path).await?;
+    if name.trim().is_empty() {
+        name = names::linked(bus, app, path).await.unwrap_or_default();
+    }
+    if name.is_empty() {
+        name = names::tip(bus, app, path).await;
+    }
     let name: String = name.trim().chars().take(CUT).collect();
     Ok(match name.is_empty() {
         true => (format!("a {role} without a name"), false),

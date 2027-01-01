@@ -1,6 +1,6 @@
 // Run: gjs -m gnome-extension/test.js
 import {MAX_LABEL, MAX_MS, POINTER_BOX, STROKE, at, bounds, clip, lifetime, paint, paintPointer, parse, place} from './overlay.js';
-import {XML, clientRect, covered, find, freshEscape, isTrusted, listing, physicalPointer, snapshot} from './windows.js';
+import {XML, clientRect, covered, find, freshEscape, isTrusted, listing, outward, snapshot, usersPointer} from './windows.js';
 
 const eq = (a, b, what) => {
     if (JSON.stringify(a) !== JSON.stringify(b))
@@ -33,6 +33,7 @@ eq(['NONE', 'NORMAL', 'SYSTEM_MODAL', 'POPUP'].map(m => covered(false, modes[m],
     'a Shell popup or modal dialog covers the windows');
 eq(covered(true, modes.OVERVIEW, modes), true, 'the overview covers the windows');
 eq(notifications, [[1, 2, 3, 4]], 'banner');
+eq(outward(r(-0.5, 10.5, 20, 100)), r(-1, 10, 21, 101), 'a mask covers every pixel its banner touches');
 eq(monitors, [[0, 0, 1920, 1080, 1], [1920, 0, 1280, 800, 2]], 'monitors');
 eq(windows.map(w => w[0]), [3, 1, 2], 'bottom to top, hidden window dropped');
 eq(windows.map(w => w[6]), [false, false, true], 'focus');
@@ -210,13 +211,12 @@ eq(/<signal name="PointerTakeover"\/>/.test(XML), true, 'takeover signal');
 eq(/<method name="CommitText">/.test(XML), true, 'text method');
 eq(/inhibit/.test(XML), false, 'nothing hides the native pointer');
 
-// Takeover is physical input only: EIS devices have no device node. Restoring is only for a pointer left where it was put.
-const E = {MOTION: 1, BUTTON_PRESS: 2, SCROLL: 3, KEY_PRESS: 4};
-const ev = (type, node) => ({type: () => type, get_source_device: () => (node === undefined ? null : {get_device_node: () => node})});
-eq(physicalPointer(ev(E.MOTION, '/dev/input/event3'), E), true, 'a real mouse is a takeover');
-eq(physicalPointer(ev(E.BUTTON_PRESS, '/dev/input/event3'), E), true, 'a real button too');
-eq(physicalPointer(ev(E.SCROLL, '/dev/input/event3'), E), true, 'and the wheel');
-eq(physicalPointer(ev(E.MOTION, null), E), false, 'the agent\'s virtual device is not');
-eq(physicalPointer(ev(E.MOTION), E), false, 'no source device is not');
-eq(physicalPointer(ev(E.KEY_PRESS, '/dev/input/event0'), E), false, 'keys are not the pointer');
+// Takeover is physical input only: EIS devices have no device node.
+const T = {POINTER_DEVICE: 0, KEYBOARD_DEVICE: 1, TOUCHPAD_DEVICE: 5};
+const device = (type, node) => ({get_device_type: () => type, get_device_node: () => node});
+eq(usersPointer(device(T.POINTER_DEVICE, '/dev/input/event3'), T), true, 'a real mouse is the user\'s');
+eq(usersPointer(device(T.TOUCHPAD_DEVICE, '/dev/input/event4'), T), true, 'a touchpad too');
+eq(usersPointer(device(T.POINTER_DEVICE, null), T), false, 'the agent\'s virtual device is not');
+eq(usersPointer(device(T.KEYBOARD_DEVICE, '/dev/input/event0'), T), null, 'a keyboard is no pointer');
+eq(usersPointer(null, T), null, 'nor is no device');
 print('ok');

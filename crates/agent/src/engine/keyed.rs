@@ -39,7 +39,7 @@ mod openai;
 pub use http::{Key, Post, Request, Ureq};
 
 pub(crate) fn provider(engine: &str) -> Option<&'static Provider> {
-    providers::find(engine).filter(|p| p.protocol != Protocol::Codex)
+    providers::find(engine).filter(|p| p.program().is_none())
 }
 
 /// Where this consent sends: the table's address for a listed provider, never one from config.toml.
@@ -348,9 +348,38 @@ pub(crate) fn request_text(text: &str, view: &Option<View>) -> String {
     }
 }
 
+/// How large a picture a current Claude model sees whole.
+pub(crate) const CLAUDE: Limit = Limit {
+    edge: 2576,
+    short: 2576,
+    patch: 28,
+    patches: 4784,
+};
+
+/// The same for the model of this name; None when it names no version.
+pub(crate) fn claude_limit(model: &str) -> Option<Limit> {
+    // claude-<family>-<major>[-<minor>][-<date>]; the high tier starts at 4.7.
+    let mut version = model
+        .strip_prefix("claude-")?
+        .split('-')
+        .filter(|part| part.len() <= 2)
+        .filter_map(|part| part.parse::<u32>().ok());
+    let version = (version.next()?, version.next().unwrap_or(0));
+    Some(if version >= (4, 7) {
+        CLAUDE
+    } else {
+        Limit {
+            edge: 1568,
+            short: 1568,
+            patches: 1568,
+            ..CLAUDE
+        }
+    })
+}
+
 /// The pictures the model's server shrinks, as each provider documents it (read 2026-12-24): the
-/// vision guides of Anthropic and OpenAI. Unlisted models, Gemini (its boxes are not pixels of a
-/// shrunk picture) and compatible endpoints get none.
+/// vision guides of Anthropic and OpenAI. Newer OpenAI models keep the size and get [`Limit::GPT`].
+/// Gemini (its boxes are not pixels of a shrunk picture) and compatible endpoints get none.
 fn picture_limit(provider: &Provider, model: &str) -> Option<Limit> {
     let tiles = |edge, short, patch, patches| Limit {
         edge,
@@ -359,30 +388,15 @@ fn picture_limit(provider: &Provider, model: &str) -> Option<Limit> {
         patches,
     };
     match provider.id {
-        "anthropic" => {
-            // claude-<family>-<major>[-<minor>][-<date>]; the high tier starts at 4.7.
-            let mut version = model
-                .strip_prefix("claude-")?
-                .split('-')
-                .filter(|part| part.len() <= 2)
-                .filter_map(|part| part.parse::<u32>().ok());
-            let version = (version.next()?, version.next().unwrap_or(0));
-            let (edge, patches) = if version >= (4, 7) {
-                (2576, 4784)
-            } else {
-                (1568, 1568)
-            };
-            Some(tiles(edge, edge, 28, patches))
-        }
-        // We send detail "auto". Newer models than these keep the picture's size.
+        "anthropic" => claude_limit(model),
+        // We send detail "auto". Models not named here keep the picture's size.
         "openai" => match model.split("-20").next()? {
-            "gpt-5.5" => Some(tiles(6000, 6000, 32, 10_000)),
             "gpt-5.4" | "gpt-5.4-mini" | "gpt-5.4-nano" => Some(tiles(2048, 2048, 32, 2500)),
             "gpt-5.2" | "gpt-4.1-mini" => Some(tiles(2048, 2048, 32, 6144)),
             "gpt-5.1" | "gpt-4.1" | "gpt-4o" | "gpt-4o-mini" => {
                 Some(tiles(2048, 768, 32, u32::MAX))
             }
-            _ => None,
+            _ => Some(Limit::GPT),
         },
         _ => None,
     }

@@ -404,6 +404,7 @@ async fn latency_of_our_part_of_each_way() {
         level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),
+        words: Box::new(|_, _| {}),
         phrases: highdive_core::commands::Phrases::english(),
     };
     let session = tokio::spawn(session.run(link));
@@ -970,6 +971,16 @@ async fn gpt_live_from_start_to_close() {
         &[".type", ".content"],
     );
     assert_eq!(thought["delegation_id"], Value::Null);
+    // At most 500 tokens in any script: about one for each of these characters, of three bytes.
+    link.commands
+        .send(Command::News {
+            text: "屏".repeat(1000),
+            speak: false,
+            delegation: None,
+        })
+        .unwrap();
+    let long = server.message().await;
+    assert_eq!(long["content"], "屏".repeat(500));
     server.say(fixture!("openai/server.session.usage.updated.json"));
     // 32 seconds at $0.05 a minute.
     assert_eq!(event(&mut link).await, Event::Cost(26_666_666));
@@ -1329,6 +1340,7 @@ async fn on_a_slow_line_the_voice_still_arrives_in_time_while_the_screen_is_shar
         level: Box::new(|_| {}),
         charge: Box::new(|_| Ok(())),
         status: Box::new(|_, _, _| {}),
+        words: Box::new(|_, _| {}),
         phrases: Phrases::english(),
     };
     let session = tokio::spawn(session.run(link));

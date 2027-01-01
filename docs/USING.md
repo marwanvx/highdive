@@ -8,15 +8,19 @@ A new install shows the Highdive logo for a moment, then opens a short setup gui
 
 ## The bar
 
-The bar is a small black pill that stays on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. It has buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking its name also opens the text box. The buttons appear when the pointer is on the bar. While Highdive is busy, a round Stop button stands beside it and Settings is hidden.
+The bar is a small drop of water with two eyes over a black pill, on top of your windows. Recordings and screen sharing of the whole screen show it; sharing a single window does not. The drop shows what Highdive is doing by its colour, face and movement, and the pill says it in words. When there is nothing to say, only the drop is there.
 
-While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows a few playful words, such as "Diving in…", when there is nothing to tell. That and the reply may be the model's own words. Check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
+Point at it to see the buttons for the microphone, typing, Settings and closing Highdive (**X**); rest the pointer on one to see what it does. Clicking the drop also opens the text box. While Highdive is busy, a round Stop button stands beside the words and Settings is hidden.
+
+The drop also reacts to you: it looks at the pointer, swings when you carry it, gets dizzy if you shake it, giggles if you poke it several times and dozes off after two quiet minutes. With animations turned off in your desktop, only its face changes.
+
+While you talk the bar says **Listening**. While a task runs it names what it is doing now, or shows a few playful words, such as "Diving in…", when there is nothing to tell. The reply, and often that line, is written by the AI and can be wrong, so check the result yourself when it matters. Highdive may also answer you while the task goes on. When it can go on only after you do something, the bar says **Waiting for you**, with what to do under it.
 
 Replies are written on the screen under the bar and leave after a few seconds. They stay while the pointer is on them.
 
-While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. You can click through it. There is only one real mouse pointer, so Highdive moves yours to each place it clicks and leaves it there. You can move it between steps.
+While it works, Highdive shows an orange pointer of its own where it clicks, types or scrolls. You can click through it. There is only one real mouse pointer, so Highdive moves yours to each place it clicks and leaves it there, hidden under the orange one. Move the mouse and it is back. You can move it between steps.
 
-- Drag the bar to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
+- Drag the drop or the pill to move it, also to the bottom of the screen. Drag it back to the top centre to undo that.
 - Drag a reply to move it. Later ones appear there too. Drag it back under the bar to undo that.
 - Roll the wheel over it to change the text size.
 - Click it to send it away.
@@ -25,13 +29,13 @@ Colours and size are in Settings → Reply text, or ask for others in words ("ye
 
 To quit, click **X**, or choose **Quit Highdive** from the right-click menu or from the Highdive icon beside the desktop's other small icons. Quitting stops a running task. The icon needs a desktop with a tray: on GNOME, the AppIndicator extension that Ubuntu turns on by default. Starting Highdive while it is already open reuses the running copy.
 
-Highdive looks for a new version once a day, downloads it and tells you. Press **Install** in Settings when it suits you: the system asks for your password, and Highdive starts again. **Check for updates** looks at once. A copy built from source is updated with git.
+Highdive looks for a new version once a day, downloads it and tells you. Press **Install** in Settings when it suits you, and Highdive starts again. On Linux, Ubuntu first asks for your password in its own window, as it does for any install; Highdive never sees it. **Check for updates** looks at once. A copy built from source is updated with git.
 
 ## Giving a task
 
 Say what to act on and when it is done: "Describe this window without changing it" or "Type hello in this empty document and check the text. Leave it unsaved." A request starts from the focused window.
 
-A task can click, type, scroll, switch windows, open apps, files and links, read text, adjust media, and work on files with small sandboxed scripts. [Safety](SAFETY.md) says which of these ask first.
+A task can click, type, scroll, switch windows, open apps, files and links, read text, adjust media and work on your files. It can read any file you can open whose path has no name starting with a dot, without asking, and what it reads goes to your AI company. [Safety](SAFETY.md) says what asks first.
 
 One task runs at a time and one more can wait; a third is refused. Highdive remembers the conversation between requests while it runs. [The conversation](#the-conversation) says what starts a new one.
 
@@ -39,7 +43,7 @@ For "my browser", Highdive uses your default browser and its open window. Name a
 
 ## Typing
 
-Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive type`. The first time, your desktop may ask you to allow the shortcut. If you refuse, it asks again only for another shortcut. Enter or the arrow sends. Escape clears the text and closes the box. If you click elsewhere, the box stays open while it holds text. The box grows to six lines and then scrolls, and Shift+Enter starts a new line. It takes up to 8000 characters and says when it has cut what you pasted.
+Press Ctrl+Alt+Return in any app, click the keyboard button, or run `highdive type`. The first time, your desktop may ask you to allow the shortcut; if you refuse, it asks again only for another one. Enter or the arrow sends, Shift+Enter starts a new line, and Escape clears and closes the box. It takes up to 8000 characters and says when it has cut what you pasted.
 
 A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers an open approval. Everything else goes to the provider.
 
@@ -47,23 +51,21 @@ A typed "stop", "cancel" or "pause" acts at once. A typed "yes" or "no" answers 
 
 Type into the box or say it while the task runs: a correction, or a question such as "what are you doing?".
 
-The action already running finishes, the queued ones are skipped and the model reads your words next; a wait for something on screen ends at once. It answers a question in the bar (and aloud when spoken replies are on) and the task goes on. To end the task, say so or stop it. If the task is already ending, your words run as the next request.
+The current action finishes, the planned ones are dropped and the model reads your words next. It answers a question in the bar (and aloud when spoken replies are on) and the task goes on. To end the task, say so or stop it. If the task is already ending, your words run as the next request.
 
 While you are typing in the box, the task holds further actions so your keys do not land in another app. It carries on after a minute without typing. Stop still works.
 
 ## The conversation
 
-Highdive remembers the conversation while it runs, so "continue" or "no, the other one" works. It keeps nothing on disk.
+Highdive remembers the conversation while it runs, so "continue" or "no, the other one" works. Quitting forgets it: Highdive never reads it back. A copy for you to look at is [saved on your computer](PRIVACY.md#saved-chats); **Settings → Save chats** switches that off. Your AI company keeps what it was sent [under its own terms](PRIVACY.md#retention).
 
-It survives a stop, a lost connection, a busy provider and changes to approvals, limits or pointer speed. With an API key it also survives new custom instructions, and another model of Anthropic or of an OpenAI-compatible server.
+The conversation survives a stop, a lost connection, a busy provider and changes to approvals, limits or pointer speed. With an API key it also survives new custom instructions, and a change of model with Anthropic or an OpenAI-compatible service.
 
-A new one starts when you change the provider, server or key, turn sharing off, edit or delete a memory, or change a model that cannot read another's work; after an error that would repeat; and after two quiet hours that followed a finished task. With the ChatGPT plan, a change of model or instructions or a stop that Codex does not confirm also starts one. The next reply says "This is a new conversation" and why.
+A new one starts when you change the provider, server or key, edit or delete a memory, after an error that would repeat, and two quiet hours after a finished task. With the ChatGPT or Claude plan, a change of model, thinking level or instructions starts one too. Highdive tells you when it began a new conversation, and why.
 
 ## Approving
 
-Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no. A spoken "no" also declines, but a spoken "yes" never approves. No answer in 60 seconds counts as no.
-
-[Safety](SAFETY.md#approvals) says what asks, what else answers a prompt and what changes if you turn prompts off.
+Before a risky action, the bar shows **Allow this?** with the action and its target. Click **Allow** or **Don't allow**, or type yes or no. [Safety](SAFETY.md#approvals) says what asks, what else answers a prompt and what changes if you turn prompts off.
 
 ## Stopping and pausing
 
@@ -76,40 +78,33 @@ To stop, use any of these:
 - press the talk key while the task runs
 - on GNOME Wayland, move the mouse while Highdive is using the pointer; on Windows, while it is dragging
 
-Stop ends the task but cannot undo what was already done. Typing on the keyboard does not take over. Stopping does not turn the microphone off.
+Stop ends the task but cannot undo what was already done. Typing on the keyboard does not stop it, and stopping does not turn the microphone off: the mic button does.
 
-Say or type "pause" to pause. **Carry on** (shown for a minute), or saying or typing "continue", resumes with a fresh look at the window.
+Say or type "pause" to pause. **Carry on** (shown for a minute), or saying or typing "continue", resumes with a fresh look at the window. A task that stops making progress pauses by itself.
 
-Highdive also pauses by itself when a task stops making progress. It does not stop at password or card fields: give it what to type, or it asks you (see [Safety](SAFETY.md#passwords)).
+When a task needs a password, type it into the password box yourself and say "continue": while it shows as dots, the AI cannot read it. A card number stays readable on the screen, so to keep it from the AI, stop the task and finish the payment yourself. Anything you write or say in a request goes to your AI company ([Safety](SAFETY.md#passwords)).
 
 ## Voice
 
 Speech recognition is off on a new install, and the microphone is open only while you hold the talk key or have the mic button on. In **Settings → Voice and microphone**:
 
 1. Pick how Highdive hears you, and download the model if asked:
-   - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **Model**). Nothing you say is read on this computer: spoken stop, yes and no do not work, so stop with Escape twice or the button. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
-   - **On this computer**. If a speech model that another app downloaded is found, **Use it** takes that one; otherwise **Download** fetches one (Parakeet, or Whisper for languages it does not know) after showing its size. The choice is tried on a short bundled clip first, and nothing changes if it does not work. **Other models** (later **Speech model**) lists what was found, the Whisper sizes and your own `.bin` or `.gguf` file. Text appears after you stop speaking.
-   - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md) Highdive knows. It needs your Deepgram key ([a new account](https://console.deepgram.com/signup) starts with $200 of [free credit](https://deepgram.com/pricing)), sends your speech to Deepgram, and Deepgram bills it separately from a daily limit.
+   - **GPT-6.3 Astra hears you directly**. Your recording is the request, with no text step, so it needs an AI model that takes audio (marked **Audio** under **Model**). Your computer does not turn your words into text, so a spoken "stop" or "no" does not act at once: use Escape twice, the Stop button or **Don't allow**. What that sends is in [privacy](PRIVACY.md#speaking-to-the-ai-model-directly).
+   - **On this computer**. **Use it** takes a speech model another app already downloaded; otherwise **Download** shows the size and fetches Parakeet, or Whisper for languages Parakeet does not know. The model is first tried on a short clip, and nothing changes if it does not work. **Other models** lists what was found, the Whisper sizes and your own `.bin` or `.gguf` file. Text appears after you stop speaking.
+   - **Deepgram** (their Flux model, in the cloud), in every [language](COMPATIBILITY.md#voice-languages) Highdive knows. It needs your Deepgram key ([a new account](https://console.deepgram.com/signup) starts with $200 of [free credit](https://deepgram.com/pricing)), and sends your speech to Deepgram. Deepgram charges for it, and your daily limit does not cover that.
 2. Leave **Spoken language** on Automatic (your system language), or change it.
 3. To change the talk key, click the shortcut beside **Hold to talk** and press the new keys. It is also under **Keyboard shortcuts**, with the key that opens the text box and **Stop with Escape**.
 
 There are two ways to talk, with every engine:
 
-- **Mic button**: click it and wait for "Mic on". Each request ends when you pause; if it stops on a word such as "and" or "to", Highdive waits longer for the rest. Click again to turn the mic off; what you were saying is still sent.
-- **Talk key** (default Super+Alt+Space): hold it, speak and release. It needs no click.
+- **Mic button**: click it and wait for "Mic on". Each request ends when you pause; if you stop on a word such as "and" or "to", Highdive waits longer for the rest. Click again to turn the mic off; what you were saying is still sent.
+- **Talk key** (default Super+Alt+Space): hold it, speak and release.
 
-The talk key needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use the button there). Newer desktops also want an installed application entry before they accept the shortcut. The package has one; from a checkout, add it:
+The talk key needs the desktop's GlobalShortcuts portal, which GNOME has from version 48 (Ubuntu 24.04 ships 46, so use the button there). From a checkout, newer desktops also need an [application entry](DEVELOPMENT.md#build-from-source) before they accept the shortcut.
 
-```sh
-apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$apps"
-for id in io.github.marwanvx.highdive io.github.marwanvx.highdive.voice; do
-  sed "s|^Exec=.*|Exec=$PWD/target/debug/highdive|" "packaging/linux/$id.desktop" > "$apps/$id.desktop"
-done
-```
+While the mic button is on, anything it hears can become a request: other people, a video or Highdive's own voice. Use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear.
 
-The open mic has no echo cancellation: use headphones, and turn the mic off in noisy or private places. When Highdive is unsure what it heard it asks you to repeat, but it can still mishear fluently.
-
-These spoken commands run locally when they are the whole sentence: stop, cancel, pause, yes and no. They work in English and in your voice language. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
+With **On this computer** or **Deepgram**, stop, cancel, pause, yes and no act at once, without the AI, when they are the whole sentence. They work in English and in your voice language. A spoken "yes" never allows a risky action: click **Allow** or type yes. Stop, cancel and pause can act before you finish speaking, so a sentence that begins with one may halt the task. Everything else you say, "scroll down" and "volume up" included, is a request for your provider: it needs a connection and may cost money.
 
 ### Spoken replies
 
@@ -117,49 +112,46 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 
 ### Live models
 
-A live model hears you, answers aloud and can watch your screen while you talk. It does the whole job itself, like any other model: it clicks, types, draws, works with files and runs scripts, and the same risky actions wait for your click on **Allow**. Saying yes does not approve one.
+A live model hears you, answers aloud and can watch your screen while you talk. It does tasks like any other model, and the same risky actions wait for your click on **Allow**. Saying yes does not approve one.
 
 1. In Settings, open **Model** and pick one. With Google Gemini as your provider there are Gemini Live, Gemini 4 Live and Gemini Live Duplex; with OpenAI there is GPT-Live. It uses the key you already saved for that provider.
 2. Press the microphone button on the bar and talk, or press the talk key once (no need to hold it). You can talk over the model. Press the button again, or **Stop**, or Escape twice, to end.
-3. Or type, as always. Gemini Live and Gemini 4 Live take what you type too, with the microphone closed. With Gemini Live Duplex and GPT-Live, which take no typed text, the usual model of the same provider does it with the same key. GPT-Live hands that model everything you ask it to do, as it cannot use a computer itself.
+3. Or type, as always. Gemini Live and Gemini 4 Live take what you type too, with the microphone closed. Gemini Live Duplex and GPT-Live take no typed text, so the usual model of the same provider does it. GPT-Live cannot use a computer itself, so it hands that model everything you ask it to do.
 
-The page of the model says what it costs and what leaves your computer: your voice for the whole talk and, with **Let it see your screen** on, a picture of the window in front about once a second. Gemini Live and Gemini 4 Live also get a sharp one when you start to speak, when you type and after something was done. The switch counts at once. Every minute costs money and counts toward your daily spending limit. On its free plan Google allows only a few talks a day (reconnections count too) and may use what you send to improve its products.
+The page of the model says what it costs; [privacy](PRIVACY.md#live-models) says what it sends. Talking costs money by the minute and counts toward your daily spending limit. Google's free plan allows only a few talks a day, reconnections included.
 
 The bar shows the model's name, whether it is listening, speaking or which step it is on, and **Sees screen** when pictures are sent. Its light moves with your voice; if the microphone gives no sound at all, the bar says so. The model's words are on the screen too; to only read them, switch off **Read replies aloud** under Settings → Voice and microphone (from the next talk).
 
-It sees the window in front and knows the names of the other open apps, so you can ask for one of those. If Settings is open, it is minimized when a talk with the screen starts. If the connection is lost, the bar says so and Highdive connects again by itself; what you say meanwhile is not heard. A talk needs a steady upload of about 50 KB a second. It ends by itself after two quiet minutes, and never starts by itself.
+It sees the window in front and knows the names of the other open apps, so you can ask for one of those. If the connection is lost, the bar says so and Highdive connects again by itself; what you say meanwhile is not heard. A talk needs a steady upload of about 50 KB a second. It ends by itself after two quiet minutes, and never starts by itself.
 
-GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
+GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the screen switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
 
 To go back, pick any other model.
 
 ## Custom instructions
 
-**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. Save with the button or Ctrl+Return; Clear removes them. They go to the provider you chose, from your next request. With the ChatGPT plan (Codex) that request starts a new conversation. They rank below Highdive's own rules and never change what needs your approval.
+**Settings → Custom instructions** takes your own words on how it should work and answer, in any language, up to 4000 characters. They go to the provider you chose, from your next request. They rank below Highdive's own rules and never change what needs your approval.
 
 ## Memory
 
-Memory is off until you turn it on in **Settings → Memory**. Then you can say things like "remember that I write dates day first", or "forget that". Highdive may also offer to keep a lasting fact you state. It asks before saving, replacing or forgetting one, with the exact text, even when "Ask before risky actions" is off; a no leaves the task running. The reply ends with what was remembered or forgotten.
+Memory is off until you turn it on in **Settings → Memory**. Then you can say things like "remember that I write dates day first", or "forget that". Highdive may also offer to keep a lasting fact you state. It [always asks first](SAFETY.md#memory), showing the exact text.
 
-The same page lists every memory with its date, and edits or deletes them one at a time or all at once. There are at most 50, of 200 characters each. Turning memory off stops saving and sending but keeps the list. A memory you add, edit or delete there applies from your next request, which starts a new conversation. `highdive memory` lists them in a terminal and `highdive memory clear` deletes them all.
+The same page lists every memory, and edits or deletes them one at a time or all at once. There are at most 50, of 200 characters each. Turning memory off stops saving and sending but keeps the list. A change there applies from your next request, and after an edit or a deletion that request starts a new conversation. `highdive memory` lists them in a terminal and `highdive memory clear` deletes them all.
 
 ## Windows
 
-What it needs is in [Compatibility](COMPATIBILITY.md#windows). Run `Highdive-<version>-windows-x64-setup.exe`: it installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place.
+What it needs is in [Compatibility](COMPATIBILITY.md#windows). The installer installs for your account only, without administrator rights, in `%LOCALAPPDATA%\Programs\Highdive`, and adds a Start menu entry. Starting with Windows is off unless you tick it. A newer installer upgrades in place.
 
-It is not signed, so Windows SmartScreen warns about an unknown publisher, and antivirus software may warn or block. Check the file against its `.sha256` before you run it.
+It is not signed, so Windows SmartScreen warns about an unknown publisher, and antivirus software may warn or block. To check that your download is the real one, run `certutil -hashfile Highdive-windows-x64-setup.exe SHA256` where you saved it and compare the result with the `.sha256` file on the [releases page](https://github.com/marwanvx/highdive/releases/latest).
 
-The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove an installed Highdive, uninstall it in Windows Settings; your settings and saved keys stay unless you answer that they should go. `README.txt` in its folder says what Windows may warn about.
+The first start opens the setup guide. **Quit Highdive** is also at the bottom of Settings. To remove Highdive, uninstall it in Windows Settings; your settings, saved chats and saved keys stay unless you answer that they should go.
 
 What differs from the rest of this page:
 
 - Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
 - The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works once a voice model is chosen.
-- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. Windows does not let Highdive control an app that runs as administrator. Double Escape does not work over an administrator window; use Stop.
-- Highdive does not act on a picture taken before you last typed or clicked; it looks again.
+- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. To let Highdive control an administrator window, press **Restart as administrator** on the bar (shown if your account is an administrator) and allow it when Windows asks. The task ends, and until you quit, Highdive has administrator rights. Double Escape does not work over an administrator window; use Stop.
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
-
-The bar's log is `%LOCALAPPDATA%\highdive\highdive-ui.log`.
 
 ## Troubleshooting
 
@@ -167,22 +159,19 @@ Start with `highdive doctor`.
 
 | Problem | What to do |
 |---|---|
-| No bar | Start Highdive inside your desktop session. The bar needs X11 or XWayland. |
+| No bar | Start Highdive inside your desktop session. The bar needs X11 or XWayland. On Windows, the bar's log is `%LOCALAPPDATA%\highdive\highdive-ui.log`. |
 | "Screen and input access required" | Run `highdive setup screen`, or use Settings → Permissions → **Allow…**, and allow access with persistence. |
 | GNOME extension missing or out of date | Open Settings → Permissions: the button there turns it on, or says **Log out…** when GNOME has to load it first. `highdive doctor --gnome-bridge` shows the same. After installing Highdive, log out and in once; later updates do not normally need it. Do not disable GNOME's version check. |
 | No screen picture | Focus an ordinary window and try again. A window that keeps changing focus or cannot be captured gives no picture. |
-| No reply from the model | In Settings, check the sign-in or key under **AI provider and key**, the **Model** and the daily limit under **Safety**. `highdive models` asks the provider for its model list. |
+| No reply from the model | In Settings, check the sign-in or key under **AI provider and key**, the **Model** and the daily limit under **Safety**. `highdive models` asks the provider for its model list. A provider that does not answer is retried, then the task pauses or ends; check the screen before asking again. |
 | Daily limit reached | Raise it or turn it off in Settings, under **Safety**, or wait for the next day (UTC). |
-| Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and really listens. |
-| Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. They can contain private text. |
-| Something went wrong and you want to report it | Turn on **Settings → Record problems**, do it again, then press **Open folder** and send the newest `debug-*.jsonl` file. It holds [no content](PRIVACY.md#debug-log). In a terminal: `highdive debug log on`, `path` and `off`. |
-| A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md) explains the entries. |
-
-A provider that does not answer is retried and then the request ends. A retry does not repeat a desktop action; check the screen before asking again.
+| Voice setup fails | Quit Highdive, start it from a terminal and read what it prints. `highdive listen` shows diagnostics and turns your microphone on. |
+| Unclear what a task is doing | With Highdive running, `highdive ask "Describe the focused window without changing anything"` prints each tool call and result. That can include private text from your screen or files, so read it before you share it. |
+| Something went wrong and you want to report it | Turn on **Settings → Record problems**, do it again, then press **Open folder** and send the newest `debug-*.jsonl` file. It holds [nothing you typed, said or had on screen](PRIVACY.md#debug-log). What was asked, said and done is in the [saved chat](PRIVACY.md#saved-chats): read it before you share it. In a terminal: `highdive debug log on`, `path` and `off`. |
+| A task is slow | `highdive timing` lists the steps of the latest request with times, without your text or screen contents. [Development](DEVELOPMENT.md#timing-trace) explains the entries. |
 
 ## Limits
 
-- A task pauses after 8 turns with nothing new, or when the same actions have no effect 4 times; say "continue". It also pauses after 1000 steps.
 - A result can be partial; the reply says what is left.
-- Some apps expose little to accessibility, which makes them harder to operate. On Linux, **See buttons and text in apps** in Settings → Permissions must be on, as it is after a new install: browsers and many others share nothing without it. Restart apps that were open when it was turned on. Chrome and apps built on it, such as VS Code, also need to be started with `--force-renderer-accessibility`.
+- Some apps expose little to accessibility, which makes them harder to operate. On Linux, **See buttons and text in apps** in Settings → Permissions must be on, as it is after a new install: browsers and many others share nothing without it. Restart apps that were open when it was turned on. If an app built on Chrome still shares nothing, start it with `--force-renderer-accessibility`.
 - What each desktop supports is in [Compatibility](COMPATIBILITY.md).
