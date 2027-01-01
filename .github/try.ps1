@@ -57,8 +57,9 @@ New-Item $edge -Force | Out-Null
 Set-ItemProperty $edge HideFirstRunExperience 1 -Type DWord
 foreach ($p in 'BrowserSignin', 'DefaultBrowserSettingEnabled', 'TranslateEnabled', 'PasswordManagerEnabled', 'HubsSidebarEnabled') { Set-ItemProperty $edge $p 0 -Type DWord }
 $toast = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
-New-Item $toast -Force | Out-Null
-Set-ItemProperty $toast ToastEnabled 0 -Type DWord
+if (-not (Test-Path $toast)) { New-Item $toast | Out-Null }
+# A runner may refuse this one; there is then nothing to switch off.
+Set-ItemProperty $toast ToastEnabled 0 -Type DWord -ErrorAction SilentlyContinue
 New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff' -Force | Out-Null
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' HideIcons 1 -Type DWord
 Set-ItemProperty 'HKCU:\Control Panel\Colors' Background '16 18 24'
