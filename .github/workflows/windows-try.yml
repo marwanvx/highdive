@@ -12,9 +12,6 @@ concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_PROFILE_DEV_DEBUG: 0
-
 jobs:
   try:
     runs-on: windows-2025
@@ -23,17 +20,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # A new entry per commit, starting from the newest one of this branch.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git
-            target
-          key: try-${{ github.sha }}
-          restore-keys: try-
 
       - name: Prepare the desktop
         shell: powershell
@@ -53,7 +39,7 @@ jobs:
       - name: Try
         shell: pwsh
         env:
-          HIGHDIVE_TEST_DESKTOP: 1
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           HIGHDIVE_SHOTS: ${{ runner.temp }}\shots
         run: ./.github/try.ps1
 
