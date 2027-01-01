@@ -522,7 +522,7 @@ impl ffi::Status {
             std::thread::spawn(move || {
                 let start =
                     std::env::current_exe().map(|bar| bar.with_file_name("Start Highdive.exe"));
-                match start.and_then(|start| highdive_core::run_elevated(&start, "--restart")) {
+                match start.and_then(|start| highdive_core::run_elevated(&start)) {
                     // The bar ends, and the daemon with it, as when the daemon goes.
                     Ok(true) => {
                         let _ = gui.queue(|status| status.disconnected());

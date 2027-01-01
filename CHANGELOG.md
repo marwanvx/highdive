@@ -5,6 +5,9 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 ## [Unreleased]
 
 - **Replies stand close under the bar.** Before, there was a wide gap between "Done" and the words, kept for buttons that show only when you point at the bar.
+### Windows
+
+- **Highdive can now control apps that run as administrator.** With such an app in front, the bar offers **Restart as administrator**; before, the installed version never showed it. Starting Highdive with **Run as administrator** now also works while it is already running; before, that only opened the text box of the one without the rights.
 
 ## [0.5.0] - 2027-01-01
 
