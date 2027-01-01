@@ -221,6 +221,10 @@ impl Backend {
     async fn open(mode: Authorization) -> io::Result<Self> {
         let store = TokenStore::from_env()?;
         store.prepare()?;
+        // The portal gives a saved grant back only to the app id it was given to. Without this it goes by
+        // the process's cgroup, which GNOME sets for the daemon but not for the bar it starts, so a
+        // grant from Settings was useless to a task.
+        super::hotkey::declare_app(&[super::hotkey::APP_ID]).await;
         let remote = RemoteDesktop::new().await.map_err(io::Error::other)?;
         let cast = Screencast::new().await.map_err(io::Error::other)?;
         let session = remote

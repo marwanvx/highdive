@@ -9,7 +9,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - **Use your Claude plan, without an API key.** Choose **Claude plan** under **Settings → AI provider and key**. It runs the Claude Code you are signed in to, on Linux and Windows. Nobody has tried it on a real Windows PC yet.
 - **The bar has a new look**: a small drop of water with two eyes that shows what Highdive is doing and reacts when you carry or poke it, over a pill only as wide as its words.
 - **On Linux, the AI now sees the buttons and fields of web pages in Chrome** without starting it with a special option. Before, it had only the picture and had to guess positions.
-- **Surer clicks, typing and drawing.** Clicks land closer to where the AI aims, also on rotated screens. Lines and drags keep every corner; before, mountains turned into a flat hill. Enter goes to the field the AI just filled in; before, it could press another button.- **Your mouse stays yours.** Your pointer no longer sits on top of Highdive's orange one: it is hidden while Highdive uses the mouse and back as soon as you move, click or scroll, or when the task ends. On GNOME, moving it while Highdive is clicking, scrolling or dragging now stops the task over app windows too.
+- **Surer clicks, typing and drawing.** Clicks land closer to where the AI aims, also on rotated screens. Lines and drags keep every corner; before, mountains turned into a flat hill. Enter goes to the field the AI just filled in; before, it could press another button.
+- **Your mouse stays yours.** Your pointer no longer sits on top of Highdive's orange one: it is hidden while Highdive uses the mouse and back as soon as you move, click or scroll, or when the task ends. On GNOME, moving it while Highdive is clicking, scrolling or dragging now stops the task over app windows too.
 - **Chats are saved on your computer**, so you can see what was asked, what the AI said and did when something goes wrong. On unless you switch off **Settings → Save chats**; never pictures, sound, keys or what goes into a password box. [What is saved](https://github.com/marwanvx/highdive/blob/main/docs/PRIVACY.md#saved-chats).
 - **Quieter and shorter.** Replies sound more like a person, and Gemini Live and Gemini 4 Live no longer comment on every step.
 
@@ -30,6 +31,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - Icon buttons, menu items and fields without a name of their own now get the name of their label or tooltip, so the AI can press "Save" or "Undo" and fill in "Hex" by name.
 - Menu items in GTK apps are pressed directly. Before, the click could land on the item above.
 - On GNOME, the text box no longer stays invisible after a request of two lines or more, and the first request after you change the provider no longer fails with "Another Highdive instance is using the GNOME bridge".
+- On GNOME, allowing the screen in Settings now counts for every task. Before, the next task asked again. After this update it asks one last time.
 - On X11, GTK 3 apps that keep the keyboard focus on a hidden window of their own can be seen by the AI, and on scaled screens the bar keeps clear of the panel and the dock.
 
 ### Windows and X11

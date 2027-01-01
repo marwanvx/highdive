@@ -57,7 +57,7 @@ Traps:
 
 ## Portal session
 
-`highdive setup screen` asks for pointer, keyboard and monitor access, kept until revoked (RemoteDesktop version 2 or later). The token is stored in `$XDG_STATE_HOME/highdive/remote-desktop.token` and rotated on every restore. A missing or partial grant stops the request without a second prompt. A fresh setup that fails leaves the old token in place. The cursor is hidden in captured frames. A dropped session is closed, so the sharing indicator does not stay on.
+`highdive setup screen` asks for pointer, keyboard and monitor access, kept until revoked (RemoteDesktop version 2 or later). The portal gives it back only to the app id it was given to, so every process declares `io.github.marwanvx.highdive` first. The token is stored in `$XDG_STATE_HOME/highdive/remote-desktop.token` and rotated on every restore. A missing or partial grant stops the request without a second prompt. A fresh setup that fails leaves the old token in place. The cursor is hidden in captured frames. A dropped session is closed, so the sharing indicator does not stay on.
 
 ## PipeWire frames
 
