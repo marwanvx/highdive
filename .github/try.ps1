@@ -3,9 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $dry = $false
-$prompts = 'Open Notepad and write a short email inviting a friend to try Highdive',
-    'Add a haiku about it at the end',
-    'Now switch Windows to dark mode'
+$prompts = @('Turn my PC into a hacker movie')
 $out = $env:HIGHDIVE_SHOTS
 New-Item $out -ItemType Directory -Force | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -92,7 +90,7 @@ if ((Get-FileHash $setup).Hash -ne $sum) { throw 'installer hash mismatch' }
 Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=C:\hd' -Wait
 $hd = (Get-ChildItem C:\hd -Recurse -Filter highdive.exe | Select-Object -First 1).FullName
 New-Item "$env:APPDATA\highdive" -ItemType Directory -Force | Out-Null
-Set-Content "$env:APPDATA\highdive\config.toml" ('engine = "claude-code"', 'model = "claude-sonnet-5-6"', 'pointer_speed = "fast"', 'update_automatically = false')
+Set-Content "$env:APPDATA\highdive\config.toml" ('engine = "claude-code"', 'model = "claude-sonnet-5-6"', 'pointer_speed = "fast"', 'update_automatically = false', 'approvals = "never"')
 
 # ---- A clean screen: no welcome pages, pop-ups, notifications or icons.
 $chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
@@ -171,7 +169,7 @@ try {
         $started = Get-Date
         do {
             Start-Sleep -Milliseconds 500
-            if ($number -eq 3 -and (Asking)) { Start-Sleep -Milliseconds 1200; Click-Allow; 'clicked Allow'; Start-Sleep 1 }
+            if ($number -eq 99 -and (Asking)) { Start-Sleep -Milliseconds 1200; Click-Allow; 'clicked Allow'; Start-Sleep 1 }
             $waited = ((Get-Date) - $started).TotalSeconds
             $files = Get-ChildItem $chats -File -ErrorAction SilentlyContinue
             if (-not $files -and $waited -gt 30) { throw 'the request was not sent' }
