@@ -15,9 +15,9 @@ You choose the AI.
 
 **[Download](#download)** · [What it can do](#give-it-the-whole-job) · [Compare with Skydive](#highdive-and-skydive) · [Choose an AI](#choose-your-ai) · [Safety](#you-stay-in-control) · [Questions](#questions)
 
-<img src="docs/screenshots/demo.gif" width="860" alt="You type: Find the cheapest direct flight from London to Rome next Friday, back on Sunday. Highdive opens Google Flights in Chrome, picks the cheapest flight, checks the return and tells you the airline, the price and the times.">
+<img src="docs/screenshots/demo.gif" width="860" alt="You type: Open weavesilk.com and draw a big glowing butterfly in several colours. Highdive opens the page in Chrome, picks the colours and draws the wings, the body and the antennae with the mouse, then says it is done.">
 
-<sub>A real recording on Ubuntu with Claude Sonnet 5.6, sped up: the job took 41 seconds. The sites had been visited before.</sub>
+<sub>A real recording on Ubuntu with Claude Sonnet 5.6, sped up: the job took 79 seconds. The drawing page is <a href="http://weavesilk.com">Silk</a>, which mirrors each stroke.</sub>
 
 </div>
 
