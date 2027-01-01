@@ -147,7 +147,7 @@ openai/gpt-6.3-astra	vt	lmh	8000	400	40000
 google/gemini-nano-banana-3	vt	h	1500	1500	7500	
 meta/muse-ember-1.1	vt	lmh	70	2	350	
 juice/juice-1	v		4000	4000	22000	
-qwen/qwen4-35b-a3b	vt	lh	60	3	360	
+qwen/qwen4-35b-a3b	vt	lh	20	20	150	
 qwen/qwen4-35b-a3b:tee	vt	lh	29	2	175	
 minimax/minimax-m4	vt	lmh	800	50	3100	
 upstage/solar-mini-4-5	t	lmh	30	3	120	
@@ -163,6 +163,7 @@ stepfun/step-5	vt	lmh	1000	100	2700
 inclusionai/ling-3.2-air	vt		500	50	1000	
 upstage/solar-pro-4-contributor	t	lmh	90	18	360	
 z-ai/glm-5.4	vt	lh	1400	260	4400	
+z-ai/glm-5.4:tee	vt	lh	1400	260	4400	
 thinkingmachines/inkling-2-mini	vt	lmh	25	12	99	
 thinkingmachines/inkling-2-mini:tee	vt	lmh	60	29	240	
 inclusionai/lingsante-3.1-air-vl	vtd		120	24	360	
@@ -183,7 +184,7 @@ meta/muse-ember	vt	lmh	100	4	500
 google/gemini-omni-1.2-flash	v	lh	1500	1500	9000	
 inclusionai/ling-3.2-flash	vtd		300	60	900	
 kt/midm-k-3.0-pro	t		200	40	800	
-thinkingmachines/inkling-2-small	vt	lmh	190	190	1500	
+thinkingmachines/inkling-2-small	vt	lmh	300	30	1000	
 thinkingmachines/inkling-2-small:tee	vt	lmh	300	30	1000	
 ricursiveai/ripple-65b-preview			200	20	600	
 tencent/hy4	vt	lh	417	21	1251	
@@ -213,7 +214,7 @@ meta/muse-wonder	vt	lmh	4000	200	20000
 anthropic/claude-haiku-5.5	vt	lmh	500	50	2500	
 google/gemini-nano-banana-2.1	vt	h	1500	1500	7500	
 mistralai/mistral-large-4-0	vt	lmh	700	70	2100	
-reflection/beam-1.0-501b-a23b	t	lmh	125	15	400	
+reflection/beam-1.0-501b-a23b	t	lmh	260	40	1000	
 inclusionai/ling-3.1-flash	t		400	80	1200	
 openai/gpt-6.1-sol	vt	lmh	2000	100	10000	
 openai/gpt-6.1-sol-pro	vt	lmh	2000	100	10000	
@@ -246,7 +247,7 @@ sakana/fugu-ultra-v2	vt	h	5000	500	30000
 ~openai/gpt-luna-latest	vt	lmh	100	10	500	
 ~openai/gpt-sol-latest	vt	lmh	2000	100	10000	
 ~openai/gpt-terra-latest	vt	lmh	1000	50	5000	
-deepseek/deepseek-v4.1-flash	vt	lh	50	18	240	
+deepseek/deepseek-v4.1-flash	vt	lh	50	24	240	
 openai/gpt-6-astra	vt	lmh	10000	1000	50000	
 openai/gpt-6-astra-pro	vt	lmh	10000	1000	50000	
 google/gemini-3.8-flash	vt	lmh	750	75	3750	
@@ -262,7 +263,7 @@ z-ai/glm-5.3-flash:tee	vt	lh	80	12	500
 ibm-granite/granite-4.2-8b	t	lh	60	15	150	
 deepseek/deepseek-v4-flash-vision-exp	vt	lh	216	7	647	
 ~z-ai/glm-latest	vt	lh	1400	260	4400	
-~z-ai/glm-latest:tee	t	lh	1800	450	5750	
+~z-ai/glm-latest:tee	vt	lh	1400	260	4400	
 qwen/qwen3.8-27b	vt	lm	60	59	1960	
 qwen/qwen3.8-27b:tee	vt	lm	40	17	1250	
 z-ai/glm-5.3	t	lh	78	77	1554	
@@ -333,10 +334,10 @@ qwen/qwen3.6-flash	vt		188	19	1125
 ~moonshotai/kimi-latest	vt	lh	192	182	15900	
 ~openai/gpt-mini-latest	vt	lmh	750	75	4500	
 deepseek/deepseek-v4-flash	t	h	90	18	180	
-deepseek/deepseek-v4-pro	t	h	900	80	1700	
+deepseek/deepseek-v4-pro	t	h	1300	100	2600	
 openai/gpt-5.5	vt	lmh	5000	500	30000	
 openai/gpt-5.5-pro	vt	mh	30000	30000	180000	
-qwen/qwen3.6-27b	vt		450	100	3200	
+qwen/qwen3.6-27b	vt		320	320	3200	
 qwen/qwen3.6-27b:tee	vt		310	118	3040	
 openai/gpt-5.4-image-2	v	lmh	8000	2000	15000	
 openrouter/pareto-code	t					
@@ -353,7 +354,7 @@ z-ai/glm-5.1:tee	t		1950	312	6200
 google/gemma-4-26b-a4b-it	vt		46	23	221	
 google/gemma-4-26b-a4b-it:free	vt		0	0	0	
 google/gemma-4-26b-a4b-it:tee	vt		32	9	117	
-google/gemma-4-31b-it	vt		61	31	103	
+google/gemma-4-31b-it	vt		79	39	132	
 google/gemma-4-31b-it:free	vt		0	0	0	
 google/gemma-4-31b-it:tee	vt		95	57	290	
 qwen/qwen3.6-plus	vt		325	33	1950	
@@ -363,7 +364,7 @@ google/lyria-3-clip-preview	v		0	0	0
 google/lyria-3-pro-preview	v		0	0	0	
 minimax/minimax-m2.7	t		600	600	1800	
 openai/gpt-5.4-mini	vt	lmh	750	75	4500	
-openai/gpt-5.4-nano	vt	lmh	200	20	1250	
+openai/gpt-5.4-nano	vtd	lmh	200	20	1250	
 mistralai/mistral-small-2603	vt	h	150	15	600	
 nvidia/nemotron-3-super-120b-a12b	t	lm	75	75	400	
 rekaai/reka-edge	vt		100	100	100	
@@ -386,7 +387,7 @@ bytedance-seed/seed-2.0-mini	vt	lmh	200	200	800
 minimax/minimax-m2.5	t		300	60	1200	
 z-ai/glm-5	t		600	120	1920	
 anthropic/claude-opus-4.6	vt	lmh	5000	500	25000	
-openai/gpt-5.3-codex	vt	lmh	1750	175	14000	
+openai/gpt-5.3-codex	vtd	lmh	1750	175	14000	
 qwen/qwen3-coder-next	t		120	70	800	
 qwen/qwen3-coder-next:tee	t		110	50	800	
 openrouter/free	vt		0	0	0	
@@ -409,7 +410,7 @@ deepseek/deepseek-chat	t		258	258	1029
 deepseek/deepseek-v3.2	t		260	130	380	
 deepseek/deepseek-v3.2:tee	t		1420	299	4700	
 anthropic/claude-opus-4.5	vt		5000	500	25000	
-openai/gpt-5.1	vt	lmh	1250	125	10000	
+openai/gpt-5.1	vtd	lmh	1250	125	10000	
 openai/gpt-5.1-codex	vt	lmh	1250	130	10000	
 openai/gpt-5.1-codex-max	vt	lmh	1250	125	10000	
 openai/gpt-5.1-codex-mini	vt	lmh	250	30	2000	
@@ -439,8 +440,7 @@ openai/gpt-oss-120b	t	lmh	90	90	360
 openai/gpt-oss-120b:tee	t	lmh	120	42	500	
 openai/gpt-oss-20b	t	lmh	30	30	130	
 qwen/qwen3-coder-30b-a3b-instruct	t		70	70	280	
-mistralai/codestral-2508	td		300	30	900	
-qwen/qwen3-30b-a3b-instruct-2507	t		90	90	300	
+qwen/qwen3-30b-a3b-instruct-2507	t		100	50	320	
 qwen/qwen3-30b-a3b-instruct-2507:tee	t		100	50	320	
 qwen/qwen3-coder-flash	t		520	104	2600	
 z-ai/glm-4.5-air	t		200	30	1100	
@@ -471,7 +471,7 @@ mistralai/mistral-small-3.1-24b-instruct	vt		351	351	555
 cohere/command-a	t		2500	2500	10000	
 google/gemma-3-12b-it	vt		50	50	150	
 google/gemma-3-27b-it	vt		80	40	450	
-google/gemma-3-4b-it	v		50	50	100	
+google/gemma-3-4b-it	v		40	20	50	
 rekaai/reka-flash-3			100	100	200	
 thedrummer/skyfall-36b-v2			550	250	800	
 perplexity/sonar-deep-research			2000	2000	8000	
@@ -482,7 +482,6 @@ mistralai/mistral-small-24b-instruct-2501			50	50	80
 perplexity/sonar	v		1000	1000	1000	
 qwen/qwen2.5-vl-72b-instruct	v		800	400	1000	
 cohere/command-r7b-12-2024	t		38	38	150	
-microsoft/phi-4	d		70	70	140	
 meta-llama/llama-3.3-70b-instruct	t		590	295	790	
 amazon/nova-lite-v1	vt		60	60	240	
 amazon/nova-micro-v1	t		35	35	140	
@@ -497,7 +496,7 @@ cohere/command-r-plus-08-2024	t		2500	2500	10000
 sao10k/l3-lunaris-8b			40	40	50	
 openai/gpt-4o-2024-08-06	vt		2500	1250	10000	
 meta-llama/llama-3.1-70b-instruct	t		720	720	720	
-meta-llama/llama-3.1-8b-instruct	t		20	20	40	
+meta-llama/llama-3.1-8b-instruct	t		50	25	80	
 mistralai/mistral-nemo	t		29	29	30	
 mistralai/mistral-nemo:tee	t		30	15	30	
 openai/gpt-4o-mini	vt		150	75	600	
@@ -534,7 +533,7 @@ upstage/solar-mini-4.5	t	lmh	30	3	120
 recursive/flint-v1.1	t	lmh	0	0	0	
 subquadratic/subq-savant-1.4	vt	lh	50	5	250	
 amazon/ergo-1.0	t	lmh	1000	30	3000	
-scaledown/toolcall	t		0	0	0	
+scaledown/toolcall	t		50	50	0	
 stepfun/step-5	vt	lmh	1000	100	2700	
 vercel/auto	vt	lmh				
 zai/glm-5.4	vt	lh	1400	180	4400	
@@ -645,7 +644,7 @@ openai/gpt-6-astra	vt	lmh	10000	1000	50000
 openai/gpt-6-astra-fast	vt	lmh	20000	2000	100000	
 microsoft/mai-transcribe-2						
 alibaba/qwen3.8-max-0902	vt	lm	2000	250	6000	
-google/gemini-3.8-flash	vt	lmh	750	75	3750	
+google/gemini-3.8-flash	vt	lmh	1500	150	7500	
 meta/muse-spark-1.3	vt	lmh	1250	150	4250	
 anthropic/claude-fable-5.1	vt	lmh	10000	250	50000	
 alibaba/wan-v3.0-video-prime						
@@ -663,7 +662,7 @@ microsoft/mai-image-2.6
 zai/glm-5.3	t	lh	1400	140	4400	
 zai/glm-5.3-fast	t	lmh	2100	210	6600	
 deepseek/deepseek-v4-pro-0813	t	lh	1320	132	3960	
-google/gemini-3.7-flash	vtd	lmh	750	75	3750	
+google/gemini-3.7-flash	vtd	lmh	1500	150	7500	
 mixedbread/toast-1	t		300	36	720	
 alibaba/qwen3.8-2.4t-a95b	vt	lm	2000	250	6000	
 spacexai/grok-4.6	vt	lmh	2000	500	6000	
@@ -685,7 +684,7 @@ anthropic/claude-opus-5-fast	vt	lmh	10000	1000	50000
 inclusionai/ling-3.0-flash	t		21	5	63	
 microsoft/mai-voice-2-flash						
 google/gemini-3.5-flash-lite	vt	lmh	300	30	2500	
-google/gemini-3.6-flash	vt	lmh	750	75	3750	
+google/gemini-3.6-flash	vt	lmh	1500	150	7500	
 alibaba/qwen3.8-max	vt	lm	2000	250	6000	
 moonshotai/kimi-k3	vt	lh	3000	300	15000	
 moonshotai/kimi-k3-fast	vt	lmh	6000	600	22500	
@@ -775,7 +774,6 @@ openai/gpt-5.4	vt	lmh	2500	250	15000
 openai/gpt-5.4-fast	vt	lmh	5000	500	30000	
 openai/gpt-5.4-pro	vt	mh	30000	30000	180000	
 klingai/kling-v3.0-motion-control						
-fish-audio/transcribe-1	d					
 perplexity/pplx-embed-v1-0.6b						
 perplexity/pplx-embed-v1-4b						
 alibaba/qwen3.5-flash	vt	lmh	100	10	400	
@@ -843,7 +841,6 @@ openai/gpt-oss-safeguard-120b	t	lmh	150	150	600
 openai/gpt-oss-safeguard-20b	t	lmh	70	70	200	
 nvidia/nemotron-nano-12b-v2-vl	vt	lmh	200	200	600	
 bytedance/seedance-v1.0-pro-fast						
-fish-audio/s1	d					
 anthropic/claude-haiku-4.5	vt		1000	100	5000	
 interfaze/interfaze-beta	vt	lmh	1500	1500	3500	
 openai/gpt-realtime-mini	t		600	60	2400	
@@ -923,7 +920,6 @@ mistral/mistral-nemo	t		29	29	30
 openai/gpt-4o-mini	vt		150	75	600	
 openai/gpt-4o-mini-fast	vt		250	125	1000	
 voyage/voyage-finance-2						
-mistral/codestral	td		300	30	900	
 google/text-multilingual-embedding-002						
 openai/gpt-4o	vt		2500	1250	10000	
 openai/gpt-4o-fast	vt		4250	2125	17000	
@@ -947,8 +943,8 @@ deepseek-v4-pro	t	lh	1320	44	3960
 kimi-k3.2-flash	vt	lh	300	6	1200	
 subq-savant-1.4	vt	lh	100	10	500	responses https://opencode.ai/inference/go/openai/v1
 subq-savant-1.5	vt	lh	100	10	500	responses https://opencode.ai/inference/go/openai/v1
-glm-5.3-fast	t	lh	2800	520	8800	
-kimi-k3.1-pro-fast	vt	lh	4000	400	20000	
+glm-5.3-fast	td	lh	2800	520	8800	
+kimi-k3.1-pro-fast	vtd	lh	4000	400	20000	
 muse-ember-1.1	vt	lmh	70	2	350	responses https://opencode.ai/inference/go/openai/v1
 deepseek-v4.1-flash-fast	vt	lh	300	6	1200	
 deepseek-v4.1-flash	vt	lh	150	3	600	
@@ -1006,8 +1002,8 @@ subq-savant-1.4	vt	lh	100	10	500	responses https://opencode.ai/inference/openai/
 subq-savant-1.5	vt	lh	100	10	500	responses https://opencode.ai/inference/openai/v1
 claude-opus-5-6	vt	lmh	4000	200	20000	anthropic https://opencode.ai/inference/anthropic/v1
 claude-sonnet-5-6	vt	lmh	2000	100	10000	anthropic https://opencode.ai/inference/anthropic/v1
-glm-5.3-fast	t	lh	2800	520	8800	
-kimi-k3.1-pro-fast	vt	lh	4000	400	20000	
+glm-5.3-fast	td	lh	2800	520	8800	
+kimi-k3.1-pro-fast	vtd	lh	4000	400	20000	
 gemini-helium	vt	lmh	1500	75	7500	gemini https://opencode.ai/inference/google/v1beta
 muse-ember-1.1	vt	lmh	70	2	350	responses https://opencode.ai/inference/openai/v1
 deepseek-v4.1-flash-fast	vt	lh	600	12	2400	
@@ -1631,7 +1627,7 @@ google/gemma-4-26b-a4b-it	vt		159	106	635
 google/gemma-4-31b-it	vt		1048	265	1577	
 z-ai/glm-5v-turbo	vt		1200	240	4000	
 openai/gpt-5.4-mini	vt	lmh	1587	159	9522	
-openai/gpt-5.4-nano	vt	lmh	212	22	1323	
+openai/gpt-5.4-nano	vt	lmh	200	20	1250	
 mistralai/mistral-small-2603	vt	h	199	16	794	
 z-ai/glm-5-turbo	t		1200	240	4000	
 rekaai/reka-edge	vt		106	106	106	
@@ -1805,7 +1801,7 @@ glm-5.1	t		1100	220	3851
 qwen3.6-plus	vt		276	28	1651	
 qwen3.5-omni-flash	vt		330	330	1991	
 qwen3.5-omni-plus	vt		1048	1048	5988	
-MiniMax/MiniMax-M2.7	t		316	64	1261	
+MiniMax/MiniMax-M2.7	td		316	64	1261	
 qwen3.5-122b-a10b	vtd		300	300	2396	
 qwen3.5-27b	vtd		270	270	2156	
 qwen3.5-35b-a3b	vtd		240	240	1917	
@@ -1815,7 +1811,7 @@ qwen3.5-397b-a17b	vtd		430	430	2580
 MiniMax-M2.5	td		300	300	1200	
 glm-5	td		860	860	3154	
 kimi-k2.5	vtd		574	115	3011	
-MiniMax/MiniMax-M2.1	t		315	32	1259	
+MiniMax/MiniMax-M2.1	td		315	32	1259	
 siliconflow/deepseek-v3.2	t		299	299	448	
 qwen3-vl-plus	vtd		430	86	4301	
 siliconflow/deepseek-v3.1-terminus	t		597	597	1791	
@@ -1957,8 +1953,18 @@ openai/o3-mini	t	lmh
 cohere/command-r-plus-08-2024	t					
 perplexity/sonar-reasoning-pro	v					
 @apiko	APIKO	https://api.apiko.app/v1	APIKO_API_KEY	https://apiko.app/docs/introduction		
+claude-opus-5-6	vt	lmh	1600	80	8000	
+claude-sonnet-5-6	vt	lmh	860	43	4300	
+gemini-4-helium	vt	lmh	980	49	4900	
+deepseek-v4.1-flash-1214	vt	lh	135	3	540	
+gpt-6.3-astra	vt	lmh	800	40	4000	
+gemini-4-neon	vt	lmh	2230	112	11150	
+gpt-6.2-sol	vt	lmh	113	6	563	
+claude-fable-5-2	vt	lmh	3200	80	16000	
+claude-haiku-5-5	vt	lmh	111	11	552	
 claude-sonnet-5-5	vt	lmh	855	86	4272	
 claude-opus-5-5	vt	lmh	900	45	4500	
+grok-4.7	vt	lmh	400	100	1200	
 deepseek-v4-pro	t	lh	405	14	1215	
 @arcee	Arcee	https://api.arcee.ai/api/v1	ARCEE_API_KEY	https://docs.arcee.ai		<svg viewBox="0 0 24 24"><path fill="#cdd2dc" fill-rule="evenodd" d="M13.236 2.377 2.751 20.493H0L11.863 0l1.373 2.377Zm3.554 6.156-9.606 11.96H4.13L15.511 6.32l1.279 2.212Zm6.908 11.96H14.05l8.406-2.151 1.242 2.15Zm-3.42-5.922-7.843 5.92H8.482l10.597-7.997 1.2 2.077Z"/></svg>
 moonshotai/kimi-k3.1-pro	t	lh	2000	200	10000	
@@ -2173,7 +2179,7 @@ deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE	vt	lh	650	7	3350
 Qwen/Qwen4-35B-A3B-TEE	vt	lh	60	3	370	
 Amazon-FMR/Ergo-TEE	t		1600	55	5050	
 zai-org/GLM-5.4	vt	lh	1307	261	4107	
-zai-org/GLM-5.4-TEE			1400	260	4400	
+zai-org/GLM-5.4-TEE	vt	lh	1400	260	4400	
 thinkingmachines/Inkling-2-Mini-TEE	vt	lmh	60	29	240	
 Qwen/Qwen4-Max	vt		1500	75	4500	
 moonshotai/Kimi-K3.1-Pro-TEE	vt	lh	2700	270	13500	
@@ -2330,10 +2336,13 @@ stepfun/Step-3.5-Flash	t	lh	90	20	300
 moonshotai/Kimi-K2.5	vt		600	100	3000	
 claude-haiku-4-5-20251001	vt		1000	100	5000	anthropic https://api.commandcode.ai/provider/v1
 @coralbricks	CoralBricks	https://inference.coralbricks.ai/v1	CORAL_API_KEY	https://www.coralbricks.ai/docs		
-amazon-ergo-1.0-value	t	h	600	18	1800	
+qwen4-35b-a3b	vt	lh	54	3	324	
+qwen4-35b-a3b-value	vt	lh	30	2	180	
 deepseek-v4.1-flash	vt	lh	190	8	600	
-deepseek-v4.1-flash-fast	vt	lh	450	9	1800	
-deepseek-v4.1-flash-value	vt	lh	5	3	570	
+deepseek-v4.1-flash-abliterated	vt	lh	290	29	990	
+deepseek-v4.1-flash-abliterated-value	vt	lh	94	3	375	
+deepseek-v4.1-flash-fast	vt	lh	325	7	1300	
+deepseek-v4.1-flash-value	vt	lh	5	3	220	
 @wandb	CoreWeave	https://api.inference.wandb.ai/v1	WANDB_API_KEY	https://wandb.ai/authorize		<svg viewBox="15 -7 160 160"><path fill="#cdd2dc" fill-rule="evenodd" d="M80.37 94.96H59.71c-1.26 0-2.52-.79-3.28-2.1l-9.57-17.83c-.5-1.31-.5-2.62 0-3.67l9.57-17.83c.76-1.31 2.02-2.1 3.28-2.1h11.84c1.26 0 2.52-.79 3.28-2.1l8.57-16c.76-1.31-.25-2.88-1.51-2.88H50.14c-2.77 0-5.04 1.57-6.55 3.93l-18.9 35.14a8.113 8.113 0 0 0 0 7.6L43.59 112a7.47 7.47 0 0 0 6.55 3.93h40.57c1.51 0 2.27-1.57 1.51-2.88L83.4 96.79c-.25-1.31-1.51-1.84-3.02-1.84ZM136.31 45.92l-8.06-14.16c-.76-1.31-2.52-1.31-3.28 0L90.95 94.69c-.5 1.31-.5 2.62 0 3.67l8.82 16.52c.76 1.31 2.52 1.31 3.28 0l33.26-61.36a8.113 8.113 0 0 0 0-7.6ZM95.24 74.77l10.08-18.62c.5-1.05.5-2.62 0-3.93L93.73 31.5c-.76-1.31-2.52-1.31-3.28 0l-9.83 18.09c-.5 1.05-.5 2.62 0 3.67L91.96 74.5c.76 1.57 2.77 1.57 3.28.26ZM166.04 45.92l-8.06-14.16c-.76-1.31-2.52-1.31-3.28 0l-34.02 62.93c-.5 1.31-.5 2.62 0 3.67l9.07 16.52c.76 1.31 2.52 1.31 3.28 0l33.26-61.36c1.26-2.36 1.26-5.24-.25-7.6Z"/></svg>
 deepseek-ai/DeepSeek-V4.1-Flash-1214	vt	lh	150	3	600	
 Qwen/Qwen4-35B-A3B	vt		60	3	360	
@@ -2362,23 +2371,24 @@ meta-llama/Llama-3.3-70B-Instruct	t		710	710	710
 meta-llama/Llama-3.1-8B-Instruct	t		220	220	220	
 @cortecs	Cortecs	https://api.cortecs.ai/v1	CORTECS_API_KEY	https://api.cortecs.ai/v1/models		
 hy4.1-flash	vt	h	321	64	642	
-deepseek-v4.1-flash-1214	vt	lmh	103	3	512	
+deepseek-v4.1-flash-1214	vt	lmh	103	3	515	
 gpt-6.3-astra	vt	lmh	8936	446	44676	
-orion-plus-27.1	vt	lm	56	3	334	
-qwen4-35b-a3b	vt	lh	56	3	334	
-ergo	t	lmh	1024	31	3072	
-glm-5.4	vt	lh	1229	267	4301	
+orion-plus-27.1	vt	lm	56	3	336	
+qwen4-35b-a3b	vt	lh	56	3	336	
+ergo	t	lmh	1031	31	3091	
+bienenelfe-1.1	t	lmh	161	80	589	
+glm-5.4	vt	lh	1236	268	4328	
 gemini-4-neon	vt	lmh	3279	164	16393	
 gpt-6.2-astra	vt	lmh	9536	477	47680	
 gpt-6.2-sol	vt	lmh	2385	119	11922	
 hy4-flash	vt	h	321	64	642	
 gemini-4-hydrogen	vt	lmh	1622	81	8107	
 gemini-4-carbon	vt	lmh	4420	221	22098	
-inkling-2-small	vt	lmh	307	61	1024	
+inkling-2-small	vt	lmh	309	62	1031	
 gpt-6.1-terra	vt	lmh	1192	60	5961	
-kimi-k3.1-pro	vt		2048	204	10241	
-minimax-m3.1-flash	vt	lmh	153	15	614	
-deepseek-v4.1-flash-1017	vt	lmh	204	3	460	
+kimi-k3.1-pro	vt		2061	207	10303	
+minimax-m3.1-flash	vt	lmh	154	15	619	
+deepseek-v4.1-flash-1017	vt	lmh	207	3	463	
 nemotron-3.5-super-vl	vt	h	161	21	535	
 gemini-4-argon	vt	lmh	4420	221	22098	
 claude-haiku-5.5	vt	lmh	109	11	547	
@@ -2389,33 +2399,33 @@ claude-sonnet-5.5	vt	lmh	2186	109	10927
 claude-opus-5.5	vt	lmh	4370	218	21853	
 gpt-6-luna	vt	lmh	119	12	596	
 gpt-6-sol	vt	lmh	2385	239	11922	
-orion-pro	vt	lmh	148	36	1536	
-deepseek-v4.1-flash	vt	lmh	307	77	1229	
+orion-pro	vt	lmh	149	37	1546	
+deepseek-v4.1-flash	vt	lmh	309	77	1236	
 gpt-6-astra	vt	lmh	11922	1192	59613	
 gemini-3.8-flash	vt	lmh	793	79	3964	
-glm-5.3-flash	vt	lh	103	18	359	
-glm-5.3	t	lh	512	153	2048	
+glm-5.3-flash	vt	lh	103	18	361	
+glm-5.3	t	lh	515	154	2061	
 qwen3.8-27b	vt	lm	161	80	696	
 gemini-3.7-flash	vt	lmh	720	72	3603	
-nemotron-3.5-lightning-30b-a3b	t	h	61	31	246	
-deepseek-v4-flash-0731	t	lmh	256	64	307	
+nemotron-3.5-lightning-30b-a3b	t	h	62	31	247	
+deepseek-v4-flash-0731	t	lmh	258	64	309	
 claude-opus-5	vt	lmh	5464	547	27323	
 gemini-3.5-flash-lite	vt	lmh	317	32	2642	
 gemini-3.6-flash	vt	lmh	720	72	3603	
-kimi-k3	vt	lh	3072	307	15360	
+kimi-k3	vt	lh	3091	309	15454	
 gpt-5.6-luna	vt	lmh	218	30	1310	
 gpt-5.6-sol	vt	lmh	4370	437	21853	
 gpt-5.6-terra	vt	lmh	2186	218	13106	
 claude-sonnet-5	vt	lmh	2186	218	10927	
-kimi-k2.7-code	vt		645	153	3584	
-minimax-m3	vt		307	61	1229	
+kimi-k2.7-code	vt		649	154	3606	
+minimax-m3	vt		309	62	1236	
 claude-opus4-8	vt	lmh	5464	547	27323	
 gemini-3.5-flash	vt	lmh	1584	158	9512	
 gemini-3.1-flash-lite	vt	lmh	261	24	1567	
 mistral-medium-3.5	vt		1472	148	7536	
-deepseek-v4-pro	t	lmh	1740	153	3482	
+deepseek-v4-pro	t	lmh	1751	154	3503	
 qwen3.6-27b	vt		428	428	2890	
-kimi-k2.6	vt		583	143	3492	
+kimi-k2.6	vt		588	145	3513	
 qwen3.6-35b-a3b	vt		182	27	1231	
 claude-opus4-7	vt	lmh	5464	547	27323	
 gemma-4-26b-a4b-it	vt		96	96	375	
@@ -2453,7 +2463,7 @@ gpt-oss-120b	t	lmh	86	10	428
 gpt-oss-20b	t	lmh	43	43	161	
 qwen3-coder-30b-a3b-instruct	t		172	14	670	
 codestral-2508	t		353	35	1060	
-qwen3-30b-a3b-instruct-2507	t		103	103	307	
+qwen3-30b-a3b-instruct-2507	t		103	103	309	
 qwen3-235b-a22b-instruct-2507	t		803	18	2408	
 voxtral-small-2507	t		118	12	353	
 deepseek-tng-r1t2-chimera	t		1070	214	3211	
@@ -2506,7 +2516,7 @@ x-ai/grok-4.7	vt	lmh	4000	1000	12000
 qwen/qwen3.8-omni-flash	vt	lm	130	16	430	
 deepseek/deepseek-v4.1-flash	vt	lmh	300	6	1200	
 openai/gpt-6-astra	vt	lmh	10000	1000	50000	
-gemini/gemini-3.8-flash	vt	lmh	750	75	3750	
+gemini/gemini-3.8-flash	vt	lmh	1500	150	7500	
 anthropic/claude-fable-5-1	vt	lmh	10000	250	50000	
 qwen/qwen3.8-flash	vt	lm	130	16	430	
 z-ai/glm-5.3-flash	vt	lh	150	30	500	
@@ -2561,6 +2571,7 @@ tencent/Hy4.1-flash	vt	h	56	3	225
 meta-models/Muse-Glimmer-1.5-30B	vt	lmh	300	40	1200	
 deepseek-ai/DeepSeek-V4.1-Flash-1214	vt	lh	98	3	294	
 Qwen/Qwen4-35B-A3B	vt	lh	48	3	288	
+salesforce-sovereign-intelligence/SOV-Omni-1-Mini	t		200	200	400	
 zai-org/GLM-5.4	vt	lh	1190	221	3740	
 thinkingmachines/Inkling-2-Mini	vt	lmh	75	15	300	
 inclusionAI/LingSante-3.1-air-VL	vt		120	24	360	
@@ -2632,7 +2643,7 @@ google/gemma-3-27b-it	vt		80	80	160
 google/gemma-3-4b-it	vt		50	50	100	
 mistralai/Mistral-Small-24B-Instruct-2501			50	50	80	
 deepseek-ai/DeepSeek-V3	t		320	320	890	
-microsoft/phi-4			70	70	140	
+microsoft/phi-4	d		70	70	140	
 meta-llama/Llama-3.3-70B-Instruct-Turbo	t		100	100	320	
 Qwen/Qwen2.5-72B-Instruct	t		360	360	400	
 meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo	t		20	20	40	
@@ -2779,7 +2790,7 @@ deepseek-v4-flash	t	lh	76	14	153
 deepseek-v4-pro	t	lh	660	22	1980	
 gpt-5.5	vt	lmh	5000	500	30000	
 gpt-5.5-pro	vt	mh	30000	30000	180000	
-qwen3.6-27b	vt		120	120	1080	
+qwen3.6-27b	vt	lmh	120	120	1080	
 kimi-k2.6	vt	lmh	800	160	3400	
 grok-4-3	vt	lmh	2500	400	5000	
 qwen3.6-35b-a3b	vt	lmh	100	45	880	
@@ -3004,7 +3015,6 @@ claude-sonnet-5-6	vt	lmh	2000	100	10000
 gemini-helium	vt	lmh	1500	75	7500	
 mistral-5-flash	vt	lh	84	10	240	
 mistral-5-nano	vt	lh	42	5	120	
-minimax-m4-highspeed	t	lmh	1600	100	6200	
 ~deepseek-flash-latest	vt	lh	98	3	294	
 gpt-6-luna-healthcare	vt	lmh	100	10	500	
 gpt-6.1-terra-healthcare	vt	lmh	1000	50	5000	
@@ -3019,8 +3029,8 @@ gpt-6-astra-healthcare	vt	lmh	10000	1000	50000
 gpt-6.1-sol-healthcare	vt	lmh	2000	100	10000	
 gpt-6.2-astra-healthcare	vt	lmh	8000	400	40000	
 gpt-6.2-sol-healthcare	vt	lmh	2000	100	10000	
-glm-5.4	vt	lh	1190	221	3740	
-~glm-latest	vt	lh	1190	221	3740	
+glm-5.4	vt	lh	700	150	2200	
+~glm-latest	vt	lh	700	150	2200	
 inkling-2-mini	vt	lmh	75	12	300	
 gemini-4-neon	vt	lmh	3000	150	15000	
 ~gemini-neon-latest	vt	lmh	3000	150	15000	
@@ -3041,20 +3051,19 @@ hy4	vt	lh	834	42	2501
 glm-5.3-flashx-legal	vt	lh	370	75	1250	
 gpt-6.1-terra	vt	lmh	1000	50	5000	
 ~gpt-terra-latest	vt	lmh	1000	50	5000	
-kimi-k3.1-pro	vt	lh	1837	184	9611	
-kimi-k3.1-pro-highspeed	vt	lh	4000	200	20000	
-~kimi-pro-latest	vt	lh	1837	184	9611	
+kimi-k3.1-pro	vt	lh	1000	100	5000	
+~kimi-pro-latest	vt	lh	1000	100	5000	
 minimax-m3.1-flash	vt	lmh	135	15	540	
 deepseek-v4.1-flash-1017	vt	lh	45	3	270	
 muse-spark-open	vt	lmh	1250	150	4250	
-phonellm-mini-alpha-2	t		2	2	2	
+phonellm-mini-alpha-2	t		60	60	240	
 gemini-4-argon	vt	lmh	4000	200	20000	
 muse-wonder-1.0	vt	lmh	4000	200	20000	
 claude-haiku-5.5	vt	lmh	500	50	2500	
 ~claude-haiku-latest	vt	lmh	500	50	2500	
 gemini-nano-banana-2.1	vt	mh	1500	1500	7500	
 beam	t	lmh	250	50	1000	
-mistral-large-4	vt	lmh	680	70	2090	
+mistral-large-4	vt	lmh	700	70	2100	
 mistral-large-latest	vt	lmh	700	70	2100	
 gpt-6.1-sol	vt	lmh	2000	100	10000	
 claude-sonnet-5.5	vt	lmh	2000	100	10000	
@@ -3063,50 +3072,46 @@ ember-1	vt	lh	3000	300	15000
 gpt-6-luna	vt	lmh	100	10	500	
 gpt-6-sol	vt	lmh	2000	200	10000	
 ~gpt-luna-latest	vt	lmh	100	10	500	
-grok-4.7	vt	lmh	4001	1000	12001	
-~grok-latest	vt	lmh	4001	1000	12001	
-glm-5.3-flashx	vt	lh	370	75	1250	
+grok-4.7	vt	lmh	4000	1000	12000	
+~grok-latest	vt	lmh	4000	1000	12000	
 qwen3.8-omni-flash	vt	lm	150	150	470	
 step-5-preview	vt	lmh	1000	50	2700	
 deepseek-v4.1-flash	vt	lh	140	5	420	
 ~deepseek-v4-flash-latest	vt	lh	140	5	420	
 gpt-6-astra	vt	lmh	10000	1000	50000	
-gemini-3.8-flash	vt	lmh	750	75	3750	
+gemini-3.8-flash	vt	lmh	1500	150	7500	
 muse-spark-1.3	vt	lmh	1250	150	4250	
 qwen3.8-max-0902	vt	lm	2000	250	6000	
 claude-fable-5.1	vt	lmh	10000	250	50000	
-hy4-preview	t	lh	834	42	2501	
 glm-5.3-flash	vt	lh	25	25	70	
 qwen3.8-flash	vt	lm	113	14	382	
 ~glm-flash-latest	vt	lh	25	25	70	
-deepseek-v4-flash-vision-exp	vt	lh	150	3	600	
+deepseek-v4-flash-vision-exp	vt	lh	216	7	647	
 glm-5.3	t	lh	200	18	640	
 qwen3.8-27b	vt	lm	90	18	440	
 deepseek-v4-pro-0813	t	lh	636	64	1908	
-gemini-3.7-flash	vt	lmh	750	75	3750	
+gemini-3.7-flash	vt	lmh	1500	150	7500	
 ~deepseek-pro-latest	t	lh	636	64	1908	
-grok-4.6	vt	lmh	2000	200	6000	
+grok-4.6	vt	lmh	2000	500	6000	
 qwen3.8-2.4t-a95b	t	lm	2000	250	6000	
 muse-glimmer-30b	vt	lmh	300	40	1200	
 muse-spark-1.2	vt	lmh	1250	150	4250	
 qwen3.8-max	vt	lm	1650	206	4951	
 deepseek-v4-flash-0731	t	lh	60	15	180	
-gemini-robotics-er-2-preview	vt	lmh	1000	100	5000	
+gemini-robotics-er-2-preview	vt	lmh	2000	200	10000	
 claude-opus-5	vt	lmh	5000	500	25000	
 gemini-3.5-flash-lite	vt	lmh	300	30	2500	
-gemini-3.6-flash	vt	lmh	750	75	3750	
-kimi-k3	vt	lh	2303	256	11515	
+gemini-3.6-flash	vt	lmh	1500	150	7500	
+kimi-k3	vt	lh	2287	255	11432	
 ~kimi-latest	vt	lh	4400	220	22000	
 gpt-5.6-luna	vt	lmh	200	20	1200	
 gpt-5.6-sol	vt	lmh	4000	400	20000	
 gpt-5.6-terra	vt	lmh	2000	200	12000	
 grok-4.5	vt	lmh	4000	600	12000	
-hy3	t	lh	132	33	528	
 claude-sonnet-5	vt	lmh	2000	200	10000	
 gemini-3.1-flash-lite-image	v	h	250	250	1500	
 glm-5.2	t	h	563	105	1800	
 kimi-k2.7-code	vt		950	190	4000	
-kimi-k2.7-code-highspeed	vt		1900	380	8000	
 claude-fable-5	vt	lmh	10000	1000	50000	
 nemotron-3-ultra-550b-a55b	t	mh	500	100	2200	
 minimax-m3	vt		280	56	1100	
@@ -3122,10 +3127,8 @@ mistral-medium-latest	vt	h	1500	150	7500
 deepseek-v4-flash	t	lh	90	18	180	
 deepseek-v4-pro	t	lh	660	22	1980	
 gpt-5.5	vt	lmh	5000	500	30000	
-gpt-5.5-pro	vt	mh	30000	3000	180000	
-deep-research-max-preview-04-2026	v		2000	2000	12000	
-deep-research-preview-04-2026	v		2000	2000	12000	
-kimi-k2.6	vt		640	640	3199	
+gpt-5.5-pro	vt	mh	30000	30000	180000	
+kimi-k2.6	vt		636	636	3176	
 grok-4.3	vt	lmh	2500	400	5000	
 claude-opus-4.7	vt	lmh	5000	500	25000	
 muse-spark-1.1	vt	lmh	1250	150	4250	
@@ -3155,9 +3158,9 @@ glm-5	t		1000	200	3200
 minimax-m2.5	vt		300	30	1200	
 claude-opus-4.6	vt	lmh	5000	500	25000	
 gpt-5.3-codex	vt	lmh	1750	175	14000	
-qwen3-coder-next	t		160	160	853	
+qwen3-coder-next	t		159	159	847	
 kimi-k2.5	vt		500	125	2800	
-glm-4.7-flash	t		61	61	400	
+glm-4.7-flash	t		60	60	400	
 minimax-m2.1	t		300	30	1200	
 glm-4.7	t		400	80	1750	
 gemini-3-flash-preview	vt	lmh	500	50	3000	
@@ -3165,7 +3168,6 @@ gpt-5.2	vt	lmh	1750	175	14000
 gpt-5.2-codex	vt	lmh	1750	175	14000	
 gpt-5.2-pro	vt	mh	21000	21000	168000	
 glm-4.6v	vt		300	50	900	
-devstral-medium-latest	t		400	400	2000	
 ministral-14b	v		150	150	150	
 ministral-14b-2512	vt		200	20	200	
 ministral-3b-2512	vt		100	10	100	
@@ -3188,7 +3190,6 @@ gemini-2.5-flash-image	v		300	30	2500
 glm-4.6	t		500	100	2000	
 gemma-sea-lion-v4-27b-it			351	351	555	
 qwen3-vl-235b-a22b-instruct	vt		200	110	880	
-grok-4-fast-non-reasoning	t		400	400	1000	
 qwen3-next-80b-a3b-instruct	t		90	90	1100	
 command-a-translate-08-2025	t		0	0	0	
 gpt-5	vt	lmh	1250	125	10000	
@@ -3228,7 +3229,6 @@ sonar-pro	v		250	63	2500
 deepseek-r1			1350	1350	5400	
 deepseek-v3	t		320	320	890	
 command-r7b-12-2024	t		38	38	150	
-phi-4			70	70	140	
 llama-3.3-70b-instruct	t		220	33	500	
 nova-lite	vt		69	18	276	
 nova-micro	t		40	10	160	
@@ -3240,19 +3240,15 @@ qwen2.5-72b-instruct	t		360	360	400
 command-r-08-2024	t		150	150	600	
 command-r-plus-08-2024	t		2500	2500	10000	
 gpt-4o-2024-08-06	vt		2500	1250	10000	
-mistral-large-2407	t		2000	200	6000	
 llama-3.1-70b-instruct	t		720	720	720	
 llama-3.1-8b-instruct	t		220	220	220	
 llama-guard-3-8b			484	484	30	
 gpt-4o-mini	vt		150	75	600	
-mistral-nemo	t		300	300	300	
 codestral-latest	t		300	30	900	
 gpt-4o	vt		2500	1250	10000	
 qwen-max	t		1600	320	6400	
 sonar-reasoning-pro	v	lmh	250	63	2500	
 mixtral-8x7b-instruct-v0.1			490	490	760	
-gpt-4	t		30000	30000	60000	
-gpt-3.5-turbo	t		500	500	1500	
 @empiriolabs	EmpirioLabs AI	https://api.empiriolabs.ai/v1	EMPIRIOLABS_API_KEY	https://docs.empiriolabs.ai		<svg viewBox="0 0 24 24"><path fill="#cdd2dc" fill-rule="evenodd" d="M11.61 0.0L1.65 6.26L1.65 17.79L12.05 24.0L21.56 18.18L19.74 16.8L12.37 21.39L12.32 15.25L10.52 16.21L10.5 20.77L4.63 17.17L22.35 6.36ZM3.57 7.42L10.23 11.53L3.6 15.57ZM11.68 2.51L18.31 6.63L12.1 10.37L5.47 6.51Z"/></svg>
 muse-glimmer-1-5-30b	vt	lmh	150	12	600	
 stepaudio-3-chat	t		1500	300	3500	
@@ -3296,7 +3292,6 @@ glm-5-2	t	lmh	1400	260	4400
 fugu-ultra-v1-0	vt	h	5000	500	30000	
 fugu-ultra-v1-1	vt	h	5000	500	30000	
 kimi-k2-7-code	vt		950	190	4000	
-kimi-k2-7-code-highspeed	vtd		1900	440	8000	
 qwen3-7-plus	vt	lmh	400	90	1600	
 minimax-m3	vt		225	45	900	
 step-3-7-flash	vt	lmh	200	40	1150	
@@ -3471,6 +3466,11 @@ leonardo-ai/lucid-realism
 openai/gpt-4.1	vt		2000	500	8000	
 @fireworks-ai	Fireworks AI	https://api.fireworks.ai/inference/v1	FIREWORKS_API_KEY	https://app.fireworks.ai/settings/users/api-keys		<svg viewBox="0 0 24 24"><path fill="#cdd2dc" d="M14.45 5.74999L11.9991 11.6956L9.54562 5.74999H7.97237L10.6604 12.2495C10.7678 12.5138 10.9515 12.7402 11.1882 12.8996C11.4248 13.059 11.7036 13.1442 11.9889 13.1444C12.2742 13.1446 12.5531 13.0597 12.79 12.9006C13.0268 12.7415 13.2109 12.5154 13.3186 12.2512L16.0232 5.74999H14.45ZM15.4965 14.808L19.98 10.2195L19.3684 8.75911L14.4719 13.7807C14.272 13.9856 14.1369 14.2448 14.0835 14.5261C14.0301 14.8073 14.0608 15.098 14.1718 15.3619C14.2807 15.624 14.4648 15.848 14.7008 16.0056C14.9369 16.1632 15.2144 16.2473 15.4983 16.2474L15.5 16.25L22.5 16.2325L21.8884 14.7721L15.4983 14.808H15.4965ZM4.02 10.216L4.63162 8.75561L9.52813 13.7772C9.93763 14.1964 10.0557 14.8176 9.82825 15.3584C9.71925 15.6204 9.53511 15.8443 9.29905 16.0019C9.06299 16.1595 8.78557 16.2437 8.50175 16.2439L1.50175 16.2281L1.5 16.2299L2.11163 14.7695L8.50175 14.8062L4.02 10.216Z"/></svg>
 accounts/fireworks/models/hy4p1-flash	vt	h	70	3	281	
+accounts/fireworks/models/kimi-k3p2-flash	vt	lh	300	6	1200	
+accounts/fireworks/routers/kimi-k3p2-flash-flex	vt	lh	150	0	600	
+accounts/fireworks/routers/kimi-k3p2-flash-spot	vt	lh	150	3	600	
+accounts/fireworks/routers/kimi-k3p2-flash-us	vt	lh	375	8	1500	chat https://us.api.fireworks.ai/inference/v1
+accounts/fireworks/models/ultramarine-1p5-flash	vt	lmh	300	30	1000	
 accounts/fireworks/models/deepseek-v4p1-flash-1214	vt	lh	150	3	600	
 accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex	vt	lh	75	0	600	
 accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex-spot	vt	lh	38	0	300	
@@ -3491,6 +3491,7 @@ accounts/fireworks/models/ultramarine-1-flash	vt	lh	150	30	500
 accounts/fireworks/models/ultramarine-1-flash-us	vt	lh	150	30	500	
 accounts/fireworks/models/inkling-2-small	vt	lmh	300	30	1000	
 accounts/fireworks/models/kimi-k3p1-pro	vt	lmh	2000	200	10000	
+accounts/fireworks/routers/kimi-k3p1-pro-flex	vt	lmh	1000	100	5000	
 accounts/fireworks/routers/kimi-k3p1-pro-spot	vt	lmh	1000	100	5000	
 accounts/fireworks/routers/kimi-k3p1-pro-ultrafast	vt	lmh	5000	500	25000	
 accounts/fireworks/routers/kimi-k3p1-pro-us	vt	lmh	2500	250	12500	chat https://us.api.fireworks.ai/inference/v1
@@ -3507,6 +3508,7 @@ accounts/fireworks/routers/deepseek-v4p1-flash-1017-ultrafast	vt	lh	1200	24	4800
 accounts/fireworks/routers/deepseek-v4p1-flash-1017-us	vt	lh	450	9	1800	chat https://us.api.fireworks.ai/inference/v1
 accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot	vt	lh	225	5	900	chat https://us.api.fireworks.ai/inference/v1
 accounts/fireworks/models/muse-spark-open	vt	lmh	1250	150	4250	
+accounts/fireworks/models/nemotron-3p5-super-vl	vt		200	40	500	
 accounts/fireworks/routers/muse-spark-open-spot	vt	lmh	625	75	2125	
 accounts/fireworks/routers/muse-spark-open-ultrafast	vt	lmh	3125	375	10625	
 accounts/fireworks/models/ember-1	vt	lmh	3000	300	15000	
@@ -3853,12 +3855,12 @@ anthropic/claude-opus-4.1	vt		22939	2294	114693
 tencent/Hy4.1-flash	vt	h	55	2	165	
 PrimeIntellect/INTELLECT-4	t	lh	100	10	400	
 meta-models/Muse-Glimmer-1.5-30B	vt	lmh	260	35	1080	
-mistralai/NemoChonk-Flash-422B-A24B-Preview	vt	lh	105	13	300	
-mistralai/NemoChonk-Nano-95B-A7B-Preview	vt	lh	53	7	150	
-deepseek-ai/DeepSeek-V4.1-Flash-1214	vt	lh	30	18	150	
-Qwen/Qwen4-35B-A3B	vt	lh	30	3	180	
+mistralai/NemoChonk-Flash-422B-A24B-Preview	vt	lh	210	25	600	
+mistralai/NemoChonk-Nano-95B-A7B-Preview	vt	lh	105	13	300	
+deepseek-ai/DeepSeek-V4.1-Flash-1214	vt	lh	70	10	120	
+Qwen/Qwen4-35B-A3B	vt	lh	60	2	100	
 Amazon-FMR/Ergo	t	lmh	900	30	2100	
-zai-org/GLM-5.4	t	lh	900	190	2400	
+zai-org/GLM-5.4	t	lh	1120	180	900	
 thinkingmachines/Inkling-2-Mini	vt	lmh	60	12	240	
 inclusionAI/LingSante-3.1-air-VL	vt		120	24	360	
 RadixArk/DaisyRose-27B	vt	lm	200	50	2500	
@@ -3866,7 +3868,7 @@ tencent/Hy4-flash	vt	h	35	2	141
 thinkingmachines/Inkling-2-Small	vt	lmh	300	30	1000	
 tencent/Hy4	vt	h	417	21	1251	
 LiquidAI/LFM3-1.7B	t		80	20	200	
-moonshotai/Kimi-K3.1-Pro	vt	lh	660	59	4010	
+moonshotai/Kimi-K3.1-Pro	vt	lh	1000	100	5000	
 MiniMaxAI/MiniMax-M3.1-Flash	vt	lmh	90	9	380	
 deepseek-ai/DeepSeek-V4.1-Flash-1017	vt	lh	45	3	270	
 meta-models/Muse-Spark-Open-816B-A42B	vt	lmh	1250	150	4250	
@@ -3875,13 +3877,13 @@ LiquidAI/LFM2.5-24B-A2B	t		50	25	700
 mistralai/Mistral-Large-4-1T-A52B	vt	lmh	700	70	2100	
 reflection/Beam-1.0-501B-A23B	t	lmh	125	15	400	
 XiaomiMiMo/MiMo-V2.6-Flash-MOPD	t	lmh	500	50	1000	
-XiaomiMiMo/MiMo-V2.6-Flash-RL	vt	lmh	250	50	800	
+XiaomiMiMo/MiMo-V2.6-Flash-RL	vt	lmh	70	2	140	
 XiaomiMiMo/MiMo-V2.6-Pro-RL	vt	lmh	366	4	740	
-deepseek-ai/DeepSeek-V4.1-Flash	vt	lh	50	18	240	
+deepseek-ai/DeepSeek-V4.1-Flash	vt	lh	50	24	240	
 zai-org/GLM-5.3-Flash	vt	lh	42	41	184	
 ibm-granite/granite-4.2-8b	t	lh	60	15	150	
 deepseek-ai/DeepSeek-V4-Flash-Vision-Exp	vt	lh	216	7	647	
-Qwen/Qwen3.8-27B	vt	lm	200	150	1100	
+Qwen/Qwen3.8-27B	vt	lm	140	42	1100	
 zai-org/GLM-5.3	t	lh	78	77	1554	
 deepseek-ai/DeepSeek-V4-Pro-0813	t	lh	900	88	2600	
 Qwen/Qwen3.8-2.4T-A95B	t	lm	2000	250	6000	
@@ -3889,7 +3891,7 @@ nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16	t		25	5	100
 meta-models/Muse-Glimmer-30B	vt	lmh	300	40	1200	
 Motif-Technologies/Motif-3	t		300	60	1200	
 deepseek-ai/DeepSeek-V4-Flash-0731	t	lh	60	15	180	
-moonshotai/Kimi-K3	vt	lh	1500	150	7500	
+moonshotai/Kimi-K3	vt	lh	517	243	10656	
 thinkingmachines/Inkling	vt	lmh	1200	270	5000	
 zai-org/GLM-5.2	t	h	563	105	1800	
 moonshotai/Kimi-K2.7-Code	vt		600	120	3000	
@@ -3901,8 +3903,8 @@ deepseek-ai/DeepSeek-V4-Pro	t	h	1300	100	2600
 Qwen/Qwen3.6-27B	vt		320	320	3200	
 moonshotai/Kimi-K2.6	vt		570	114	2400	
 Qwen/Qwen3.6-35B-A3B	vt		100	35	890	
-google/gemma-4-26B-A4B-it	vt		46	23	221	
-google/gemma-4-31B-it	vt		61	31	103	
+google/gemma-4-26B-A4B-it	vt		39	20	141	
+google/gemma-4-31B-it	vt		59	29	98	
 MiniMaxAI/MiniMax-M2.7	t		600	600	1800	
 RekaAI/reka-edge-2603	vt		100	100	100	
 nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8	t	lm	75	75	400	
@@ -4073,7 +4075,13 @@ infer/claude-fable-5:low-cost	t	lmh	4910	500	24530
 infer/gpt-5.5:low-cost	t	lmh	300	30	1770	
 infer/gemini-3.1-pro-preview:official	vt	lmh	2500	250	15000	
 @inferall	InferAll	https://api.inferall.ai/v1	INFERALL_API_KEY	https://inferall.ai/docs		<svg viewBox="0 0 24 24"><path fill="#cdd2dc" fill-rule="evenodd" d="M5 0h14a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H5a5 5 0 0 1-5-5V5a5 5 0 0 1 5-5ZM10 4.9a1.6 1.6 0 1 0 0 3.2a1.6 1.6 0 1 0 0-3.2ZM8.6 9.5v9h2.8v-9ZM14.6 15.6a1.4 1.4 0 1 0 0 2.8a1.4 1.4 0 1 0 0-2.8Z"/></svg>
+anthropic/claude-opus-5-6	vt	lmh	5200	260	26000	anthropic https://api.inferall.ai/v1
+anthropic/claude-sonnet-5-6	vt	lmh	2600	130	13000	anthropic https://api.inferall.ai/v1
+openai/gpt-6.2-sol	vt	lmh	2600	130	13000	
+gemini/gemini-4-hydrogen	vt	lmh	1950	195	9750	
 nvidia/nemotron-3.5-super-vl-120b-a12b	vt		0	0	0	
+anthropic/claude-haiku-5-5	vt	lmh	650	65	3250	anthropic https://api.inferall.ai/v1
+openai/gpt-6-luna	vt	lmh	130	13	650	
 nvidia/nemotron-3.5-lightning-30b-a3b	t		0	0	0	
 nvidia/nemotron-3-ultra-550b-a55b	t	mh	0	0	0	
 @inference	Inference	https://api.inference.net/v1	INFERENCE_API_KEY	https://inference.net/models/		<svg viewBox="0 0 40 40"><path fill="#cdd2dc" d="M34.625 33.7119H27.4734V6.28124H34.625V33.7119ZM23.703 33.7119H18.6296V6.28124H23.703V33.7119ZM15.2674 33.7119H11.3771V6.28124H15.2674V33.7119ZM8.15814 33.7119H5.375V6.28124H8.15814V33.7119Z"/></svg>
@@ -4255,6 +4263,7 @@ kimi-k3-2-flash	vt	lmh	178	6	723
 gemini-helium	vt	lmh	1830	95	9440	
 mistral-5-nano	vt	lh	112	12	334	
 deepseek-v4-1-flash-1214	vt	lh	91	3	167	
+deepseek-v4-1-flash-1214-abliterated	vt	lh	181	23	667	
 deepseek-v4-1-flash-1214-fast	t	lh	362	11	667	
 gpt-6-3-astra	vt	lmh	7780	389	38890	
 muse-ember-1-1	vt	lmh	84	3	306	
@@ -4300,6 +4309,7 @@ muse-spark-1-3-contributor	t	lmh	112	12	223
 glm-5-3-flash	vt	lh	112	23	334	
 qwen3-8-flash	vt	lmh	167	17	417	
 glm-5-3	t	lh	278	42	3330	
+deepseek-v4-pro-0813	t	lh	695	21	2080	
 grok-4-6	vt	lmh	2220	334	6670	
 nemotron-3-5-lightning:free	t	lmh	0	0	0	
 grok-imagine-image-2-0						
@@ -4321,7 +4331,6 @@ qwen3-7-plus	vt	lmh	373	73	1440
 minimax-m3	vt	lmh	350	67	1390	
 claude-opus-4-8	vt	lmh	5560	556	28890	
 nemotron-3-nano-omni-30b-a3b-reasoning:free	vt	lmh	0	0	0	
-deepseek-v4-pro	t	lh	695	21	2080	
 gpt-image-2						
 kimi-k2-6	vt	lmh	556	278	2780	
 claude-opus-4-7	vt	lmh	5560	556	28890	
@@ -4378,7 +4387,7 @@ subquadratic/subq-savant-1.4	vt	lh	50	5	250
 amazon/ergo-1.0	t	h	1000	30	3000	
 amazon/ergo-1.0:tee	t	h	1600	55	5050	
 reflection/beam-contributor	t	lmh	0	0	0	
-scaledown/toolcall	t		0	0	0	
+scaledown/toolcall	t		50	50	0	
 scaledown/toolcall:free	t		0	0	0	
 stepfun/step-5	vt	lmh	1000	100	2700	
 ~google/gemini-carbon-latest	vt	lmh	4000	200	20000	
@@ -4388,6 +4397,7 @@ stepfun/step-5	vt	lmh	1000	100	2700
 inclusionai/ling-3.2-air	vt	h	500	50	1000	
 upstage/solar-pro-4-contributor	t	lmh	90	18	360	
 z-ai/glm-5.4	vt	lh	1400	260	4400	
+z-ai/glm-5.4:tee	vt	lh	1400	260	4400	
 thinkingmachines/inkling-2-mini	vt	lmh	150	15	500	
 thinkingmachines/inkling-2-mini:tee	vt	lmh	60	29	240	
 inclusionai/lingsante-3.1-air-vl	vt	h	120	24	360	
@@ -4500,7 +4510,7 @@ inclusionai/ling-3.0-flash-sante	t	h	75	15	220
 openai/gpt-6-astra	vt	lmh	10000	1000	50000	
 openai/gpt-6-astra-fast	vt	lmh	20000	2000	100000	
 openai/gpt-6-astra-pro	vt	lmh	10000	1000	50000	
-google/gemini-3.8-flash	vt	lmh	750	75	3750	
+google/gemini-3.8-flash	vt	lmh	1500	150	7500	
 meta/muse-spark-1.3	vt	lmh	1250	150	4250	
 qwen/qwen3.8-max-0902	vt	lmh	2000	250	6000	
 anthropic/claude-fable-5.1	vt	lmh	10000	250	50000	
@@ -4515,14 +4525,14 @@ z-ai/glm-5.3-flash:tee	vt	lh	80	12	500
 ibm-granite/granite-4.2-8b	t	lh	60	15	150	
 deepseek/deepseek-v4-flash-vision-exp	vt	lh	216	7	647	
 ~z-ai/glm-latest	vt	lh	1400	260	4400	
-~z-ai/glm-latest:tee	t	lh	1800	450	5750	
+~z-ai/glm-latest:tee	vt	lh	1800	450	5750	
 qwen/qwen3.8-27b	vt	lm	500	100	3000	
 qwen/qwen3.8-27b:tee	vt	lm	40	17	1250	
 z-ai/glm-5.3	t	lh	1400	260	4400	
 z-ai/glm-5.3-fast	t	lmh	2100	210	6600	
 z-ai/glm-5.3:tee	t	lh	1800	450	5750	
 deepseek/deepseek-v4-pro-0813	t	lh	1320	132	3960	
-google/gemini-3.7-flash	vt	lmh	750	75	3750	
+google/gemini-3.7-flash	vt	lmh	1500	150	7500	
 mixedbread/toast-1	t		300	36	720	
 qwen/qwen3.8-2.4t-a95b	t	lm	2000	250	6000	
 x-ai/grok-4.6	vt	lmh	2000	500	6000	
@@ -4539,7 +4549,7 @@ thinkingmachines/inkling-small	vt	lmh	450	100	1200
 anthropic/claude-opus-5	vt	lmh	5000	500	25000	
 inclusionai/ling-3.0-flash	t	h	21	5	63	
 google/gemini-3.5-flash-lite	vt	lmh	300	30	2500	
-google/gemini-3.6-flash	vt	lmh	750	75	3750	
+google/gemini-3.6-flash	vt	lmh	1500	150	7500	
 moonshotai/kimi-k3	vt	lh	3000	300	15000	
 moonshotai/kimi-k3-fast	vt	lmh	6000	600	22500	
 qwen/qwen3.7-flash	vt	h	30	6	130	
@@ -4599,7 +4609,7 @@ deepseek/deepseek-v4-pro	t	h	1320	132	3960
 openai/gpt-5.5	vt	lmh	5000	500	30000	
 openai/gpt-5.5-fast	vt	lmh	12500	1250	75000	
 openai/gpt-5.5-pro	vt	mh	30000	30000	180000	
-qwen/qwen3.6-27b	vt	h	600	100	3600	
+qwen/qwen3.6-27b	vt	h	600	600	3600	
 qwen/qwen3.6-27b:tee	vt	h	310	118	3040	
 openai/gpt-5.4-image-2	v	lmh	8000	2000	15000	
 openrouter/pareto-code			0	0	0	
@@ -4615,7 +4625,7 @@ z-ai/glm-5.1	t	h	1400	260	4400
 z-ai/glm-5.1:tee	t	h	1950	312	6200	
 google/gemma-4-26b-a4b-it	vt	h	150	15	600	
 google/gemma-4-26b-a4b-it:tee	vt	h	32	9	117	
-google/gemma-4-31b-it	vt	h	140	31	400	
+google/gemma-4-31b-it	vt	h	140	39	400	
 google/gemma-4-31b-it:tee	vt	h	95	57	290	
 qwen/qwen3.6-plus	vt	h	500	50	3000	
 z-ai/glm-5v-turbo	vt	h	1200	240	4000	
@@ -4726,7 +4736,7 @@ openai/gpt-oss-120b	t	lmh	100	100	500
 openai/gpt-oss-120b:tee	t	lmh	120	42	500	
 openai/gpt-oss-20b	t	lmh	30	30	140	
 qwen/qwen3-coder-30b-a3b-instruct	t		150	150	600	
-qwen/qwen3-30b-a3b-instruct-2507	t		90	90	300	
+qwen/qwen3-30b-a3b-instruct-2507	t		100	50	320	
 qwen/qwen3-30b-a3b-instruct-2507:tee	t		100	50	320	
 qwen/qwen3-coder-flash	t		195	39	975	
 z-ai/glm-4.5	t	h	600	110	2200	
@@ -4764,7 +4774,7 @@ mistralai/mistral-small-3.1-24b-instruct	vt		351	351	555
 cohere/command-a	t		2500	2500	10000	
 google/gemma-3-12b-it	vt		50	50	150	
 google/gemma-3-27b-it	vt		80	40	450	
-google/gemma-3-4b-it	v		50	50	100	
+google/gemma-3-4b-it	v		40	20	50	
 rekaai/reka-flash-3		h	100	100	200	
 thedrummer/skyfall-36b-v2			550	250	800	
 perplexity/sonar-deep-research		h	2000	2000	8000	
@@ -4777,7 +4787,6 @@ qwen/qwen2.5-vl-72b-instruct	v		800	400	1000
 deepseek/deepseek-r1	t	lh	1350	1350	5400	
 openai/o3-mini	t	lmh	1100	550	4400	
 cohere/command-r7b-12-2024	t		38	38	150	
-microsoft/phi-4			70	70	140	
 meta-llama/llama-3.3-70b-instruct	t		590	295	790	
 amazon/nova-lite-v1	vt		60	60	240	
 amazon/nova-micro-v1	t		35	35	140	
@@ -4798,7 +4807,7 @@ cohere/command-r-plus-08-2024	t		2500	2500	10000
 sao10k/l3-lunaris-8b			40	40	50	
 openai/gpt-4o-2024-08-06	vt		2500	1250	10000	
 meta-llama/llama-3.1-70b-instruct	t		720	720	720	
-meta-llama/llama-3.1-8b-instruct	t		20	20	40	
+meta-llama/llama-3.1-8b-instruct	t		50	25	80	
 mistralai/mistral-nemo	t		29	29	30	
 mistralai/mistral-nemo:tee	t		30	15	30	
 openai/gpt-4o-mini	vt		150	75	600	
@@ -4898,6 +4907,7 @@ deepinfra/ling-3.3-flash	vt	lmh	300	60	900
 deepinfra/hy4.1-flash	vt	lmh	70	3	281	
 tencent/hy4.1-flash	vt	lmh	70	3	281	
 consensusprotocol/deepseek-v4.1-flash-1214-uncensored	t	lmh	250	2	650	
+fireworks/kimi-k3.2-flash	vt	lmh	300	6	1200	
 moonshot/kimi-k3.2-flash	vt	lmh	300	6	1200	
 anthropic/claude-opus-5-6	vt	lmh	4000	200	20000	
 anthropic/claude-sonnet-5-6	vt	lmh	2000	100	10000	
@@ -4918,7 +4928,7 @@ consensusprotocol/deepseek-v4.1-flash-abliterated-latest	t	lmh	250	2	650
 mistral/mistral-5-flash	vt	lh	210	25	600	
 mistral/mistral-5-nano	vt	lh	105	13	300	
 morph/deepseek-v4.1-flash-1214-abliterated	vt	lmh	300	30	1200	
-morph/deepseek-v4.1-flash-abliterated-latest	vt		300	30	1200	
+morph/deepseek-v4.1-flash-abliterated-latest	vt	lmh	300	30	1200	
 quiver/arrow-2.5	vt	lmh	4000	400	20000	
 quiver/arrow-2.5-telos	vt	lmh	6000	600	30000	
 alibaba/deepseek-v4.1-flash-1214	vt	lmh	300	6	1200	
@@ -4983,6 +4993,7 @@ flexai/glm-5.4	t	lmh	1310	197	4074
 inference.net/glm-5.4	t	lh	1350	210	4200	
 mistral/glm-5.4	vt	lh	1400	140	4400	
 prime-intellect/glm-5.4	vt	lh	1200	220	4000	
+runware/glm-5.4	t	lh	1400	180	4400	
 scx-ai-gp/glm-5.4	vt	lh	1400	260	4400	
 zai/glm-5.4	vt	lh	1400	260	4400	
 alibaba/kimi-k3.1-pro-prime	vt	lmh	4000	200	20000	
@@ -5073,6 +5084,7 @@ together-ai/deepseek-v4.1-flash-1017	vt	lh	300	6	1200
 vertex-openai/deepseek-v4.1-flash-1017	vt	lmh	300	6	1200	
 deepinfra/nemotron-3.5-super-vl	vt	lmh	150	20	500	
 fireworks/muse-spark-open	vt	lmh	1250	150	4250	
+fireworks/nemotron-3.5-super-vl	vt	lmh	200	40	500	
 together-ai/muse-spark-open	vt	lmh	1250	150	4250	
 together-ai/nemotron-3.5-super-vl	vt	lmh	150	20	500	
 google-vertex/gemini-4-argon	vt	h	4000	200	20000	
@@ -5229,7 +5241,7 @@ novita/ling-3.0-flash	t		60	12	180
 google-ai-studio/gemini-3.5-flash-lite	vt	lmh	300	30	2500	
 google-ai-studio/gemini-3.6-flash	vt	lmh	750	75	3750	
 google-vertex/gemini-3.5-flash-lite	vt	lmh	300	30	2500	
-google-vertex/gemini-3.6-flash	vt	lmh	750	75	3750	
+google-vertex/gemini-3.6-flash	vt	lmh	1500	150	7500	
 alibaba/kimi-k3	vt	lmh	3000	300	15000	
 aws-bedrock/kimi-k3	vt	lmh	3000	300	15000	
 baidu/kimi-k3	vt	lmh	3000	300	15000	
@@ -5260,7 +5272,6 @@ aws-bedrock/claude-sonnet-5	vt	lmh	2000	200	10000
 azure-anthropic/claude-sonnet-5	vt	lmh	2000	200	10000	
 vertex-anthropic/claude-sonnet-5	vt	lmh	2000	200	10000	
 alibaba/glm-5.2	t	lmh	1400	280	4400	
-baidu/glm-5.2	t	lmh	1400	260	4400	
 bytedance/glm-5.2	t	lmh	1400	260	4400	
 canopywave/glm-5.2	t	lmh	550	140	1930	
 morph/glm-5.2	t	lmh	1680	312	5280	
@@ -5315,6 +5326,7 @@ aws-mantle/gpt-5.5	vt	lmh	5500	550	33000
 azure/gpt-5.5	vt	lmh	5000	500	30000	
 openai/gpt-5.5	vt	lmh	5000	500	30000	
 openai/gpt-5.5-pro	vt	mh	30000	30000	180000	
+alibaba/qwen3.6-27b	vt	lmh	600	600	3600	
 greenference/qwen3.6-27b	t		120	120	1080	
 moonshot/kimi-k2.6	vt	lmh	950	160	4000	
 novita/kimi-k2.6	vt	lmh	800	160	3400	
@@ -5330,7 +5342,6 @@ azure-anthropic/claude-opus-4-7	vt	lmh	5000	500	25000
 vertex-anthropic/claude-opus-4-7	vt	lmh	5000	500	25000	
 meta/muse-spark-1.1	vt	lmh	1250	150	4250	
 alibaba/glm-5.1	t	lmh	1400	260	4400	
-baidu/glm-5.1	t	lmh	1400	260	4400	
 novita/glm-5.1	t	lmh	1380	260	4400	
 tencent/glm-5.1	t	lmh	1400	260	4400	
 zai/glm-5.1	t	lmh	1400	260	4400	
@@ -5612,6 +5623,7 @@ mistralai/Mistral-Nemo-Instruct-2407	t		20	20	40
 @melious	Melious	https://api.melious.ai/v1	MELIOUS_API_KEY	https://melious.ai/docs/reference/models		<svg viewBox="0 0 800 800"><path fill="#cdd2dc" d="M378.57,345.92c0,18.04-14.62,32.65-32.65,32.65H0V32.65C0,14.62,14.62,0,32.65,0h345.92v345.92ZM800,421.43h-345.92c-18.04,0-32.65,14.62-32.65,32.65v345.92h345.92c18.04,0,32.65-14.62,32.65-32.65v-345.92ZM378.57,799.12c0-208.59-169.1-377.69-377.69-377.69H0v345.92C0,785.38,14.62,800,32.65,800h345.92v-.88ZM800,32.65c0-18.04-14.62-32.65-32.65-32.65h-345.92v.88c0,208.59,169.1,377.69,377.69,377.69h.88V32.65Z"/></svg>
 deepseek-v4.1-flash-1214	vt	lh	322	33	1288	
 amazon-ergo	td	lmh	1009	33	3006	
+glm-5.4	vt	lh	1387	235	3732	
 kimi-k3.1-pro	vt	lh	1932	194	9660	
 deepseek-v4.1-flash-1017	vt	lh	335	34	1338	
 deepseek-v4.1-flash	vt	lh	223	12	1115	
@@ -5692,6 +5704,7 @@ deepseek-ai/DeepSeek-V4.1-Flash-1017	vt	lh	0	0	0
 Qwen/Qwen3.8-Flash-Next	vt	lm	0	0	0	
 Qwen/Qwen3.8-27B	vt	lm	0	0	0	
 @modular	Modular	https://api.modular.com/v1	MODULAR_API_KEY	https://docs.modular.com/models		<svg viewBox="0 -1.5692 30.744 30.744"><path fill="#cdd2dc" d="M27.7878 4.14085H30.744V27.6056H27.5907V4.33803C27.5907 4.22958 27.5021 4.14085 27.3937 4.14085H26.0141L17.7369 27.6056H13.0071L4.72984 4.14085H3.15323V27.6056H0V0H6.50353L14.9778 24.0563H15.7661L24.2404 0H27.5907V3.94366C27.5907 4.05211 27.6794 4.14085 27.7878 4.14085Z"/></svg>
+deepseek/deepseek-v4.1-flash-1214	vt	lh	300	6	1200	
 MiniMaxAI/MiniMax-M3.1-Flash	vt	lmh	150	15	600	
 deepseek/deepseek-v4.1-flash-1017	vt	lh	170	20	1200	
 qwen/qwen3.8-27b	vt		450	50	2500	
@@ -5727,9 +5740,6 @@ kimi-k3.2-flash	vt	lmh	300	6	1200
 kimi-k3.1-pro	vt	lh	2000	200	10000	
 kimi-k3.1-pro-highspeed	vt	lh	4000	200	20000	
 kimi-k3	vt	lh	3000	300	15000	
-kimi-k2.7-code	vtd		950	190	4000	
-kimi-k2.7-code-highspeed	vtd		1900	380	8000	
-kimi-k2.6	vtd		950	160	4000	
 @morph	Morph	https://api.morphllm.com/v1	MORPH_API_KEY	https://docs.morphllm.com/introduction		<svg viewBox="0 4.5 48 48"><path fill="#cdd2dc" d="M16.5586 10.5C17.4193 10.5 18.1838 11.0507 18.4561 11.8672L19.5439 15.1328C19.8162 15.9493 20.5807 16.5 21.4414 16.5H26.5586C27.4193 16.5 28.1838 15.9493 28.4561 15.1328L29.5439 11.8672C29.8162 11.0507 30.5807 10.5 31.4414 10.5H34.5586C35.4193 10.5 36.1838 11.0507 36.4561 11.8672L37.6523 15.458C37.8686 16.1067 38.402 16.6008 39.0654 16.7666L44.4854 18.1211C45.3756 18.3438 46 19.1439 46 20.0615V36.9385C46 37.8561 45.3756 38.6562 44.4854 38.8789L39.0654 40.2334C38.402 40.3992 37.8686 40.8933 37.6523 41.542L36.4561 45.1328C36.1838 45.9493 35.4193 46.5 34.5586 46.5H31.4414C30.5807 46.5 29.8162 45.9493 29.5439 45.1328L28.8779 43.1328C28.4463 41.8379 29.4095 40.5003 30.7744 40.5H36C37.1046 40.5 38 39.6046 38 38.5V18.5C38 17.3954 37.1046 16.5 36 16.5H30C28.8954 16.5 28 17.3954 28 18.5V32.5C28 33.6046 27.1046 34.5 26 34.5H22C20.8954 34.5 20 33.6046 20 32.5V18.5C20 17.3954 19.1046 16.5 18 16.5H12C10.8954 16.5 10 17.3954 10 18.5V38.5C10 39.6046 10.8954 40.5 12 40.5H17.2256C18.5905 40.5003 19.5537 41.8379 19.1221 43.1328L18.4561 45.1328C18.1838 45.9493 17.4193 46.5 16.5586 46.5H13.4414C12.5807 46.5 11.8162 45.9493 11.5439 45.1328L10.3477 41.542C10.1314 40.8933 9.59795 40.3992 8.93457 40.2334L3.51465 38.8789C2.62444 38.6562 2.00001 37.8561 2 36.9385V20.0615C2.00001 19.1439 2.62444 18.3438 3.51465 18.1211L8.93457 16.7666C9.59795 16.6008 10.1314 16.1067 10.3477 15.458L11.5439 11.8672C11.8162 11.0507 12.5807 10.5 13.4414 10.5H16.5586Z"/></svg>
 morph-dsv41flash-1214	vt	lh	120	8	800	
 morph-qwen4-35b-a3b	vt	lh	60	3	360	
@@ -5786,13 +5796,24 @@ qwen3.8-max	vt	lm	2808	351	8424
 qwen3.6	vt	lmh	0	0	0	
 gemma4	vt	lmh	0	0	0	
 @nano-gpt	NanoGPT	https://nano-gpt.com/api/v1	NANO_GPT_API_KEY	https://docs.nano-gpt.com		<svg viewBox="0 0 40 40"><path fill="#cdd2dc" d="M26.7,5.25l2.14-1.53,10.49,13.29-16.23,19.43-2.65,3L0.42,16.83l6.87-8.64,5.78,2.21,1.79-4.46L23.3,0.1l3.42,5.15ZM31.13,13.98L22.91,1.78l-7.1,4.95-5.45,13.53,20.77-6.28ZM36.74,15.57l-8.03-10.1-0.14-0.1-1.14,0.89,5.03,7.58,4.28,1.73ZM9.06,20.35l3.53-8.84-4.89-1.92-5.62,7.1,6.98,3.66ZM37.62,17.19l-5.3-2.14-9.22,19.52,14.52-17.38ZM30.95,15.24l-20.63,6.22,10.1,15.93,10.53-22.15ZM15.79,32.41l-6.86-10.82c-1.61-0.84-3.2-1.73-4.81-2.57-0.1-0.05-0.21-0.12-0.32-0.13l11.99,13.52Z"/></svg>
+bytedance/doubao-seed-2.1-pro	vt	lmh	1200	240	6000	
+qwen/qwen4-35b-a3b-fp8-abliterated	vt	lmh	147	11	893	
+hauhaucs/qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive	t	lmh	180	180	1200	
+mrfakename/deepseek-v4.1-flash-1214-abliterated	vt	lmh	158	11	630	
+mrfakename/deepseek-v4.1-flash-1214-abliterated:thinking	vt	lmh	158	11	630	
 nipux/blitz-1	vt	lh	106	106	530	
+openuncensored/deepseek-rsi	vt	lmh	600	30	2250	
+openuncensored/deepseek-rsi:thinking	vt	lmh	600	30	2250	
+openuncensored/inkling-2-mini-uncensored	vt	lmh	225	225	900	
+openuncensored/inkling-2-small-uncensored	vt	lmh	900	900	3600	
+openuncensored/kimi-k3.1-pro-uncensored	vt	lmh	3375	338	6750	
+openuncensored/muse-glimmer-1.5-30b-uncensored	t	lmh	225	45	900	
 bsc-lt/alia-40b-instruct	t		360	360	720	
 logitshq/deepseek-v4.1-flash-abliterated	vt	lmh	120	19	450	
 logitshq/kimi-k3.1-pro-abliterated	vt	lmh	4000	400	15000	
-openuncensored/nemochonk-nano-95b-a7b-uncensored	t	lmh	150	30	600	
+openuncensored/nemochonk-nano-95b-a7b-uncensored	t	lmh	225	45	900	
 salesforce-sovereign-intelligence/sov-omni-1-mini	t		200	200	400	
-z-ai/glm-5.4-uncensored	vt	lmh	400	70	2000	
+z-ai/glm-5.4-uncensored	vt	lmh	1980	330	5500	
 deepseek/deepseek-v4.1-flash-abliterated-fast	vt	lmh	136	16	480	
 TEE/mistral-nemo-instruct-2407	t		30	15	30	
 inclusionai/ling-3.3-flash	vt	lmh	300	60	900	
@@ -5821,8 +5842,8 @@ google/gemini-4-helium	vt	lmh	1500	75	7500
 heabsy/deepseek-v4.1-flash-1214-uncensored	vt	h	300	9	990	
 meta/muse-glimmer-1.5	vt	lmh	300	40	1200	
 prime-intellect/intellect-4	t	lh	100	10	400	
-mistralai/mistral-5-flash	vt	lh	105	13	300	
-mistralai/mistral-5-nano	vt	lh	53	7	150	
+mistralai/mistral-5-flash	vt	lh	210	25	600	
+mistralai/mistral-5-nano	vt	lh	105	13	300	
 perplexity/hydra-1-flash	t	lh	150	30	500	
 dealignai/deepseek-v4.1-flash-1214-uncensored	t	h	150	10	600	
 dealignai/deepseek-v4.1-flash-1214-uncensored:thinking	t	h	150	10	600	
@@ -5841,7 +5862,6 @@ deepseek/deepseek-v4.1-flash-1214:thinking	vt	lh	143	3	570
 minimax/minimax-m4-highspeed	vt	lmh	1600	100	6200	
 orca/orcacyber-flash-1214	vt	lmh	1600	300	3200	
 openai/gpt-6.3-astra	vt	lmh	8000	400	40000	
-dealignai/qwen4-35b-a3b-abliterated	t	lmh	50	8	160	
 lyber/ergo-abliterated	t		1100	330	3330	
 coralbricks/deepseek-v4.1-flash-abliterated	vt	lh	290	29	990	
 creekside/qwen4-35b-a3b-uncensored	t		99	10	594	
@@ -5875,6 +5895,7 @@ upstage/solar-pro-4-contributor	t		90	18	360
 upstage/solar-pro-4-contributor:thinking	t	lmh	90	18	360	
 yetalabs/kimi-k3.1-pro-abliterated	vt	lh	1400	140	2800	
 inclusionai/ling-3.2-air	vt	lmh	528	53	1055	
+TEE/glm-5.4	t	lh	1400	260	4400	
 orca/orcacyber-hy4-flash	vt	lh	70	3	281	
 orca/orcacyber-inkling-2-mini	vt	lh	200	50	500	
 orca/orcacyber-ling-3.2-flash	vt	lh	600	120	1800	
@@ -5967,11 +5988,11 @@ openai/gpt-6.1-sol	vt	lmh	2000	100	10000
 openai/gpt-6.1-sol-pro	vt	lmh	2000	100	10000	
 anthropic/claude-sonnet-5.5	vt	lmh	2000	100	10000	
 anthropic/claude-sonnet-5.5:thinking	vt	lmh	2000	100	10000	
-heabsy/cyberheabsy	t	lmh	1500	275	4500	
+heabsy/cyberheabsy	t	lmh	1501	275	4500	
 xiaomi/mimo-v2.6-flash-uncensored:thinking	t		500	200	1500	
 z-ai/glm-5.3-uncensored	t	lh	550	300	1400	
 perceptron/perceptron-mk1.5	vt	lmh	150	75	1500	
-xiaomi/mimo-v2.6-flash-abliterated	vt	lmh	500	275	1500	
+xiaomi/mimo-v2.6-flash-abliterated	vt	lmh	501	275	1501	
 xiaomi/mimo-v2.6-flash-uncensored	t	lmh	500	200	1500	
 aion-labs/aion-3.5	t	lh	3000	750	6000	
 aion-labs/aion-3.5-mini	t	lh	700	180	1400	
@@ -5996,11 +6017,9 @@ openai/gpt-astra-latest	vt	lmh	8000	400	40000
 openai/gpt-luna-latest	vt	lmh	100	10	500	
 openai/gpt-sol-latest	vt	lmh	2000	100	10000	
 openai/gpt-terra-latest	vt	lmh	1000	50	5000	
-TEE/deepseek-v4.1-flash	vt	lmh	600	10	1450	
 deepseek/deepseek-v4.1-flash	vt	lh	80	22	450	
 deepseek/deepseek-v4.1-flash:thinking	vt	lh	80	22	450	
-inclusionai/ling-3.0-flash-vl	vt	lmh	80	16	240	
-qwen/qwen3.8-27b-queen	vt		250	180	1500	
+qwen/qwen3.8-27b-queen	vt		250	125	1500	
 synth-2.5-flash			30	15	100	
 synth-2.5-pro			100	50	200	
 openai/gpt-6-astra	vt	lmh	10000	1000	50000	
@@ -6058,13 +6077,11 @@ gemma-4-31b-it-gembrain	vt		100	50	450
 gemma-4-31b-it-gemsicle	vt		100	50	450	
 gemma-4-31b-it-isometry	vt		100	50	450	
 gemma-4-31b-it-novelist	vt		100	50	450	
-qwen/qwen3.8-27b-fable	vt		250	180	1500	
+qwen/qwen3.8-27b-fable	vt		250	125	1500	
 qwen/qwen3.8-27b-uncensored	vt		1000	220	3000	
 qwen/qwen3.8-27b-uncensored:thinking	vt		1000	220	3000	
 z-ai/glm-5.3-flash-uncensored	vt	lh	157	32	523	
 anthropic/claude-opus-5	vt	lmh	5000	500	25000	
-inclusionai/ling-3.0-flash	t		75	15	220	
-inclusionai/ling-3.0-flash:thinking	t	lmh	75	15	220	
 google/gemini-3.5-flash-lite	vt	lmh	300	30	2500	
 google/gemini-3.6-flash	vt	lmh	750	75	3750	
 google/gemini-flash-lite-latest	vt	lmh	300	30	2500	
@@ -6081,7 +6098,6 @@ openai/gpt-5.6-sol-pro	vt	lmh	4000	400	20000
 openai/gpt-5.6-terra	vt	lmh	2000	200	12000	
 openai/gpt-5.6-terra-pro	vt	lmh	2000	200	12000	
 x-ai/grok-4.5	t	lmh	2000	300	6000	
-tencent/hy3	t	lh	140	35	580	
 anthropic/claude-sonnet-5	vt		2000	200	10000	
 anthropic/claude-sonnet-5:thinking	vt	lmh	2000	200	10000	
 longcat-2.0	t		750	15	3000	
@@ -6100,7 +6116,7 @@ gemma-4-12b-it	t		50	25	250
 nano-gpt-help			0	0	0	
 nvidia/nemotron-3-ultra-550b-a55b	t		500	150	2500	
 nvidia/nemotron-3-ultra-550b-a55b:thinking	t		500	150	2500	
-mistral-code-agent-latest	t		400	200	2000	
+mistral-code-agent-latest	t		400	40	2000	
 mistral-code-latest	t		300	150	900	
 nvidia/nemotron-3.5-content-safety			50	25	150	
 qwen/qwen3.7-plus	vt	h	400	80	1600	
@@ -6184,9 +6200,9 @@ TEE/gemma-4-31b-it	t		150	75	460
 TEE/gemma4-31b	vt		400	400	1000	
 TEE/gemma4-31b:thinking	vt		400	400	1000	
 google/gemma-4-26b-a4b-it	vt		36	18	95	
-google/gemma-4-26b-a4b-it:thinking	vt		75	38	225	
+google/gemma-4-26b-a4b-it:thinking	vt		64	32	192	
 google/gemma-4-31b-it	vt		110	50	330	
-google/gemma-4-31b-it:thinking	vt		100	100	340	
+google/gemma-4-31b-it:thinking	vt		100	50	350	
 qwen/qwen3.6-plus	vt		325	33	1950	
 z-ai/glm-5v-turbo	vt		1200	240	4000	
 z-ai/glm-5v-turbo:thinking	vt		1200	240	4000	
@@ -6265,7 +6281,7 @@ google/gemini-3-flash-preview-thinking	vt	lmh	500	50	3000
 nvidia/nemotron-3-nano-30b-a3b			60	12	240	
 openai/gpt-5.2	vt	lmh	1750	175	14000	
 openai/gpt-5.2-codex	vt	lmh	1750	175	14000	
-mistralai/devstral-2-123b-instruct-2512			400	200	1400	
+mistralai/devstral-2-123b-instruct-2512			400	40	2000	
 ReadyArt/MS3.2-The-Omega-Directive-24B-Unslop-v2.0			500	250	500	
 relace/relace-search	t		1000	1000	3000	
 z-ai/glm-4.6v	v		300	55	900	
@@ -6287,7 +6303,7 @@ openai/gpt-5.1-2025-11-13	t	lmh	1250	125	10000
 openai/gpt-5.1-codex	v	lmh	1250	125	10000	
 openai/gpt-5.1-codex-max	vt	lmh	1250	125	10000	
 openai/gpt-5.1-codex-mini	v	lmh	250	25	2000	
-openai/gpt-oss-safeguard-20b	t	lmh	75	75	300	
+openai/gpt-oss-safeguard-20b	t	lmh	170	90	360	
 anthropic/claude-haiku-4.5	vt		1000	100	5000	
 anthropic/claude-haiku-4.5:thinking	vt		1000	100	5000	
 qwen/qwen3-vl-8b-instruct	vt		250	120	750	
@@ -6303,7 +6319,6 @@ anthropic/claude-sonnet-4.5:thinking	vt	lmh	3000	300	15000
 relace/relace-apply-3			850	850	1250	
 EVA-UNIT-01/EVA-LLaMA-3.33-70B-v0.1			2006	1003	2006	
 EVA-UNIT-01/EVA-Qwen2.5-72B-v0.2			799	400	799	
-moonshotai/Kimi-K2-Instruct-0905	t		600	600	2500	
 aisingapore/gemma-sea-lion-v4-27b-it			240	120	480	
 qwen/qwen3-vl-235b-a22b-instruct	vt		300	150	1900	
 qwen3-vl-235b-a22b-instruct-original	vt		300	150	1900	
@@ -6455,6 +6470,7 @@ openai/gpt-4.1-mini	vt		400	100	1600
 openai/whisper-large-v3			10	10	10	
 @nebius	Nebius Token Factory	https://api.tokenfactory.nebius.com/v1	NEBIUS_API_KEY	https://tokenfactory.nebius.com/		<svg viewBox="0 0 40 40"><path fill="#cdd2dc" d="M30.3333 7.53622V29.2323C30.3333 29.2323 35.5 28.9198 35.5 23.013V7.53622H30.3333ZM9.66667 32.9756V11.2795C9.66667 11.2795 4.5 11.5921 4.5 17.5001V32.9743L9.66667 32.9756ZM25.5776 25.883L19.078 10.9384C18.0136 8.5204 16.2776 7.15898 13.8118 7.15898C11.3473 7.15898 9.66431 9.14815 9.66431 11.2794C9.66431 11.2794 12.7708 10.8493 14.4176 14.6287L20.9225 29.5733C21.9829 31.9887 23.7228 33.3527 26.186 33.3527C28.6466 33.3527 30.3336 31.3622 30.3336 29.2323C30.3336 29.2323 27.2258 29.6637 25.5776 25.883Z"/></svg>
 deepseek-ai/DeepSeek-V4.1-Flash-1214	vt	lh	300	6	1200	
+deepseek-ai/DeepSeek-V4.1-Flash-1214-fast	vt	lh	600	12	2400	
 zai-org/GLM-5.4	t	lh	1400	260	4400	
 thinkingmachines/Inkling-2-Small	vt	lmh	300	60	1000	
 moonshotai/Kimi-K3.1-Pro	vt	lmh	2000	200	10000	
@@ -6486,6 +6502,14 @@ deepseek-v4.1-flash-flex	vt	lh	98	10	390
 deepseek-v4.1-flash-speed	vt	lh	150	15	600	
 nw-flash	vt	lh	150	15	600	
 nw-flash-flex	vt	lh	98	10	390	
+nw-small	vt	lh	60	3	360	
+nw-small-flex	vt	lh	39	2	234	
+qwen3.6-35b	vtd	lh	60	3	360	
+qwen3.6-35b-fast	vtd	lh	60	3	360	
+qwen3.6-35b-flex	vtd	lh	39	2	234	
+qwen4-35b	vt	lh	60	3	360	
+qwen4-35b-fast	vt	lh	60	3	360	
+qwen4-35b-flex	vt	lh	39	2	234	
 kimi-k3.1-pro	vt	lmh	2000	200	10000	
 kimi-k3.1-pro-flex	vt	lmh	1300	130	6500	
 nw-large	vt	lmh	2000	200	10000	
@@ -6496,14 +6520,10 @@ glm-5.3-flash	vt	lh	150	30	500
 glm-5.3-flash-flex	vt	lh	98	20	325	
 glm-5.3	t	lh	1450	145	4500	
 glm-5.3-flex	t	lh	943	95	2925	
-nw-small	vt	lm	450	250	3200	
-nw-small-flex	vt	lm	293	163	2080	
 qwen-3.8-27b	vt	lm	450	250	3200	
 qwen-3.8-27b-flex	vt	lm	293	163	2080	
-qwen3.6-35b	vt	h	290	29	1150	
-qwen3.6-35b-fast	vt		290	29	1150	
-qwen3.6-35b-flex	vt	h	189	19	748	
 gemma-4-31b	vt		144	15	420	
+gemma-4-31b-flex	vt		94	10	273	
 @nodecode	Nodecode	https://api.nodecode.ai/v1	NODECODE_API_KEY	https://nodecode.ai/docs/cyber		
 nodecode-cyber-v1	vt	lh	330	9	1320	
 @nokeep	nokeep	https://nokeep.ai/v1	NOKEEP_API_KEY	https://nokeep.ai/docs		<svg viewBox="4 9.2 56 56"><path fill="#cdd2dc" fill-rule="evenodd" d="M15.6 49C15.2 47.6 15 46.3 15.2 45C14.6 38 14 30 14.2 23C14 20.8 16 19.8 17.6 21.2C21 24 24.5 27.5 27.5 31.5Q32 33 36.5 31.5C39.5 27.5 43 24 46.4 21.2C48 19.8 50 20.8 49.8 23C50 30 49.4 38 48.8 45C49 46.3 48.8 47.6 48.4 49ZM21.1 43.5A3.4 3.4 0 1 0 27.9 43.5A3.4 3.4 0 1 0 21.1 43.5ZM23.1 43.5A1.4 2.8 0 1 1 25.9 43.5A1.4 2.8 0 1 1 23.1 43.5ZM36.1 43.5A3.4 3.4 0 1 0 42.9 43.5A3.4 3.4 0 1 0 36.1 43.5ZM38.1 43.5A1.4 2.8 0 1 1 40.9 43.5A1.4 2.8 0 1 1 38.1 43.5ZM5 49A27 5.4 0 0 1 15.6 44.71L15.6 46.48A23 3.6 0 0 0 9 49ZM59 49A27 5.4 0 0 0 48.4 44.71L48.4 46.48A23 3.6 0 0 1 55 49ZM5 49A27 5.4 0 0 0 59 49L55 49A23 3.6 0 0 1 9 49Z"/></svg>
@@ -6520,7 +6540,7 @@ openai/gpt-6.2-astra	vt	lmh	8000	400	40000
 openai/gpt-6.2-sol	vt	lmh	2000	100	10000	
 qwen/qwen4-max	vt	lh	1413	71	4240	
 tencent/hy4-flash	vt	h	70	3	281	
-tencent/hy4	vt	h	417	21	1251	
+tencent/hy4	vt	h	834	42	2501	
 inclusionai/ling-3.1-flash	t		300	60	900	
 openai/gpt-6.1-terra	vt	lmh	1000	50	5000	
 moonshotai/kimi-k3.1-pro	vt	lh	2000	200	10000	
@@ -6614,6 +6634,7 @@ qwen/qwen-image			0	0	0
 nvidia/magpie-tts-zeroshot			0	0	0	
 nvidia/studiovoice			0	0	0	
 @oathbreaker	Oathbreaker AI	https://oathbreaker.ai/v1	OATHBREAKER_API_KEY	https://oathbreaker.ai/docs		
+oathbreaker-muse-glimmer-1.5	vt	lh	160	20	480	
 oathbreaker-hy4.1-flash	t	h	160	20	480	
 oathbreaker-glm-5.4	vt	lh	3000	300	4000	
 oathbreaker-deepseek-v4.1-flash-1214	vt	lh	400	50	1200	
@@ -6624,14 +6645,14 @@ oathbreaker-deepseek-v4.1-flash-fast	vt	lh	500	50	1500
 oathbreaker-glm-5.3-flash	vt	lh	400	50	1200	
 oathbreaker-glm-5.3	t	lh	3000	300	4000	
 @obscurify	Obscurify.ai	https://obscurify.ai/v1	OBSCURIFY_API_KEY	https://obscurify.ai/api-docs		
-minimax/minimax-m3.1-flash	vt	lmh	127	13	585	
+minimax/minimax-m3.1-flash	vt	lmh	195	20	780	
 anthropic/claude-haiku-5.5	vt	lmh	130	13	650	
 anthropic/claude-sonnet-5.5	vt	lmh	2600	130	13000	
 openai/gpt-6-luna	vt	lmh	111	12	553	
 x-ai/grok-4.7	vt	lmh	2600	650	7800	
 google/gemini-3.8-flash	vt	lmh	975	98	4875	
-z-ai/glm-5.3-flash	vt	lh	91	91	312	
-qwen/qwen3.8-27b	vt	lm	260	195	1755	
+z-ai/glm-5.3-flash	vt	lh	77	77	306	
+qwen/qwen3.8-27b	vt	lm	182	55	1755	
 z-ai/glm-5.3	t	lh	780	260	1430	
 deepseek/deepseek-v4-pro-0813	t	lh	1690	130	3380	
 deepseek/deepseek-v4-flash	t	lh	0	0	0	
@@ -6657,30 +6678,30 @@ anthropic/claude-sonnet-5.6	vt	lmh	2000	100	10000	anthropic https://api.ofox.ai/
 google/gemini-4-helium	vt	lmh	1575	79	7875	gemini https://api.ofox.ai/gemini/v1beta
 deepseek/deepseek-v4.1-flash-1214	vt	lh	300	6	1200	
 openai/gpt-6.3-astra	vt	lmh	8000	400	40000	responses https://api.ofox.ai/v1
-minimax/minimax-m4	vt	lmh	800	50	3100	
+minimax/minimax-m4	vt	lmh	840	53	3255	
 z-ai/glm-5.4	t	lh	1400	260	4400	
 google/gemini-4-neon	vt	lmh	3150	158	15750	gemini https://api.ofox.ai/gemini/v1beta
-openai/gpt-6.2-astra	vt	lmh	6800	340	34000	responses https://api.ofox.ai/v1
-openai/gpt-6.2-sol	vt	lmh	1700	85	8500	responses https://api.ofox.ai/v1
+openai/gpt-6.2-astra	vt	lmh	8000	400	40000	responses https://api.ofox.ai/v1
+openai/gpt-6.2-sol	vt	lmh	2000	100	10000	responses https://api.ofox.ai/v1
 qwen/qwen4-max	vt	lh	1500	75	4500	
-google/gemini-4-hydrogen	vt	lmh	1275	64	6375	gemini https://api.ofox.ai/gemini/v1beta
+google/gemini-4-hydrogen	vt	lmh	1500	75	7500	gemini https://api.ofox.ai/gemini/v1beta
 google/gemini-4-carbon	vt	lmh	4200	210	21000	gemini https://api.ofox.ai/gemini/v1beta
 anthropic/claude-fable-5.2	vt	lmh	8000	200	40000	anthropic https://api.ofox.ai/anthropic/v1
 tencent/hy4	vt	h	834	42	2501	
-openai/gpt-6.1-terra	vt	lmh	850	43	4250	responses https://api.ofox.ai/v1
+openai/gpt-6.1-terra	vt	lmh	1000	50	5000	responses https://api.ofox.ai/v1
 moonshotai/kimi-k3.1-pro	vt	lh	2000	200	10000	
 deepseek/deepseek-v4.1-flash-1017	vt	lh	300	6	1200	
 google/gemini-4-argon	vt	lmh	3400	170	17000	gemini https://api.ofox.ai/gemini/v1beta
 anthropic/claude-haiku-5.5	vt	lmh	500	50	2500	anthropic https://api.ofox.ai/anthropic/v1
-openai/gpt-6.1-sol	vt	lmh	1700	85	8500	responses https://api.ofox.ai/v1
+openai/gpt-6.1-sol	vt	lmh	2000	100	10000	responses https://api.ofox.ai/v1
 anthropic/claude-sonnet-5.5	vt	lmh	2000	200	10000	anthropic https://api.ofox.ai/anthropic/v1
 anthropic/claude-opus-5.5	vt	lmh	4000	200	20000	anthropic https://api.ofox.ai/anthropic/v1
-openai/gpt-6-luna	vt	lmh	85	9	425	responses https://api.ofox.ai/v1
-openai/gpt-6-sol	vt	lmh	1700	170	8500	responses https://api.ofox.ai/v1
+openai/gpt-6-luna	vt	lmh	100	10	500	responses https://api.ofox.ai/v1
+openai/gpt-6-sol	vt	lmh	2000	200	10000	responses https://api.ofox.ai/v1
 x-ai/grok-4.7	vt	lmh	4200	1050	12600	
 z-ai/glm-5.3-flashx	vt	lh	389	83	1313	
 deepseek/deepseek-v4.1-flash	vt	lh	315	7	1260	
-openai/gpt-6-astra	vt	lmh	8500	850	42500	responses https://api.ofox.ai/v1
+openai/gpt-6-astra	vt	lmh	10000	1000	50000	responses https://api.ofox.ai/v1
 bailian/qwen3.8-max-0902	vt	lm	2000	250	6000	
 google/gemini-3.8-flash	vt	lmh	1500	150	7500	gemini https://api.ofox.ai/gemini/v1beta
 qwen/qwen3.8-max-0902	vt	lm	1710	170	5140	
@@ -6700,9 +6721,9 @@ deepseek/deepseek-v4-flash-0731	t	lh	440	14	1320
 anthropic/claude-opus-5	vt	lmh	5000	500	25000	anthropic https://api.ofox.ai/anthropic/v1
 google/gemini-3.5-flash-lite	vt	lmh	300	30	2500	gemini https://api.ofox.ai/gemini/v1beta
 moonshotai/kimi-k3	vt		3000	300	15000	
-openai/gpt-5.6-luna	vt	lmh	170	17	1020	responses https://api.ofox.ai/v1
-openai/gpt-5.6-sol	vt	lmh	4250	425	25500	responses https://api.ofox.ai/v1
-openai/gpt-5.6-terra	vt	lmh	1700	170	10200	responses https://api.ofox.ai/v1
+openai/gpt-5.6-luna	vt	lmh	200	20	1200	responses https://api.ofox.ai/v1
+openai/gpt-5.6-sol	vt	lmh	5000	500	30000	responses https://api.ofox.ai/v1
+openai/gpt-5.6-terra	vt	lmh	2000	200	12000	responses https://api.ofox.ai/v1
 x-ai/grok-4.5	vt	lmh	4200	630	12600	
 anthropic/claude-sonnet-5	vt	lmh	2000	200	10000	anthropic https://api.ofox.ai/anthropic/v1
 volcengine/doubao-seed-2.1-pro	vt		708	142	3536	
@@ -6725,18 +6746,18 @@ bailian/qwen3.6-flash	vt		250	25	1500
 qwen/qwen3.6-flash	vt		250	25	1500	
 deepseek/deepseek-v4-flash-0423	t	lh	190	28	510	
 deepseek/deepseek-v4-pro-0423	t	h	1740	145	3480	
-openai/gpt-5.5	vt	lmh	4250	425	25500	responses https://api.ofox.ai/v1
+openai/gpt-5.5	vt	lmh	5000	500	30000	responses https://api.ofox.ai/v1
 moonshotai/kimi-k2.6	vt		950	160	4000	
 x-ai/grok-4.3	vt	lmh	2500	400	5000	
 anthropic/claude-opus-4.7	vt	lmh	5000	500	25000	anthropic https://api.ofox.ai/anthropic/v1
 z-ai/glm-5.1	t		1470	287	4620	
 z-ai/glm-5v-turbo	vt		1200	240	4000	
 minimax/minimax-m2.7	t		300	60	1200	
-openai/gpt-5.4-mini	vt	lmh	638	64	3825	responses https://api.ofox.ai/v1
-openai/gpt-5.4-nano	vt	lmh	170	17	1063	responses https://api.ofox.ai/v1
+openai/gpt-5.4-mini	vt	lmh	750	75	4500	responses https://api.ofox.ai/v1
+openai/gpt-5.4-nano	vt	lmh	200	20	1250	responses https://api.ofox.ai/v1
 z-ai/glm-5-turbo	t		1200	240	4000	
-openai/gpt-5.4	vt	lmh	2125	213	12750	responses https://api.ofox.ai/v1
-openai/gpt-5.4-pro	vt	mh	25500	25500	153000	responses https://api.ofox.ai/v1
+openai/gpt-5.4	vt	lmh	2500	250	15000	responses https://api.ofox.ai/v1
+openai/gpt-5.4-pro	vt	mh	30000	30000	180000	responses https://api.ofox.ai/v1
 bailian/qwen3.5-flash	vt		100	10	400	
 qwen/qwen3.5-flash	vt		100	10	400	
 google/gemini-3.1-pro-preview	vt	lmh	2000	200	12000	gemini https://api.ofox.ai/gemini/v1beta
@@ -6745,25 +6766,26 @@ volcengine/doubao-seed-2.0-code	vt		670	140	3360
 volcengine/doubao-seed-2.0-pro	vt		1440	288	7200	
 minimax/minimax-m2.5	t		300	30	1200	
 z-ai/glm-5	t		1000	200	3200	
-openai/gpt-5.3-codex	vt	lmh	1488	153	11900	responses https://api.ofox.ai/v1
+openai/gpt-5.3-codex	vt	lmh	1750	180	14000	responses https://api.ofox.ai/v1
 z-ai/glm-4.7-flashx	t		70	10	400	
 z-ai/glm-4.7	t		600	110	2200	
 google/gemini-3-flash-preview	vt	lmh	500	50	3000	
-openai/gpt-5.2	vt	lmh	1488	153	11900	responses https://api.ofox.ai/v1
+openai/gpt-5.2	vt	lmh	1750	180	14000	responses https://api.ofox.ai/v1
 x-ai/grok-4.1-fast	vt		200	50	500	
-openai/gpt-5.1	vt	lmh	1063	111	8500	responses https://api.ofox.ai/v1
-openai/gpt-5	vt	lmh	1063	111	8500	responses https://api.ofox.ai/v1
-openai/gpt-5-mini	vt	lmh	213	26	1700	responses https://api.ofox.ai/v1
-openai/gpt-5-nano	vt		43	9	340	responses https://api.ofox.ai/v1
+openai/gpt-5.1	vt	lmh	1250	130	10000	responses https://api.ofox.ai/v1
+openai/gpt-5	vt	lmh	1250	130	10000	responses https://api.ofox.ai/v1
+openai/gpt-5-mini	vt	lmh	250	30	2000	responses https://api.ofox.ai/v1
+openai/gpt-5-nano	vt		50	10	400	responses https://api.ofox.ai/v1
 bailian/qwen-flash	t		22	5	220	
 qwen/qwen-flash	t		50	10	500	
 google/gemini-2.5-flash-lite	vt		100	10	400	
 google/gemini-2.5-flash	vt		300	30	2500	
 google/gemini-2.5-pro	vt		1250	125	10000	
-openai/gpt-4o	vt		2125	1063	8500	responses https://api.ofox.ai/v1
+openai/gpt-4o	vt		2500	1250	10000	responses https://api.ofox.ai/v1
 bailian/qwen-plus	t		120	23	290	
 qwen/qwen-plus	t		200	40	1800	
 @ollama-cloud	Ollama Cloud	https://ollama.com/v1	OLLAMA_API_KEY	https://ollama.com/settings/keys	plan	
+kimi-k3.2-flash	vt	lmh	300	6	1200	
 deepseek-v4.1-flash:1214	vt	lh	150	3	600	
 ergo	t	lmh	1100	33	3300	
 glm-5.4	vt	lh	1400	260	4400	
@@ -6877,7 +6899,7 @@ tencent/hy4	vt	h	834	42	2501
 openai/gpt-6.1-terra	vt	lmh	1000	50	5000	
 kimi/kimi-k3.1-pro	vt	lh	2000	200	10000	
 minimax/minimax-m3.1-flash	vt	lmh	150	15	600	
-deepseek/deepseek-v4.1-flash-1017	vt	lh	75	3	300	
+deepseek/deepseek-v4.1-flash-1017	vt	lh	150	3	600	
 google/gemini-4-argon	vt	lmh	4000	200	20000	
 openai/gpt-6.1-sol	vt	lmh	2000	100	10000	
 anthropic/claude-sonnet-5.5	vt	lmh	2000	200	10000	
@@ -7061,8 +7083,8 @@ qwen/qwen4-35b-a3b	vt	lh	60	3	360
 moonshotai/kimi-k3.1-pro	vt	lh	2000	200	10000	
 phala/kimi-k3.1-pro-uncensored	vt	lh	2000	200	10000	
 ath-maas/ovisocr3	v		30	10	30	
-deepseek/deepseek-v4.1-flash-1017	vt	lh	300	6	1200	
-phala/deepseek-v4.1-flash-1017-uncensored	vt	lh	300	10	1200	
+deepseek/deepseek-v4.1-flash-1017	vtd	lh	300	6	1200	
+phala/deepseek-v4.1-flash-1017-uncensored	vtd	lh	300	10	1200	
 xiaomi/xiaomi-ocr-0	v		30	10	30	
 z-ai/glm-5.3-flash	vt	lh	150	30	500	
 phala/glm-5.3-uncensored	t	lh	1400	260	4400	
@@ -7281,6 +7303,7 @@ anthropic/claude-opus-5.5	vt	lmh	4000	4000	20000
 openai/gpt-6-luna	vt	lmh	100	100	500	
 openai/gpt-6-sol	vt	lmh	2000	2000	10000	
 x-ai/grok-4.7	vt	lmh	1600	1600	4800	
+deepseek/deepseek-v4.1-flash	vt	lh	300	6	1200	
 openai/gpt-6-astra	vt	lmh	10000	10000	50000	
 google/gemini-3.8-flash	vt	lmh	750	750	3750	
 anthropic/claude-fable-5.1	vt	lmh	10000	10000	50000	
@@ -7386,6 +7409,8 @@ claude-opus-5-6	vt	lmh	4000	200	20000
 claude-opus-5-6@eu	vt	lmh	4400	220	22000	
 claude-sonnet-5-6	vt	lmh	2000	100	10000	
 claude-sonnet-5-6@eu	vt	lmh	2200	110	11000	
+vertex/claude-opus-5-6	vt	lmh	4000	200	20000	
+vertex/claude-sonnet-5-6	vt	lmh	2000	100	10000	
 deepseek-v4.1-flash-1214	vt	lmh	330	66	1320	
 deepseek-v4.1-flash-1214@eu	vt	lmh	330	66	1320	
 gpt-6.3-astra	vt	lmh	8000	400	40000	
@@ -7430,6 +7455,7 @@ claude-haiku-5-5	vt	lmh	500	50	2500
 claude-haiku-5-5@apac	vt	lmh	550	55	2750	
 claude-haiku-5-5@eu	vt	lmh	550	60	2750	
 claude-haiku-5-5@us	vt	lmh	550	55	2750	
+vertex/claude-haiku-5-5@eu	vt	lmh	550	60	2750	
 mistral-large-4	vt	lmh	680	70	2090	
 mistral-large-4@eu	vt	lmh	680	70	2090	
 gpt-6.1-sol	vt	lmh	2000	100	10000	
@@ -7439,6 +7465,9 @@ claude-sonnet-5-5	vt	lmh	2000	100	10000
 claude-sonnet-5-5@apac	vt	lmh	2200	110	11000	
 claude-sonnet-5-5@eu	vt	lmh	2200	110	11000	
 claude-sonnet-5-5@us	vt	lmh	2200	110	11000	
+vertex/claude-sonnet-5-5	vt	lmh	2000	100	10000	
+vertex/claude-sonnet-5-5@eu	vt	lmh	2200	110	11000	
+vertex/claude-sonnet-5-5@us	vt	lmh	2200	110	11000	
 claude-opus-5-5	vt	lmh	4000	200	20000	
 claude-opus-5-5@apac	vt	lmh	4400	220	22000	
 claude-opus-5-5@eu	vt	lmh	4400	220	22000	
@@ -7451,6 +7480,9 @@ gpt-6-sol@eu	vt	lmh	2400	240	12000
 gpt-6-sol@us	vt	lmh	2000	200	10000	
 mimo-v2.6-flash	vt	lmh	140	3	280	
 mimo-v2.6-pro	vt	lmh	430	4	870	
+vertex/claude-opus-5-5	vt	lmh	4000	200	20000	
+vertex/claude-opus-5-5@eu	vt	lmh	4400	220	22000	
+vertex/claude-opus-5-5@us	vt	lmh	4400	220	22000	
 grok-4.7	vt	lmh	2000	500	6000	
 step-5-preview	vt	lmh	1000	50	2700	
 deepseek-v4.1-flash	vt	lmh	500	50	1500	
@@ -7486,6 +7518,8 @@ claude-opus-5	vt	lmh	5000	500	25000
 claude-opus-5@apac	vt	lmh	5500	550	27500	
 claude-opus-5@eu	vt	lmh	5500	550	27500	
 claude-opus-5@us	vt	lmh	5500	550	27500	
+vertex/claude-opus-5	vt	lmh	5000	500	25000	
+vertex/claude-opus-5@eu	vt	lmh	5500	550	27500	
 gemini-3.5-flash-lite	vt	lmh	300	30	2500	
 gemini-3.5-flash-lite@eu	vt	lmh	330	33	2750	
 gemini-3.6-flash	vt	lmh	1500	150	7000	
@@ -7508,6 +7542,9 @@ claude-sonnet-5	vt	lmh	2000	200	10000
 claude-sonnet-5@apac	vt	lmh	2200	220	11000	
 claude-sonnet-5@eu	vt	lmh	2200	220	11000	
 claude-sonnet-5@us	vt	lmh	2200	220	11000	
+vertex/claude-sonnet-5	vt	lmh	2000	200	10000	
+vertex/claude-sonnet-5@eu	vt	lmh	2200	220	11000	
+vertex/claude-sonnet-5@us	vt	lmh	2200	220	11000	
 glm-5.2	t	lmh	1200	260	4200	
 glm-5.2@eu	td	lmh	1200	260	4200	
 fugu-ultra	vt		5000	500	30000	
@@ -7525,6 +7562,8 @@ claude-opus-4-8@apac	vt	lmh	5500	550	27500
 claude-opus-4-8@eu	vt	lmh	5500	550	27500	
 gemini-3-pro-image	vt	lmh	2000	200	12000	
 gemini-3.1-flash-image	vt	lmh	500	50	3000	
+vertex/claude-opus-4-8	vt	lmh	5000	500	25000	
+vertex/claude-opus-4-8@eu	vt	lmh	5500	550	27500	
 devstral-latest	vt	lmh	440	440	2200	
 devstral-latest@eu	vt	lmh	440	440	2200	
 qwen3.7-max	t	lmh	2500	250	7500	
@@ -7548,6 +7587,8 @@ kimi-k2.6@eu	vt	lmh	800	200	3500
 grok-4.3	vt	lmh	2500	400	5000	
 claude-opus-4-7	vt	lmh	5000	500	25000	
 claude-opus-4-7@eu	vt	lmh	5500	550	27500	
+vertex/claude-opus-4-7	vt	lmh	5000	500	25000	
+vertex/claude-opus-4-7@eu	vt	lmh	5500	550	27500	
 glm-5.1	t	lmh	1400	260	4400	
 gemma-4-26b-a4b-it	vt	lmh	70	70	340	
 gemma-4-31b-it	vt	lmh	0	0	0	
@@ -7569,19 +7610,29 @@ gemini-3.1-pro-preview	vt	lmh	4000	400	18000
 claude-sonnet-4-6	vt	lmh	3000	300	15000	
 claude-sonnet-4-6@eu	vt	lmh	3300	330	16500	
 claude-sonnet-4-6@us	vt	lmh	3300	330	16500	
+vertex/claude-sonnet-4-6	vt	lmh	3000	300	15000	
+vertex/claude-sonnet-4-6@europe-west1	vt	lmh	3300	330	16500	
+vertex/claude-sonnet-4-6@us-east5	vt	lmh	3300	330	16500	
 seed-2.0-code	vt	lmh	500	100	3000	
 seed-2.0-pro	vt	lmh	500	100	3000	
 claude-opus-4-6	vt	lmh	5000	500	25000	
 claude-opus-4-6@eu	vt	lmh	5500	550	27500	
 gpt-5.3-codex	vt	lmh	1750	175	14000	
+vertex/claude-opus-4-6	vt	lmh	5000	500	25000	
 kimi-k2.5@eu	vt	lmh	720	720	3600	
 claude-opus-4-5	vt	lmh	5000	500	25000	
 claude-opus-4-5@eu	vt	lmh	5500	550	27500	
 claude-opus-4-5@us	vt	lmh	5500	550	27500	
+vertex/claude-opus-4-5	vt	lmh	5000	500	25000	
+vertex/claude-opus-4-5@europe-west1	vt	lmh	5500	550	27500	
+vertex/claude-opus-4-5@us-east5	vt	lmh	5500	550	27500	
 gpt-5.1@eu	vt	lmh	1375	138	11000	
 claude-haiku-4-5	vt	lmh	1000	100	5000	
 claude-haiku-4-5@eu	vt	lmh	1100	110	5500	
 claude-haiku-4-5@us	vt	lmh	1100	110	5500	
+vertex/claude-haiku-4-5	vt	lmh	1000	100	5000	
+vertex/claude-haiku-4-5@europe-west1	vt	lmh	1100	110	5500	
+vertex/claude-haiku-4-5@us-east5	vt	lmh	1100	110	5500	
 claude-sonnet-4-5	vt	lmh	6000	600	22500	
 claude-sonnet-4-5@eu	vt	lmh	6600	600	24750	
 claude-sonnet-4-5@us	vt	lmh	6600	600	24750	
@@ -7618,7 +7669,7 @@ gemini-3.5-flash-lite	vt	lmh	300	30	2500
 kimi-k3	vt	lh	1500	1500	10000	
 claude-sonnet-5	vt	lmh	2000	2000	10000	
 glm-5.2	t	h	563	563	1800	
-deepseek-v4-pro	t	lh	900	900	1700	
+deepseek-v4-pro	t	lh	660	660	1980	
 gemini-3.1-pro-preview	vt	lmh	4000	400	18000	
 @routing-run	routing.run	https://api.routing.run/v1	ROUTING_RUN_API_KEY	https://app.routing.run/docs		
 kimi-k2.7-code	vt		275	275	1100	
@@ -7660,6 +7711,7 @@ GLM-5.3	t	lh	2800	140	8800
 gemma-4-31B-it	vt		380	380	1150	
 gpt-oss-120b	t	lmh	220	220	590	
 @sandbase	SandBase	https://api.sandbase.ai/v1	SANDBASE_API_KEY	https://www.sandbase.ai/docs/model-api-reference/llm-models		<svg viewBox="0 0 24 24"><path fill="#cdd2dc" fill-rule="evenodd" d="M7 2.5h10a4.5 4.5 0 0 1 4.5 4.5v1A4.5 4.5 0 0 1 17 12.5H7A4.5 4.5 0 0 1 2.5 8V7A4.5 4.5 0 0 1 7 2.5Zm1.5 4A1.5 1.5 0 1 0 8.5 9.5a1.5 1.5 0 0 0 0-3Zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3ZM5 14h9.5a4.5 4.5 0 0 1 0 9H9a6.5 6.5 0 0 1-6.5-6.5A2.5 2.5 0 0 1 5 14Zm.5 3.5a1 1 0 1 0 0 2h3a1 1 0 1 0 0-2h-3Z"/></svg>
+deepseek/deepseek-v4.1-flash-1214:free	vt	lh	0	0	0	
 z-ai/glm-5.3-flash	vt	lh	150	30	500	
 z-ai/glm-5.3	t	lh	1400	260	4400	
 moonshotai/kimi-k3	vt	lh	3000	300	15000	
@@ -7706,7 +7758,7 @@ claude-sonnet-5-5	vt	lmh	1030	52	5150	anthropic https://api.saygm.com/v1
 claude-opus-5-5	vt	lmh	2060	103	10300	anthropic https://api.saygm.com/v1
 gpt-6-luna	vt	lmh	83	9	412	responses https://api.saygm.com/v1
 gpt-6-sol	vt	lmh	1030	103	5150	responses https://api.saygm.com/v1
-deepseek-v4.1-flash	vt	lh	279	6	1113	
+deepseek-v4.1-flash	vt	lh	245	5	977	
 gpt-6-astra	vt	lmh	5150	515	25750	responses https://api.saygm.com/v1
 gemini-3.8-flash	vt	lmh	580	58	2897	gemini https://api.saygm.com/v1beta
 claude-fable-5-1	vt	lmh	5150	129	25750	anthropic https://api.saygm.com/v1
@@ -8117,7 +8169,7 @@ glm-5.3	t	lh	1400	260	4400
 deepseek-v4-pro-0813	t	lh	660	22	1980	
 deepseek/deepseek-v4-pro	t	lh	660	22	1980	
 kimi-k3	vt	lh	3000	300	15000	
-hy3	t	lh	132	33	528	
+hy3	td	lh	132	33	528	
 glm-5.2	t	h	1400	260	4400	
 kimi-k2.7-code	vt		950	190	4000	
 kimi-k2.7-code-highspeed	vt		1900	380	8000	
@@ -8197,7 +8249,7 @@ gpt-5.6-terra	vt	lmh
 @togetherai	Together AI	https://api.together.ai/v1	TOGETHER_API_KEY	https://api.together.ai/settings/api-keys		
 deepseek-ai/DeepSeek-V4.1-Flash-1214	vt	lh	240	5	960	
 deepseek-ai/DeepSeek-V4.1-Flash-1214-fast	vt	lh	480	10	1920	
-deepseek-ai/DeepSeek-V4.1-Flash-1214-spot	vt	lh	75	2	300	
+deepseek-ai/DeepSeek-V4.1-Flash-1214-spot	vt	lh	90	2	360	
 stepfun-ai/Step-5	vt	lmh	1000	100	2700	
 thinkingmachines/Inkling-2-Small	vt	lmh	300	30	1000	
 ricursive-ai/Ripple-65B-Preview	t		200	20	600	
@@ -8351,7 +8403,7 @@ subquadratic/subq-savant-1.5	t	lmh	53	10	264
 google/gemini-helium	vt	lmh	1583	80	7913	
 mistralai/mistral-5-flash	vt	lh	222	27	633	
 mistralai/mistral-5-nano	vt	lh	111	14	317	
-deepseek/deepseek-v4.1-flash-1214	vt	lh	53	10	254	
+deepseek/deepseek-v4.1-flash-1214	vt	lh	53	10	85	
 deepseek/deepseek-v4.1-flash-1214-fast	vt	lh	264	10	1055	
 openai/gpt-6.3-astra	vt	lmh	8440	422	42200	
 meta/muse-ember-1.1	vt	lmh	74	10	370	
@@ -8379,7 +8431,7 @@ openai/gpt-6.1-terra	vt	lmh	1055	53	5275
 moonshotai/kimi-k3.1-pro	vt	lh	254	127	4157	
 moonshotai/kimi-k3.1-pro-highspeed	vt	lh	4220	211	21100	
 minimax/minimax-m3.1-flash	vt	lmh	159	16	633	
-deepseek/deepseek-v4.1-flash-1017	vt	lh	53	10	254	
+deepseek/deepseek-v4.1-flash-1017	vt	lh	53	10	112	
 deepseek/deepseek-v4.1-flash-1017-fast	vt		633	633	2532	
 elorian/glimpse	vt		633	64	3165	
 nvidia/nemotron-3.5-super-vl	vt		106	85	422	
@@ -8388,7 +8440,7 @@ google/gemini-4-argon	vt	lmh	4220	211	21100
 meta/muse-wonder	vt	lmh	4220	211	21100	
 anthropic/claude-haiku-5.5	vt	lmh	106	11	528	
 mistralai/mistral-large-4	vt	lmh	739	74	2216	
-reflection/beam-1.0-501b-a23b	t	lmh	275	43	915	
+reflection/beam-1.0-501b-a23b	t	lmh	275	43	1003	
 inclusionai/ling-3.1-flash	t		317	64	950	
 openai/gpt-6.1-sol	vt	lmh	2110	106	10550	
 anthropic/claude-sonnet-5.5	vt	lmh	2110	106	10550	
@@ -8401,7 +8453,6 @@ xiaomi/mimo-v2.6-pro	vt		409	10	827
 xiaomi/mimo-v2.6-pro-ultraspeed	t		4590	38	9179	
 x-ai/grok-4.7	vt	lmh	2110	528	6330	
 z-ai/glm-5.3-flashx	vt	lh	391	80	1319	
-stepfun/step-5-preview	vt	lmh	1055	106	2849	
 moonshotai/kimi-k2.8-preview	t	lh	1055	264	4220	
 deepseek/deepseek-v4.1-flash	vt	lh	53	10	254	
 openai/gpt-6-astra	vt	lmh	10550	1055	52750	
@@ -8423,7 +8474,7 @@ x-ai/grok-4.6	vt	lmh	2110	528	6330
 nvidia/nemotron-3.5-lightning	t		44	22	152	
 meta/muse-spark-1.2	vt	lmh	1319	159	4484	
 qwen/qwen3.8-max	vt	lm	1477	185	4431	
-deepseek/deepseek-v4-flash-0731	t	lh	64	16	190	
+deepseek/deepseek-v4-flash-0731	t	lh	64	16	159	
 deepseek/deepseek-v4-flash-0731-fast	t		138	30	243	
 anthropic/claude-opus-5	vt	lmh	5275	528	26375	
 google/gemini-3.5-flash-lite	vt	lmh	317	32	2638	
@@ -8441,7 +8492,7 @@ trustedrouter/synth	vt	lmh
 trustedrouter/synth-code	vt	lmh				
 z-ai/glm-5.2	t	h	201	190	1583	
 moonshotai/kimi-k2.7-code	vt		633	127	3165	
-moonshotai/kimi-k2.7-code-highspeed	vt		2005	401	8440	
+moonshotai/kimi-k2.7-code-highspeed	t		2005	401	8440	
 anthropic/claude-fable-5	vt	lmh	10550	1055	52750	
 nvidia/nemotron-3-ultra-550b-a55b	t	mh	528	106	2321	
 qwen/qwen3.7-plus	vt		422	85	1688	
@@ -8449,7 +8500,6 @@ minimax/minimax-m3	vt		243	53	1013
 trustedrouter/e2e	vt	lmh				
 trustedrouter/fast	vt	lmh				
 trustedrouter/zdr	vt	lmh				
-stepfun/step-3.7-flash	vt	lmh	211	43	1214	
 anthropic/claude-opus-4.8	vt	lmh	5275	528	26375	
 qwen/qwen3.7-max	t		2638	528	7913	
 google/gemini-3.5-flash	vt	lmh	1583	159	9495	
@@ -8525,12 +8575,10 @@ anthropic/claude-haiku-4.5	vt		1055	106	5275
 qwen/qwen3-vl-8b-instruct	vt		190	190	718	
 qwen/qwen3-vl-30b-a3b-instruct	vt		159	159	528	
 z-ai/glm-4.6	t		454	85	1847	
-zai-org/glm-4.6	t		581	117	2321	
 deepseek/deepseek-v3.2-exp	t		285	285	433	
 qwen/qwen3-vl-235b-a22b-instruct	vt		211	117	929	
 qwen/qwen3-vl-plus	vt		211	22	1055	
 deepseek/deepseek-v3.1-terminus	t		285	285	1055	
-moonshotai/kimi-k2-0905	t		633	633	2638	
 qwen/qwen3-next-80b-a3b-instruct	t		95	95	1161	
 deepseek/deepseek-v3.1	t		264	138	1003	
 openai/gpt-oss-120b	t	lmh	32	32	180	
@@ -8540,11 +8588,9 @@ qwen/qwen-flash	t		53	10	422
 qwen/qwen3-30b-a3b-instruct-2507	t		95	95	317	
 qwen/qwen3-coder-flash	t		317	32	1583	
 z-ai/glm-4.5-air	t		148	148	908	
-zai-org/glm-4.5-air	t		138	27	897	
 google/gemini-2.5-flash-lite	vt		106	11	422	
 qwen/qwen3-coder-480b-a35b-instruct	t		401	401	1636	
 qwen/qwen3-235b-a22b-instruct-2507	t		95	95	581	
-moonshotai/kimi-k2-instruct	t		602	602	2427	
 mistralai/devstral-small-2507	t		739	43	1224	
 cognitivecomputations/dolphin-mistral-24b-venice-edition	t		739	43	1224	
 tngtech/deepseek-r1t2-chimera	t		1055	22	2770	
@@ -8717,14 +8763,14 @@ xiaomi-mimo-v2-6-flash	vt	lmh	140	3	280
 grok-4-7	vt	lmh	4530	1130	13600	
 openai-gpt-6-astra	vt	lmh	10000	1000	50000	
 openai-gpt-6-astra-pro	vt	lmh	10000	1000	50000	
-gemini-3-8-flash	vt	lmh	938	94	4688	
+gemini-3-8-flash	vt	lmh	1875	188	9375	
 claude-fable-5-1	vt	lmh	10000	250	50000	
 qwen-3-8-flash	vt		140	14	490	
 z-ai-glm-5-3-flash	vt		150	30	500	
 qwen-3-8-27b	vt	lm	225	225	1600	
 z-ai-glm-5-3	t		1750	325	5500	
 deepseek-v4-pro-0813	t	lh	1650	165	4950	
-gemini-3-7-flash	vt	lmh	938	94	4688	
+gemini-3-7-flash	vt	lmh	1875	188	9375	
 grok-4-6	vt	lmh	4530	1130	13600	
 qwen-3-8-2-4t-a95b	t		2000	250	6000	
 deepseek-v4-flash-0731	td	lh	130	28	260	
@@ -8732,7 +8778,7 @@ deepseek-v4-flash-0731-fast	td	lh	350	88	700
 claude-opus-5	vt	lmh	5000	500	25000	
 claude-opus-5-fast	vt	lmh	10000	1000	50000	
 gemini-3-5-flash-lite	vt	lmh	375	38	3125	
-gemini-3-6-flash	vt	lmh	938	94	4688	
+gemini-3-6-flash	vt	lmh	1875	188	9375	
 qwen-3-8-max	vt		2500	313	7500	
 kimi-k3	vt	lh	3750	375	18750	
 kimi-k3-fast-api	vt	lh	4500	450	22500	
@@ -8798,6 +8844,7 @@ openai-gpt-4o-2024-11-20	vtd		2500	1250	10000
 llama-3.2-3b	t		150	150	600	
 openai-gpt-4o-mini-2024-07-18	vtd		150	75	600	
 @verda	Verda	https://inference.verda.com/v1	VERDA_INFERENCE_API_KEY	https://docs.verda.com/inference/quickstart/		<svg viewBox="0 0 317.2 292.01"><path fill="#cdd2dc" d="M230.69,125.43c4.8,0,8.7-3.93,8.7-8.77s-3.9-8.77-8.7-8.77c-3.33,0-6.05-2.74-6.05-6.11s2.71-6.09,6.05-6.09c4.8,0,8.7-3.93,8.7-8.77s-3.9-8.77-8.7-8.77-8.7,3.93-8.7,8.77c0,3.36-2.71,6.09-6.05,6.09-4.8,0-8.7,3.93-8.7,8.77,0,3.37-2.72,6.11-6.06,6.11-4.8,0-8.7,3.93-8.7,8.77,0,3.36-2.71,6.09-6.05,6.09-4.8,0-8.7,3.93-8.7,8.77,0,3.36-2.71,6.09-6.05,6.09-4.81,0-8.72,3.94-8.72,8.78s3.91,8.77,8.72,8.77c3.33,0,6.05,2.73,6.05,6.09,0,4.84,3.9,8.77,8.7,8.77,3.33,0,6.05,2.73,6.05,6.09,0,4.84,3.9,8.78,8.7,8.78,3.34,0,6.06,2.73,6.06,6.09,0,4.84,3.9,8.77,8.7,8.77,3.33,0,6.05,2.73,6.05,6.09,0,4.84,3.9,8.77,8.7,8.77s8.7-3.93,8.7-8.77-3.9-8.77-8.7-8.77c-3.33,0-6.05-2.73-6.05-6.09s2.71-6.09,6.05-6.09c4.8,0,8.7-3.94,8.7-8.78s-3.9-8.77-8.7-8.77c-3.33,0-6.05-2.73-6.05-6.09s2.71-6.09,6.05-6.09c4.8,0,8.7-3.93,8.7-8.77s-3.9-8.78-8.7-8.78c-3.33,0-6.05-2.73-6.05-6.09s2.71-6.09,6.05-6.09ZM201.18,123.89c4.22,0,7.65,3.43,7.65,7.64s-3.43,7.64-7.65,7.64-7.63-3.43-7.63-7.64,3.42-7.64,7.63-7.64ZM186.32,154.03c-4.21,0-7.64-3.42-7.64-7.63s3.43-7.65,7.64-7.65,7.64,3.43,7.64,7.65-3.43,7.63-7.64,7.63ZM201.18,168.89c-4.21,0-7.63-3.43-7.63-7.64s3.42-7.64,7.63-7.64,7.65,3.43,7.65,7.64-3.43,7.64-7.65,7.64ZM216.05,183.75c-4.21,0-7.64-3.43-7.64-7.65s3.43-7.63,7.64-7.63,7.64,3.42,7.64,7.63-3.43,7.65-7.64,7.65ZM216.05,154.03c-4.21,0-7.64-3.42-7.64-7.63s3.43-7.65,7.64-7.65,7.64,3.43,7.64,7.65-3.43,7.63-7.64,7.63ZM216.05,124.32c-4.21,0-7.64-3.43-7.64-7.64s3.43-7.64,7.64-7.64,7.64,3.43,7.64,7.64-3.43,7.64-7.64,7.64ZM81.89,78.83c-1.58-1.42-4.1-.3-4.1,1.83v14.72c0,.89.43,1.72,1.16,2.24l63.18,41.5c.52.37.1,1.18-.5.96l-60.17-22.06c-1.78-.65-3.67.67-3.67,2.56v12.04c0,1.33.96,2.47,2.28,2.69l61.7,10.29c.91.15.91,1.46,0,1.62l-61.7,10.28c-1.32.22-2.28,1.36-2.28,2.69v12.04c0,1.9,1.89,3.22,3.67,2.56l60.17-22.06c.6-.22,1.02.59.5.96l-63.18,41.49c-.73.51-1.16,1.35-1.16,2.24v14.72c0,2.13,2.52,3.25,4.1,1.83l72.8-65.53c1.2-1.08,1.2-2.97,0-4.06l-72.8-65.53Z"/></svg>
+kimi-k3-2-flash	vt	lmh	300	6	1200	
 deepseek-4-1-flash-1214	vt	lh	300	12	1200	
 glm-5-4	vt	lmh	1400	260	4400	
 kimi-k3-1-pro	vt	lh	2000	200	10000	
@@ -8884,7 +8931,7 @@ Qwen4-35B-A3B	t	lh	30	3	180
 Ergo	t		1000	30	3000	
 GLM-5.4	t	lh	1200	220	4000	
 Kimi-K3.1-Pro	vt	h	1800	180	9000	
-Kimi-K3.1-Pro-US	vt	h	1800	180	8100	
+Kimi-K3.1-Pro-US	vt	h	1800	180	6500	
 DeepSeek-V4.1-Flash-1017	vt	lh	66	7	500	
 DeepSeek-V4.1-Flash	vt	lh	190	12	650	
 GLM-5.3-Flash	vt	lh	50	30	200	
