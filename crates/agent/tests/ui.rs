@@ -3163,6 +3163,23 @@ fn a_finished_guide_runs_the_first_task_with_one_button() {
 
 #[test]
 #[ignore = "opens windows, run only inside a dedicated xvfb-run"]
+fn a_provider_used_before_stands_beside_the_common_ones() {
+    let (_dir, ui) = bar_with_stub(
+        "show_guide = true\nsaved_models = { mistral = 'mistral-large-latest' }\n",
+        VOICE_STUB,
+    );
+    let (c, root, _, _) = connect();
+    let page = settings_window(&c, root);
+    shoot_page(&c, root, page, "guide-used-provider");
+    // After the five common ones, where "More providers" would be.
+    type_keys(&c, &[TAB; 6]);
+    type_keys(&c, &[RETURN]);
+    saved(&ui, r#"engine = "mistral""#);
+    saved(&ui, r#"model = "mistral-large-latest""#);
+}
+
+#[test]
+#[ignore = "opens windows, run only inside a dedicated xvfb-run"]
 fn an_existing_config_is_not_guided() {
     opens_nothing("");
     opens_nothing("engine = 'openai'\n");

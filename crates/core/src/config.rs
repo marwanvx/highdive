@@ -126,7 +126,9 @@ fn switch_engine(doc: &mut toml_edit::DocumentMut, new: &str) -> io::Result<()> 
             .entry(table)
             .or_insert_with(|| toml_edit::value(toml_edit::InlineTable::new()));
         if let Some(saved) = item.as_table_like_mut() {
-            if value.is_empty() {
+            // Left at its default model it has nothing to keep, but Settings lists it as used.
+            let used = providers::find(engine).is_some_and(|p| !p.model.is_empty());
+            if value.is_empty() && !used {
                 saved.remove(engine);
             } else {
                 saved.insert(engine, toml_edit::value(value));
@@ -1535,6 +1537,12 @@ mod tests {
             chosen(&[("engine", "compatible-anthropic")]),
             is("c", "https://claude.example")
         );
+        // Settings lists those used before, also one left at its default model.
+        chosen(&[("engine", "deepseek")]);
+        assert_eq!(chosen(&[("engine", "codex")]).0, "");
+        let used = load_from(home.path()).unwrap().saved_models;
+        assert!(used.contains_key("deepseek") && used.contains_key("openrouter"));
+        assert_eq!(chosen(&[("engine", "deepseek")]).0, "");
     }
 
     #[test]

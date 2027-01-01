@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- **Providers you have used stay in the main list.** One you picked under **More providers** now stands beside ChatGPT, Claude and the others, so you can switch back in one click.
+
 ## [0.5.0] - 2027-01-01
 
 - **Use your Claude plan, without an API key.** Choose **Claude plan** under **Settings → AI provider and key**. It runs the Claude Code you are signed in to, on Linux and Windows. Nobody has tried it on a real Windows PC yet.
