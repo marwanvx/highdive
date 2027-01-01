@@ -15,9 +15,7 @@ You choose the AI.
 
 **[Download](#download)** · [What it can do](#give-it-the-whole-job) · [Compare with Skydive](#highdive-and-skydive) · [Choose an AI](#choose-your-ai) · [Safety](#you-stay-in-control) · [Questions](#questions)
 
-<img src="docs/screenshots/demo.gif" width="860" alt="You type: Compare these laptops and make a table. Highdive opens three laptop pages, reads them, fills in a table, marks the best one and says why.">
-
-<sub>An animation made with Highdive's real bar. The shop and the table are only examples.</sub>
+<img src="docs/screenshots/demo.gif" width="860" alt="You type: Open weavesilk.com and draw a big glowing butterfly in several colours. Highdive opens the page in Chrome, picks the colours and draws the wings, the body and the antennae with the mouse, then says it is done.">
 
 </div>
 
