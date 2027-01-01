@@ -408,9 +408,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Codex<R, W> {
         }
     }
 
-    /// For the turns that follow, on the same warm thread.
-    pub fn set_thinking(&mut self, thinking: crate::Thinking) {
-        self.thinking = thinking;
+    /// Fixed for the thread: after a change in the middle of one, models ended their turn with the
+    /// task unfinished (openai/codex#60133).
+    pub fn thinking(&self) -> crate::Thinking {
+        self.thinking
     }
 
     /// Whether the thread's model takes the user's voice itself.

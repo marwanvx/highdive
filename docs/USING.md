@@ -61,7 +61,7 @@ Highdive remembers the conversation while it runs, so "continue" or "no, the oth
 
 The conversation survives a stop, a lost connection, a busy provider and changes to approvals, limits or pointer speed. With an API key it also survives new custom instructions, and a change of model with Anthropic or an OpenAI-compatible service.
 
-A new one starts when you change the provider, server or key, edit or delete a memory, after an error that would repeat, and two quiet hours after a finished task. With the ChatGPT plan, a change of model or instructions starts one too. Highdive tells you when it began a new conversation, and why.
+A new one starts when you change the provider, server or key, edit or delete a memory, after an error that would repeat, and two quiet hours after a finished task. With the ChatGPT plan, a change of model, thinking level or instructions starts one too. Highdive tells you when it began a new conversation, and why.
 
 ## Approving
 

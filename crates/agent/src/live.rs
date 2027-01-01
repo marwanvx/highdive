@@ -124,6 +124,12 @@ fn about_current(custom: &str, memory_current: impl FnOnce(bool) -> bool) -> boo
         .is_ok_and(|now| now.custom_instructions == custom && memory_current(now.memory))
 }
 
+/// Whether a Codex thread opened with these is still what the user has chosen.
+fn codex_current(consent: &Consent, thinking: highdive_core::Thinking) -> bool {
+    highdive_core::codex_consent().is_ok_and(|now| now.as_ref() == Some(consent))
+        && highdive_core::request_settings().is_ok_and(|now| now.thinking == thinking)
+}
+
 pub struct CodexSession<D> {
     codex: Codex<ChildStdout, ChildStdin>,
     consent: Consent,
@@ -166,14 +172,13 @@ impl<D: Desktop> Session for CodexSession<D> {
         let settings = highdive_core::request_settings()?;
         self.host.set_approvals(settings.approvals);
         self.host.set_glide(settings.glide);
-        self.codex.set_thinking(settings.thinking);
         ask(&mut self.codex, &mut self.host, request)
             .await
             .map_err(io::Error::other)
     }
 
     async fn reusable(&self) -> bool {
-        highdive_core::codex_consent().is_ok_and(|current| current.as_ref() == Some(&self.consent))
+        codex_current(&self.consent, self.codex.thinking())
             && about_current(&self.custom, |on| self.host.memory_current(on))
     }
 
@@ -963,6 +968,35 @@ mod tests {
         },
         time::Duration,
     };
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_thinking_level_begins_a_new_codex_thread() {
+        const TEST: &str = "live::tests::a_new_thinking_level_begins_a_new_codex_thread";
+        // The settings are the user's, so this gets a process with a home of its own.
+        if std::env::var_os("HIGHDIVE_TEST_THINKING").is_some() {
+            use highdive_core::Thinking::{High, Medium};
+            let consent = highdive_core::codex_consent().unwrap().unwrap();
+            assert!(codex_current(&consent, High));
+            assert!(!codex_current(&consent, Medium));
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("highdive")).unwrap();
+        let config = "engine = 'codex'\ncodex_consent = true\nthinking = 'high'\n";
+        std::fs::write(home.path().join("highdive/config.toml"), config).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST])
+            .env("HIGHDIVE_TEST_THINKING", "1")
+            .envs(
+                ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]
+                    .map(|var| (var, home.path())),
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

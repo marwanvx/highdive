@@ -144,7 +144,7 @@ Everything else uses the pointer: coordinates, right, middle and double clicks, 
 
 A session (engine and desktop) is built on the first request and reused while engine, model, endpoint, key and Codex path are unchanged. It is dropped after an error or forced stop. Before each send, the keyed engines check again that the provider and endpoint are still the chosen ones, and Codex checks that Codex still is. A model change applies from the next request.
 
-`thinking` is low, medium or high, never off. Which levels a model takes comes from the [provider list](#key-based-engines), read by Settings and by the engine; a level the model lacks becomes the next one up. An unlisted model gets no setting and shows no choice, because it may refuse an unknown field.
+`thinking` is low, medium or high, never off. Which levels a model takes comes from the [provider list](#key-based-engines), read by Settings and by the engine; a level the model lacks becomes the next one up. An unlisted model gets no setting and shows no choice, because it may refuse an unknown field. A Codex thread keeps the level it was opened with: after a change in the middle of one, GPT-6 Luna often ends its turn with the task unfinished ([openai/codex#60133](https://github.com/openai/codex/issues/60133)), so a new level begins a new conversation.
 
 ### Key-based engines
 

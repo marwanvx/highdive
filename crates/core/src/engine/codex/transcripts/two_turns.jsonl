@@ -3,7 +3,7 @@
 {"out":{"method":"item/started","params":{"threadId":"th1","turnId":"t1","item":{"type":"agentMessage","id":"m","text":""}}}}
 {"out":{"method":"item/completed","params":{"threadId":"th1","turnId":"t1","item":{"type":"agentMessage","id":"m","text":"one"}}}}
 {"out":{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"t1","items":[],"status":"completed"}}}}
-{"in":{"id":6,"method":"turn/start","params":{"threadId":"th1","input":[{"type":"text","text":"again"}],"effort":"high"}}}
+{"in":{"id":6,"method":"turn/start","params":{"threadId":"th1","input":[{"type":"text","text":"again"}],"effort":"low"}}}
 {"out":{"id":6,"result":{"turn":{"id":"t2","items":[],"status":"inProgress"}}}}
 {"out":{"method":"item/started","params":{"threadId":"th1","turnId":"t2","item":{"type":"agentMessage","id":"m","text":""}}}}
 {"out":{"method":"item/completed","params":{"threadId":"th1","turnId":"t2","item":{"type":"agentMessage","id":"m","text":"two"}}}}
