@@ -2,8 +2,10 @@
 # $dry: everything but sending the task, to check the screen before spending a real run.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$dry = $false
-$prompt = 'Open weavesilk.com and draw a big glowing phoenix with its wings spread, in fire colours'
+$dry = $true
+$prompts = 'Open Notepad and write a short email inviting a friend to try Highdive',
+    'Add a haiku about it at the end',
+    'Now switch Windows to dark mode'
 $out = $env:HIGHDIVE_SHOTS
 New-Item $out -ItemType Directory -Force | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -18,7 +20,6 @@ function Shot([string]$name) {
     $g.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
     $g.Dispose(); $bitmap.Save("$out\$name.png"); $bitmap.Dispose()
 }
-function Browsers { Get-Process chrome, msedge, firefox -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 }
 function Quiet-Desktop {
     Get-Process ServerManager, AzureArcSysTray -ErrorAction SilentlyContinue | Stop-Process -Force
     # The runner's paging-file notice, and this script's own terminal.
@@ -71,21 +72,30 @@ if (-not (Test-Path $toast)) { New-Item $toast | Out-Null }
 Set-ItemProperty $toast ToastEnabled 0 -Type DWord -ErrorAction SilentlyContinue
 New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff' -Force | Out-Null
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' HideIcons 1 -Type DWord
-Set-ItemProperty 'HKCU:\Control Panel\Colors' Background '16 18 24'
 Set-ItemProperty 'HKCU:\Control Panel\Desktop' PaintDesktopVersion 0
-[Hd.Win]::SystemParametersInfo(20, 0, '', 3) | Out-Null
+# A soft blue to purple background.
+$wall = "$env:RUNNER_TEMP\wall.png"
+$bitmap = [System.Drawing.Bitmap]::new(1920, 1080)
+$g = [System.Drawing.Graphics]::FromImage($bitmap)
+$brush = [System.Drawing.Drawing2D.LinearGradientBrush]::new([System.Drawing.Rectangle]::new(0, 0, 1920, 1080), [System.Drawing.Color]::FromArgb(64, 120, 242), [System.Drawing.Color]::FromArgb(142, 84, 214), 35.0)
+$g.FillRectangle($brush, 0, 0, 1920, 1080)
+$g.Dispose(); $bitmap.Save($wall); $bitmap.Dispose()
+Set-ItemProperty 'HKCU:\Control Panel\Desktop' WallpaperStyle '10'
+# Large enough to read in a video.
+New-Item 'HKCU:\Software\Microsoft\Notepad' -ErrorAction SilentlyContinue | Out-Null
+Set-ItemProperty 'HKCU:\Software\Microsoft\Notepad' iPointSize 160 -Type DWord
 Stop-Process -Name explorer -Force
 Start-Sleep 8
+[Hd.Win]::SystemParametersInfo(20, 0, $wall, 3) | Out-Null
 Quiet-Desktop
 
-# Visit the site once, as a person's browser would have, and leave the window maximised.
-Start-Process 'https://weavesilk.com'
-Start-Sleep 20
-Browsers | ForEach-Object { [Hd.Win]::ShowWindow($_.MainWindowHandle, 3) | Out-Null; "browser: $($_.Name)" }
-Start-Sleep 5
-Shot warm
-Browsers | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-Start-Sleep 5
+if ($dry) {
+    # What the task will meet.
+    Start-Process notepad; Start-Sleep 6; Shot notepad
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Process 'ms-settings:personalization-colors'; Start-Sleep 10; Shot colors
+    Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
+}
 
 Quiet-Desktop
 Start-Process $hd
@@ -102,30 +112,33 @@ $ffmpeg = [Diagnostics.Process]::Start($info)
 $chats = "$env:LOCALAPPDATA\highdive\chats"
 try {
     Start-Sleep 2
-    & $hd type | Out-Host
-    if ($LASTEXITCODE) { throw "the text box did not open: $LASTEXITCODE" }
-    Start-Sleep 2
-    Shot box
-    foreach ($c in $prompt.ToCharArray()) { [System.Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds 35 }
-    Start-Sleep 1
-    Shot typed
-    if ($dry) {
-        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-        Start-Sleep 3
-    } else {
+    $number = 0
+    foreach ($prompt in $prompts) {
+        $number++
+        & $hd type | Out-Host
+        if ($LASTEXITCODE) { throw "the text box did not open: $LASTEXITCODE" }
+        Start-Sleep 1
+        foreach ($c in $prompt.ToCharArray()) { [System.Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds 35 }
+        Start-Sleep -Milliseconds 500
+        Shot "typed$number"
+        if ($dry) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep 2
+            break
+        }
         [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
         $started = Get-Date
-        $end = $null
-        while (-not $end) {
-            Start-Sleep 3
+        do {
+            Start-Sleep 2
             $waited = ((Get-Date) - $started).TotalSeconds
             $files = Get-ChildItem $chats -File -ErrorAction SilentlyContinue
             if (-not $files -and $waited -gt 30) { throw 'the request was not sent' }
-            if ($files) { $end = $files | Get-Content | Select-String -SimpleMatch '"event":"end"' | Select-Object -Last 1 }
-            if ($waited -gt 480) { throw 'the task did not end in 8 minutes' }
-        }
-        "ended: $($end.Line)"
-        Start-Sleep 5
+            $ends = @(if ($files) { $files | Get-Content | Select-String -SimpleMatch '"event":"end"' })
+            if ($waited -gt 240) { throw "request $number did not end in 4 minutes" }
+        } until ($ends.Count -ge $number)
+        "ended after $([int]$waited) s: $($ends[-1].Line)"
+        Shot "done$number"
+        Start-Sleep 2
     }
 }
 finally {
