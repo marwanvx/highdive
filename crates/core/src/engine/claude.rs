@@ -116,6 +116,9 @@ fn command(claude: &Path, consent: &Consent, thinking: crate::Thinking) -> Comma
         // It shortens the conversation by itself, but only near the model's limit, and every reply
         // reads it all again.
         .env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "100000")
+        // On a bad line some connections never open, and it would wait minutes before it tries again.
+        // It adds a second for every 32 KB it sends, so a slow upload is not cut off.
+        .env("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS", "15000")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     cmd
