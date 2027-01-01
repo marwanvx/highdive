@@ -43,19 +43,18 @@ fn in_apartment<T: Send>(work: impl FnOnce() -> io::Result<T> + Send) -> io::Res
 
 /// Start `program` with administrator rights through Windows's own question, which only the
 /// user can answer. False when the answer was no.
-pub fn run_elevated(program: &Path, argument: &str) -> io::Result<bool> {
-    let (file, argument) = (HSTRING::from(program.as_os_str()), HSTRING::from(argument));
+pub fn run_elevated(program: &Path) -> io::Result<bool> {
+    let file = HSTRING::from(program.as_os_str());
     in_apartment(move || {
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
             lpVerb: w!("runas"),
             lpFile: PCWSTR(file.as_ptr()),
-            lpParameters: PCWSTR(argument.as_ptr()),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        // SAFETY: the structure and the strings it points to live through the call.
+        // SAFETY: the structure and the string it points to live through the call.
         match unsafe { ShellExecuteExW(&mut info) } {
             Ok(()) => Ok(true),
             Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(false),

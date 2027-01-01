@@ -150,7 +150,7 @@ What differs from the rest of this page:
 
 - Run a command as `highdive <command>` in a terminal opened in that folder (`.\highdive` in PowerShell). There is no extension and no `setup screen`.
 - The type shortcut is Ctrl+Alt+Enter and the talk key Windows+Alt+Space. The talk key works once a voice model is chosen.
-- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. To let Highdive control an administrator window, press **Restart as administrator** on the bar (shown if your account is an administrator) and allow it when Windows asks. The task ends, and until you quit, Highdive has administrator rights. Double Escape does not work over an administrator window; use Stop.
+- While an administrator window, a permission prompt or the lock screen is in front, the bar says what it is waiting for. The task goes on when you are back in another window. To let Highdive control an administrator window, press **Restart as administrator** on the bar (shown if your account is an administrator) and allow it when Windows asks. The task ends, and until you quit, Highdive has administrator rights. Starting it with **Run as administrator** does the same, also while it is already running. Any program of yours could change Highdive's files, which are in your own folder, so do this only on a computer you trust. Double Escape does not work over an administrator window; use Stop.
 - Spoken replies use the voices Windows has (Settings > Time & language > Speech), with no Piper. Deleted files go to the Recycle Bin.
 
 ## Troubleshooting
