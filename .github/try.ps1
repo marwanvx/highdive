@@ -34,6 +34,12 @@ if (-not $env:CLAUDE_CODE_OAUTH_TOKEN) { throw 'the CLAUDE_CODE_OAUTH_TOKEN secr
 Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression
 $env:PATH = "$HOME\.local\bin;$env:PATH"
 claude --version
+# Highdive 0.5.0 wants a plan name, which Claude reports for a saved sign-in but not for a token
+# in the environment. This machine is thrown away after the run.
+New-Item "$HOME\.claude" -ItemType Directory -Force | Out-Null
+@{ claudeAiOauth = @{ accessToken = $env:CLAUDE_CODE_OAUTH_TOKEN; refreshToken = $null; expiresAt = 4102444800000; scopes = @('user:inference'); subscriptionType = 'max' } } |
+    ConvertTo-Json -Depth 4 | Set-Content "$HOME\.claude\.credentials.json"
+Remove-Item Env:CLAUDE_CODE_OAUTH_TOKEN
 claude -p 'Reply with the word ready' --model haiku
 if ($LASTEXITCODE) { throw 'Claude did not answer: check the token and the plan limit' }
 
