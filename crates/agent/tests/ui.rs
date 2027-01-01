@@ -1535,7 +1535,7 @@ fn the_end_of_the_model_list_leads_to_another_provider_by_keyboard() {
     shift_tab(&c);
     type_keys(&c, &[RETURN]);
     pause(600);
-    type_keys(&c, &[TAB, TAB, TAB, RETURN]);
+    type_keys(&c, &[TAB, TAB, TAB, TAB, RETURN]);
     saved(&ui, r#"engine = "openai""#);
 }
 
@@ -1568,8 +1568,8 @@ fn a_new_install_has_no_provider_until_one_is_picked() {
     open_settings(&mut ui, &c, root);
     pause(500);
     assert!(ui.config_text().is_empty(), "opening chooses nothing");
-    // Without a provider, Model leads straight to the providers. The third one.
-    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB, RETURN]);
+    // Without a provider, Model leads straight to the providers. The fourth one.
+    type_keys(&c, &[TAB, RETURN, TAB, TAB, TAB, TAB, RETURN]);
     until("the picked provider", || {
         ui.config_text()
             .contains(r#"engine = "openai""#)

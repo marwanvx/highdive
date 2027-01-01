@@ -707,12 +707,12 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Antigravity<R, W> {
                             self.cancel().await;
                             return Ok(String::new());
                         }
-                        () = sleep(wait), if turn.held.is_some() => {
-                            turn.release();
-                            continue;
-                        }
                         // Every message restarts the wait; a running tool is not waited on here.
                         () = sleep(wait) => {
+                            if turn.held.is_some() {
+                                turn.release();
+                                continue;
+                            }
                             self.cancel().await;
                             if retried {
                                 return Err(failed("the model did not answer, twice. Try again."));

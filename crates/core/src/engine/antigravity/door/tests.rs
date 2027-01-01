@@ -15,8 +15,13 @@ async fn the_door_opens_only_with_its_secret_and_passes_calls_on() {
         .trim_end_matches("/mcp")
         .to_owned();
     let send = async |head: &str, secret: &str, body: Value| {
+        // A refused request is not read to its end, so these have none.
         let mut stream = TcpStream::connect(&address).await.unwrap();
-        let body = body.to_string();
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
         let length = body.len();
         // As Go writes it, and in two parts.
         let head = format!(
@@ -32,7 +37,7 @@ async fn the_door_opens_only_with_its_secret_and_passes_calls_on() {
         (status, serde_json::from_str(body).unwrap_or(Value::Null))
     };
     let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
-    assert_eq!(send("POST", "Bearer guess", list.clone()).await.0, "401");
+    assert_eq!(send("POST", "Bearer guess", Value::Null).await.0, "401");
     assert_eq!(send("GET", &secret, Value::Null).await.0, "405");
     let (status, listed): (_, Value) = send("POST", &secret, list).await;
     assert_eq!(status, "200");
