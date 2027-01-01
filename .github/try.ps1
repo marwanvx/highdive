@@ -2,7 +2,7 @@
 # $dry: everything but sending the task, to check the screen before spending a real run.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
-$dry = $true
+$dry = $false
 $prompts = 'Open Notepad and write a short email inviting a friend to try Highdive',
     'Add a haiku about it at the end',
     'Now switch Windows to dark mode'
@@ -12,7 +12,19 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Hd -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
 [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr wp, IntPtr lp);
 '@
+# The runner's paging-file notice comes late and sometimes again.
+function Close-Notice {
+    foreach ($try in 1..10) {
+        $w = [Hd.Win]::FindWindow('#32770', 'System Properties')
+        if ($w -eq [IntPtr]::Zero) { return }
+        [Hd.Win]::PostMessage($w, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        Start-Sleep 1
+    }
+    throw 'the System Properties notice would not close'
+}
 function Shot([string]$name) {
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bitmap = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
@@ -103,6 +115,9 @@ Start-Sleep 10
 & $hd doctor | Out-Host
 Quiet-Desktop
 Start-Sleep 2
+Close-Notice
+Start-Sleep 5
+Close-Notice
 Shot before
 
 # ---- Record. Matroska survives a forced stop; it becomes MP4 afterwards.
