@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- **Use your Google plan, without an API key.** Choose **Google plan** under **Settings → AI provider and key**. It runs the Antigravity CLI you are signed in to, on its free quota or a paid plan. Tried on Linux only. [Read Google's rules first](https://github.com/marwanvx/highdive/blob/main/docs/CONFIGURATION.md#the-google-plan).
+
 ## [0.5.0] - 2027-01-01
 
 - **Use your Claude plan, without an API key.** Choose **Claude plan** under **Settings → AI provider and key**. It runs the Claude Code you are signed in to, on Linux and Windows. Nobody has tried it on a real Windows PC yet.

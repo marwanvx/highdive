@@ -78,6 +78,7 @@ async fn start(
     let _config = crate::config::load()?;
     let path = dir.join("control.sock");
     let listener = ipc::Listener::bind(&path)?;
+    crate::engine::antigravity::clean(dir);
     let supervisor = Supervisor::default();
     let (jobs, jobs_for_worker) = Jobs::channel(supervisor.clone());
     std::thread::Builder::new()
@@ -95,6 +96,7 @@ async fn start(
         why: if result.is_ok() { why } else { "error" },
     });
     crate::chats::flush();
+    crate::engine::antigravity::clean(dir);
     if let Some(speak) = speech {
         speak(Some(""), "", &|| true, &|| {});
     }

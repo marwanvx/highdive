@@ -517,6 +517,9 @@ fn main() -> ExitCode {
         [cmd, mode] if cmd == "setup" && mode == "claude" => {
             highdive_core::sign_in(highdive_core::engine::Program::Claude).map_err(Into::into)
         }
+        [cmd, mode] if cmd == "setup" && mode == "antigravity" => {
+            highdive_core::sign_in(highdive_core::engine::Program::Antigravity).map_err(Into::into)
+        }
         #[cfg(target_os = "linux")]
         [cmd, mode] if cmd == "setup" && mode == "extension" => {
             highdive_desktop::doctor::turn_on_extension()
@@ -581,7 +584,7 @@ fn main() -> ExitCode {
             }),
         _ => {
             let own = if cfg!(target_os = "linux") {
-                "doctor --gnome-bridge | setup codex | setup claude | setup extension | setup screen | setup controls [on|off] | debug elements [--list] | "
+                "doctor --gnome-bridge | setup codex | setup claude | setup antigravity | setup extension | setup screen | setup controls [on|off] | debug elements [--list] | "
             } else if cfg!(windows) {
                 "forget-keys | "
             } else {

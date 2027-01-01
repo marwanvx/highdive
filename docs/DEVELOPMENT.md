@@ -165,6 +165,7 @@ Processors without AVX are not emulated: [windows-package-cpu.ps1](../.github/wi
 | Real Secret Service | `isolated sh -c 'echo x \| gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test --locked --lib a_real_keyring -- --ignored'` | gnome-keyring |
 | Installed Codex offers only Highdive's tools | `cargo test --locked --lib installed_codex -- --ignored` | Codex CLI; calls no model |
 | The same for Claude Code | `cargo test --locked --lib installed_claude -- --ignored` | Claude Code; calls no model |
+| Installed Antigravity sees the view after a call | `cargo test --locked --lib live_antigravity -- --ignored --nocapture` | a signed-in Antigravity CLI; uses a little of its plan |
 | Speech recognition and Piper | `cargo test --locked -p highdive-voice <name> -- --ignored --nocapture` with `whisper_hears_the_english_commands` or `english_pcm` | the installed models |
 
 Run the keyring line only through `isolated`: on your own session it writes to your keyring. The speech tests read the models installed in your own home, so they run outside `isolated`. The pipeline colour-latency test ([capture.rs](../crates/desktop/tests/capture.rs)) needs a private PipeWire node built from `tests/manual/colour.c`, and has no recipe.

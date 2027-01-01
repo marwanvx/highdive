@@ -14,6 +14,8 @@ pub enum Protocol {
     Codex,
     /// The user's own Claude Code runs the conversation, on their plan.
     ClaudeCode,
+    /// The user's own Antigravity CLI runs the conversation, on their Google plan.
+    Antigravity,
     /// OpenAI Responses.
     Responses,
     /// OpenAI-compatible chat completions.
@@ -104,6 +106,15 @@ const OWN: &[Provider] = &[
         about: "No API key. Uses the Claude Code you are signed in to.",
         protocol: Protocol::ClaudeCode,
         key_page: "https://code.claude.com/docs/en/setup",
+        ..NONE
+    },
+    Provider {
+        id: "antigravity",
+        name: "Google plan",
+        about: "No API key. Uses the Antigravity CLI you are signed in to.",
+        protocol: Protocol::Antigravity,
+        key_page: "https://antigravity.google/docs/install",
+        icon: "gemini.png",
         ..NONE
     },
     Provider {
@@ -254,6 +265,7 @@ impl Provider {
         match self.protocol {
             Protocol::Codex => Some(Program::Codex),
             Protocol::ClaudeCode => Some(Program::Claude),
+            Protocol::Antigravity => Some(Program::Antigravity),
             _ => None,
         }
     }

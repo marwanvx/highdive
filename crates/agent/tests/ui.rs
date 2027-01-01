@@ -2874,6 +2874,11 @@ fn a_missing_or_signed_out_program_is_explained_on_the_ai_page() {
             "claude-code",
             "could not start Claude Code: claude not found; install Claude Code",
         ),
+        (
+            "antigravity-missing",
+            "antigravity",
+            "could not start Antigravity: agy not found; install Antigravity CLI",
+        ),
     ] {
         let stub = format!("#!/bin/sh\necho 'highdive: {why}' >&2\nexit 1\n");
         let (_dir, mut ui) = bar_with_stub(&format!("engine = \"{engine}\"\n"), &stub);
@@ -2899,6 +2904,11 @@ fn a_signed_out_program_is_signed_in_with_one_button() {
             "claude",
             "sign in to Claude Code with your Claude plan first",
         ),
+        (
+            "antigravity",
+            "antigravity",
+            "sign in to Antigravity with Google first",
+        ),
     ] {
         let stub = format!(
             r#"#!/bin/sh
@@ -2923,8 +2933,9 @@ exit 1
         type_keys(&c, &text_keys(" "));
         let done = ui._runtime.path().join("signed-in");
         until("the sign-in", || done.exists().then_some(()));
+        // Google's mark has a little red of its own.
         until("the notice to go", || {
-            (reddish(&screen(&c, root, w, h), w, g) < 5).then_some(())
+            (reddish(&screen(&c, root, w, h), w, g) < 100).then_some(())
         });
     }
 }
@@ -3134,9 +3145,9 @@ fn a_finished_guide_runs_the_first_task_with_one_button() {
     let (_dir, mut ui) = bar_with_stub("show_guide = true\n", &stub);
     let (c, root, _, _) = connect();
     let page = settings_window(&c, root);
-    // The five most have, then "More providers", where typing finds the others.
+    // The six most have, then "More providers", where typing finds the others.
     shoot_page(&c, root, page, "guide-providers");
-    type_keys(&c, &[TAB; 6]);
+    type_keys(&c, &[TAB; 7]);
     type_keys(&c, &[RETURN]);
     shoot_page(&c, root, page, "guide-more-providers");
     type_keys(&c, &"openr".chars().map(u32::from).collect::<Vec<_>>());

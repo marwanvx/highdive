@@ -2,6 +2,7 @@
 use serde_json::Value;
 use std::fmt;
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 pub mod plan;
@@ -107,6 +108,7 @@ pub const NO_PROVIDER: &str =
 pub enum Program {
     Codex,
     Claude,
+    Antigravity,
 }
 
 impl fmt::Display for Program {
@@ -114,6 +116,7 @@ impl fmt::Display for Program {
         f.write_str(match self {
             Self::Codex => "Codex",
             Self::Claude => "Claude Code",
+            Self::Antigravity => "Antigravity",
         })
     }
 }
@@ -145,6 +148,9 @@ impl fmt::Display for EngineError {
             Self::NotSignedIn(Program::Codex) => f.write_str("sign in to Codex with ChatGPT first"),
             Self::NotSignedIn(Program::Claude) => {
                 f.write_str("sign in to Claude Code with your Claude plan first")
+            }
+            Self::NotSignedIn(Program::Antigravity) => {
+                f.write_str("sign in to Antigravity with Google first")
             }
             Self::Forbidden(program, what) => {
                 write!(f, "{program} tried a tool outside the catalogue: {what}")
