@@ -37,6 +37,7 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 - When you name an app, the AI does the work in that app instead of making the result in code. The error for a script it wrote wrongly now shows where and how to write it.
 - Your mouse pointer no longer sits on top of Highdive's orange one: it is hidden while Highdive uses the mouse and back as soon as you move, click or scroll, or when the task ends.
 - On GNOME, moving the mouse while Highdive is clicking, scrolling or dragging now stops the task over app windows too. Before, it did so only over the desktop and the top bar.
+- On GNOME, the first request after you change the provider no longer fails with "Another Highdive instance is using the GNOME bridge".
 
 ## [0.4.0] - 2026-12-30
 

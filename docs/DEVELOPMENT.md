@@ -189,7 +189,7 @@ HIGHDIVE_LIVE_PORTAL=1 cargo test --locked -p highdive-desktop --lib gtk_deliver
 
 ## Nested GNOME Shell check
 
-Three tests in [filter/gnome.rs](../crates/desktop/src/linux/capture/filter/gnome.rs) draw, move the pointer, read the focused window and type in several languages through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
+Four tests in [filter/gnome.rs](../crates/desktop/src/linux/capture/filter/gnome.rs) draw, move the pointer, take over from the session before, read the focused window and type in several languages through the real extension. **Never run them with `cargo test` from your desktop terminal**: they talk to whatever Shell is on the session bus. Build the test binary first, then run it only inside the private session below, which has its own bus, runtime folder and settings file.
 
 ```sh
 cargo test --locked -p highdive-desktop --lib --no-run     # prints "Executable ... (target/debug/.../highdive_desktop-HASH)"
