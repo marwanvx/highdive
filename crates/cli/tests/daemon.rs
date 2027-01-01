@@ -568,3 +568,100 @@ fn cloud_speech_needs_a_key_and_never_takes_file_input() {
     );
     check(&enabled, &["listen"], "locked or not running");
 }
+
+type Calls = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+struct Registry(Calls);
+
+#[zbus::interface(name = "org.freedesktop.host.portal.Registry")]
+impl Registry {
+    fn register(
+        &self,
+        app_id: String,
+        _options: std::collections::HashMap<String, zbus::OwnedVariant>,
+    ) {
+        self.0.lock().unwrap().push(app_id);
+    }
+}
+
+struct RemoteDesktop(Calls);
+
+#[zbus::interface(name = "org.freedesktop.portal.RemoteDesktop")]
+impl RemoteDesktop {
+    fn create_session(
+        &self,
+        _options: std::collections::HashMap<String, zbus::OwnedVariant>,
+    ) -> zbus::fdo::Result<zbus::OwnedObjectPath> {
+        self.0.lock().unwrap().push("session".into());
+        Err(zbus::fdo::Error::Failed("only the order is tested".into()))
+    }
+
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        2
+    }
+}
+
+struct ScreenCast;
+
+#[zbus::interface(name = "org.freedesktop.portal.ScreenCast")]
+impl ScreenCast {
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        5
+    }
+}
+
+/// The portal keeps a grant for one app id, and each process of Highdive may ask for it.
+#[test]
+fn the_screen_is_asked_for_under_highdives_own_app_id() {
+    let mut bus = Command::new("dbus-daemon")
+        .args(["--session", "--nofork", "--print-address"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(bus.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    let _bus = Daemon(bus);
+    let address = address.trim().to_owned();
+    let calls = Calls::default();
+    let (ready, serving) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let (address, calls) = (address.clone(), calls.clone());
+        move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let path = "/org/freedesktop/portal/desktop";
+                    let _portal = zbus::connection::Builder::address(address.as_str())
+                        .serve_at(path, Registry(calls.clone()))
+                        .serve_at(path, RemoteDesktop(calls))
+                        .serve_at(path, ScreenCast)
+                        .name("org.freedesktop.portal.Desktop")
+                        .build()
+                        .await
+                        .unwrap();
+                    ready.send(()).unwrap();
+                    std::future::pending::<()>().await;
+                })
+        }
+    });
+    serving.recv().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let out = cli(&home)
+        .args(["setup", "screen"])
+        .env("DBUS_SESSION_BUS_ADDRESS", &address)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["io.github.marwanvx.highdive", "session"],
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

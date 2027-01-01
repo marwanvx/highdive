@@ -134,23 +134,27 @@ fn has_trigger<'a>(
     }
 }
 
+/// Declares the first app id the portal takes, on the connection the portal proxies share. Portals
+/// before 1.20 have no Registry interface and need no id, so this is best effort: a failure surfaces
+/// as the next call's own error, which says what the desktop needs.
+pub(super) async fn declare_app(ids: &[&str]) {
+    for id in ids {
+        if let Ok(app_id) = ashpd::AppID::try_from(*id)
+            && ashpd::register_host_app(app_id).await.is_ok()
+        {
+            break;
+        }
+    }
+}
+
 impl Hotkey for PortalHotkey {
     async fn register(&mut self, shortcut: &str) -> io::Result<()> {
         let answer = Refused::user(self.id)?;
         if answer.is(shortcut) {
             return Err(refused());
         }
-        // Declare the app id on the connection the portal proxies share. Portals before
-        // 1.20 have no Registry interface and need no id, so the call is best effort: any
-        // failure here surfaces as the bind's own error, which says what the desktop needs.
         // A checkout may have only the main entry installed.
-        for id in [self.app, APP_ID] {
-            if let Ok(app_id) = ashpd::AppID::try_from(id)
-                && ashpd::register_host_app(app_id).await.is_ok()
-            {
-                break;
-            }
-        }
+        declare_app(&[self.app, APP_ID]).await;
         let proxy = GlobalShortcuts::new().await.map_err(other)?;
         let pressed = Box::pin(proxy.receive_activated().await.map_err(other)?);
         let released = Box::pin(proxy.receive_deactivated().await.map_err(other)?);

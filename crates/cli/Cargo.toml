@@ -44,6 +44,9 @@ cc.workspace = true
 [dev-dependencies]
 hound.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus.workspace = true
+
 # The whole-task test plays the user, with a standard user's rights.
 [target.'cfg(windows)'.dev-dependencies]
 windows = { workspace = true, features = [
