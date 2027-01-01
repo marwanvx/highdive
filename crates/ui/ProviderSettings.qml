@@ -12,8 +12,9 @@ Column {
     visible: ["ai", "providers", "model"].includes(controller.view)
     spacing: 22
 
-    // The table starts with the five most people have; the others wait behind "More providers".
+    // The table starts with the five most people have; the others wait behind "More providers" until they are used.
     readonly property int common: 5
+    readonly property var used: Object.assign({}, cfg.saved_models, cfg.saved_addresses)
     property bool allShown: false
     readonly property var cfg: controller.config
     readonly property var levels: controller.thinkingLevels
@@ -143,7 +144,7 @@ Column {
             delegate: OptionRow {
                 required property var modelData
                 required property int index
-                visible: !root.allShown && (index < root.common || selected)
+                visible: !root.allShown && (index < root.common || selected || modelData.id in root.used)
                 title: modelData.name
                 subtitle: modelData.about
                 badged: true

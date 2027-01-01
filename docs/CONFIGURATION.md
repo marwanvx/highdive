@@ -46,7 +46,7 @@ What a daily limit covers:
 | `compatible` | pick one | `HIGHDIVE_COMPATIBLE_API_KEY` | Chat completions at `base_url` + `/chat/completions` |
 | `compatible-anthropic` | pick one | `HIGHDIVE_ANTHROPIC_COMPATIBLE_API_KEY` | Anthropic Messages at `base_url` + `/v1/messages` |
 
-More than 200 other services from [models.dev](https://models.dev) are under **More providers** in Settings, each with the address your key and screen pictures go to. In the file, `engine` is the service's id there; the model is yours to pick, and [models.tsv](../crates/core/src/providers/models.tsv) has the id, address and key variable of each. **Highdive has not reviewed these companies or tried them with real accounts**: choose one you trust.
+More than 200 other services from [models.dev](https://models.dev) are under **More providers** in Settings (one you have used stands beside the common ones), each with the address your key and screen pictures go to. In the file, `engine` is the service's id there; the model is yours to pick, and [models.tsv](../crates/core/src/providers/models.tsv) has the id, address and key variable of each. **Highdive has not reviewed these companies or tried them with real accounts**: choose one you trust.
 
 - The model must accept pictures and use tools. The model list leaves out those a provider says cannot, says how many and why, and says when a provider does not tell. You can type the id of one that is not listed.
 - "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
