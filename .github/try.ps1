@@ -21,6 +21,9 @@ function Shot([string]$name) {
 function Browsers { Get-Process chrome, msedge, firefox -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 }
 function Quiet-Desktop {
     Get-Process ServerManager, AzureArcSysTray -ErrorAction SilentlyContinue | Stop-Process -Force
+    # The runner's paging-file notice, and this script's own terminal.
+    Get-Process | Where-Object MainWindowTitle -eq 'System Properties' | Stop-Process -Force
+    Get-Process WindowsTerminal, OpenConsole, conhost -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { [Hd.Win]::ShowWindow($_.MainWindowHandle, 0) | Out-Null }
     (New-Object -ComObject Shell.Application).MinimizeAll()
 }
 
@@ -63,6 +66,7 @@ Set-ItemProperty $toast ToastEnabled 0 -Type DWord -ErrorAction SilentlyContinue
 New-Item 'HKLM:\SYSTEM\CurrentControlSet\Control\Network\NewNetworkWindowOff' -Force | Out-Null
 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' HideIcons 1 -Type DWord
 Set-ItemProperty 'HKCU:\Control Panel\Colors' Background '16 18 24'
+Set-ItemProperty 'HKCU:\Control Panel\Desktop' PaintDesktopVersion 0
 [Hd.Win]::SystemParametersInfo(20, 0, '', 3) | Out-Null
 Stop-Process -Name explorer -Force
 Start-Sleep 8
