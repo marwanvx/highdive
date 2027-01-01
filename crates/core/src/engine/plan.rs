@@ -1,5 +1,5 @@
 //! The engines that run on the user's own plan, in the user's own program.
-use super::{EngineError, Image, ToolHost, ToolSpec, claude, codex};
+use super::{EngineError, Image, ToolHost, ToolSpec, antigravity, claude, codex};
 use crate::{Thinking, recording::Recording};
 use tokio::process::{ChildStdin, ChildStdout};
 
@@ -33,6 +33,7 @@ where
 pub enum Consent {
     Codex(codex::Consent),
     Claude(claude::Consent),
+    Antigravity(antigravity::Consent),
 }
 
 impl Consent {
@@ -41,6 +42,7 @@ impl Consent {
         match self {
             Self::Codex(consent) => codex::Codex::models(consent).await,
             Self::Claude(consent) => claude::Claude::models(consent).await,
+            Self::Antigravity(consent) => antigravity::Antigravity::models(consent).await,
         }
     }
 }
@@ -55,17 +57,20 @@ pub struct Brief {
 
 type Codex = codex::Codex<ChildStdout, ChildStdin>;
 type Claude = claude::Claude<ChildStdout, ChildStdin>;
+type Antigravity = antigravity::Antigravity<ChildStdout, ChildStdin>;
 
 pub enum Plan {
     Codex(Box<Codex>),
     Claude(Box<Claude>),
+    Antigravity(Box<Antigravity>),
 }
 
 /// A program started while the user is still typing or speaking. Nothing has gone to its model.
 pub enum Ahead {
     Codex(Box<codex::Ahead>),
-    /// Claude Code takes what the conversation starts with when it starts itself.
+    /// These take what the conversation starts with when they start themselves.
     Claude(Box<Claude>, claude::Consent, Brief),
+    Antigravity(Box<Antigravity>, antigravity::Consent, Brief),
 }
 
 impl Ahead {
@@ -77,6 +82,15 @@ impl Ahead {
                     Claude::spawn(&consent, &brief.tools, &brief.instructions, brief.thinking)
                         .await?;
                 Self::Claude(Box::new(claude), consent, brief)
+            }
+            Consent::Antigravity(consent) => {
+                let Brief {
+                    tools,
+                    instructions,
+                    thinking,
+                } = &brief;
+                let agy = Antigravity::spawn(&consent, tools, instructions, *thinking).await?;
+                Self::Antigravity(Box::new(agy), consent, brief)
             }
         })
     }
@@ -92,6 +106,11 @@ impl Ahead {
                 if started == *now && with == *brief =>
             {
                 Some(Plan::Claude(claude))
+            }
+            (Self::Antigravity(agy, started, with), Consent::Antigravity(now))
+                if started == *now && with == *brief =>
+            {
+                Some(Plan::Antigravity(agy))
             }
             _ => None,
         }
@@ -122,6 +141,9 @@ impl Plan {
             Consent::Claude(consent) => Self::Claude(Box::new(
                 Claude::spawn(consent, tools, instructions, *thinking).await?,
             )),
+            Consent::Antigravity(consent) => Self::Antigravity(Box::new(
+                Antigravity::spawn(consent, tools, instructions, *thinking).await?,
+            )),
         })
     }
 
@@ -129,6 +151,7 @@ impl Plan {
         match self {
             Self::Codex(codex) => codex.thinking(),
             Self::Claude(claude) => claude.thinking(),
+            Self::Antigravity(agy) => agy.thinking(),
         }
     }
 
@@ -136,7 +159,7 @@ impl Plan {
     pub fn hears(&self) -> bool {
         match self {
             Self::Codex(codex) => codex.hears(),
-            Self::Claude(_) => false,
+            Self::Claude(_) | Self::Antigravity(_) => false,
         }
     }
 
@@ -157,6 +180,7 @@ impl PlanEngine for Plan {
         match self {
             Self::Codex(codex) => codex.run(request, frame, host).await,
             Self::Claude(claude) => claude.run(request, frame, host).await,
+            Self::Antigravity(agy) => agy.run(request, frame, host).await,
         }
     }
 }

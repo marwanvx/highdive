@@ -1,5 +1,5 @@
-//! The plan route. The user's own Codex or Claude Code runs the conversation and calls the catalogue tools
-//! through [`Host`], which gives every call the same treatment as any other engine: parse against
+//! The plan route. The user's own Codex, Claude Code or Antigravity runs the conversation and calls the
+//! catalogue tools through [`Host`], which gives every call the same treatment as any other engine: parse against
 //! the fixed schemas, the executor, verification, the step limit and fresh frames after desktop actions.
 use crate::{
     agent::{DEFAULT_ROUNDS, Outcome, STUCK},

@@ -1,5 +1,5 @@
 use crate::{
-    engine::{Program, claude, codex, plan},
+    engine::{Program, antigravity, claude, codex, plan},
     folders::config_home,
     providers,
     subtitle::{StylePatch, SubtitleStyle},
@@ -343,6 +343,7 @@ impl Config {
                 plan::Consent::Codex(codex::Consent::granted(path, model))
             }
             Program::Claude => plan::Consent::Claude(claude::Consent { model }),
+            Program::Antigravity => plan::Consent::Antigravity(antigravity::Consent { model }),
         })
     }
 
@@ -942,11 +943,15 @@ pub fn plan_audio_models() -> io::Result<Vec<String>> {
 
 /// The program's own sign-in in the browser.
 pub fn sign_in(program: Program) -> io::Result<()> {
-    if program == Program::Claude {
-        return claude::sign_in();
+    match program {
+        Program::Codex => {
+            let path =
+                Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
+            codex::sign_in(path.as_deref())
+        }
+        Program::Claude => claude::sign_in(),
+        Program::Antigravity => antigravity::sign_in(),
     }
-    let path = Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
-    codex::sign_in(path.as_deref())
 }
 
 /// An unreadable config leaves English only.
@@ -1476,6 +1481,13 @@ mod tests {
             claude.plan_consent(),
             Some(plan::Consent::Claude(claude::Consent { model }))
         );
+        let google = Config::parse("engine = 'antigravity'").unwrap();
+        assert_eq!(
+            google.plan_consent(),
+            Some(plan::Consent::Antigravity(antigravity::Consent {
+                model: None
+            }))
+        );
     }
 
     #[test]
@@ -1744,6 +1756,7 @@ mod tests {
         for (engine, model) in [
             ("codex", ""),
             ("claude-code", ""),
+            ("antigravity", ""),
             ("openai", ""),
             ("anthropic", ""),
             ("gemini", ""),

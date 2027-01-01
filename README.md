@@ -38,7 +38,7 @@ Change your mind while it works: "no, the other one", or "also add the weight". 
 ## Why Highdive
 
 - **Works in the apps you already have.** Browser, files, documents, settings: it uses the screen, mouse and keyboard as you do, so an app needs no plugin.
-- **Your choice of AI.** Your ChatGPT or Claude plan, or a key for OpenAI, Claude, Gemini, DeepSeek, OpenRouter and more, or a model on your own computer.
+- **Your choice of AI.** Your ChatGPT, Claude or Google plan, or a key for OpenAI, Claude, Gemini, DeepSeek, OpenRouter and more, or a model on your own computer.
 - **Type, talk, or have a conversation.** Speech can be turned into text on your own computer. Pick a **live** Gemini or OpenAI model and it listens, answers, sees your screen and does the work while you talk.
 - **It shows you, too.** It can point and draw on your screen to explain where something is.
 - **Small and native.** Written in Rust and Qt, with no browser inside. The Windows installer is about 22 MB, and Highdive is made to run on older 64-bit computers too.
@@ -94,6 +94,7 @@ Highdive is the hands. The AI is the brain. A stronger model finishes harder job
 |---|---|---|
 | A ChatGPT plan with Codex | **ChatGPT plan.** Install [Codex](https://github.com/openai/codex) and sign in once | Nothing extra: it uses your plan's limits |
 | A Claude plan | **Claude plan.** Install [Claude Code](https://code.claude.com/docs/en/setup) and sign in once | Nothing extra: it uses your plan's limits |
+| A Google account with Antigravity, free or paid | **Google plan.** Install the [Antigravity CLI](https://antigravity.google/docs/install) and sign in once | Nothing extra: it uses your plan's limits. [Read Google's rules first](docs/CONFIGURATION.md#the-google-plan) |
 | No plan | **An API key** from [OpenAI](https://platform.openai.com/api-keys), [Claude](https://platform.claude.com/settings/keys), [Gemini](https://aistudio.google.com/apikey) or [another company](docs/CONFIGURATION.md#providers) | That company charges you for what you use |
 | An AI model on your own computer | **Your own server** | Nothing. The model must understand pictures and use tools |
 

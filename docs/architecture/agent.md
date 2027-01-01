@@ -61,6 +61,7 @@ A view larger than the chosen model sees is shrunk before it is sent, because th
 - Anthropic and older OpenAI models get their documented limits.
 - Codex and newer OpenAI models get at most 3200 pixels on a side. Their servers keep a 4K picture whole, but the models then misread positions past about 3200 pixels from the left, and a smaller limit would make small text harder to read.
 - The Claude plan gets Claude's documented limit but at most 2000 pixels on a side, because Claude Code shrinks anything larger.
+- The Google plan gets the window's own size: on a 1920x1080 picture it aimed within 2 pixels.
 - Gemini, compatible endpoints and unlisted Anthropic models get the window's own size.
 
 Gemini counts positions from 0 to 1000 across the picture, and its smaller models do so even when asked for pixels, so every Gemini model is told to and `run` turns them into pixels. Points, regions and element numbers all refer to the sent picture, while `zoom` reads the full capture.
@@ -89,7 +90,7 @@ A keyed engine keeps one conversation across requests, in memory only. A request
 
 A session that is replaced, after a task had to be dropped or because settings changed, hands its conversation to the new one. That happens only with the same protocol, server address and key, never with a deleted or edited memory in it, and with another model only over the Anthropic or chat completions protocol, without what the first model signed or heard. An error keeps the conversation only if the same history may be sent again (no network, timeout, rate limit, 5xx, a cut-off reply); any other would repeat. A plan's conversation lives in its program. It is kept after a failed turn unless the context is full; a change of model or instructions, or a stop not confirmed within 150 ms, starts another. Whenever a conversation is lost, the next reply says so and why.
 
-When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request, over a connection that carries no key and no content. With Codex and no session yet, that moment starts the app-server, which checks the sign-in and lists the models. No thread is opened ahead, because Codex may send a thread's instructions, memories included, as soon as it opens. Claude Code starts with them but sends nothing before the first request.
+When the bar's text box opens or the talk key goes down, a running session connects to the provider ahead of the request, over a connection that carries no key and no content. With Codex and no session yet, that moment starts the app-server, which checks the sign-in and lists the models. No thread is opened ahead, because Codex may send a thread's instructions, memories included, as soon as it opens. Claude Code and Antigravity start with them but ask the model nothing before the first request.
 
 ### Facts sent with a request
 
@@ -105,7 +106,7 @@ The model knows nothing of the moment or the machine beyond the picture, so [fac
 - the system and desktop, as in `System: Ubuntu 26.04, GNOME` or `System: Windows 11`;
 - the Documents and Downloads folders where the system has them, with the home folder written as `~` and no folder that would name the account, as in `Save folders: Documents ~/Dokumente, Downloads ~/Downloads`.
 
-It is Codex's `baseInstructions`, and the system prompt of Claude Code and the keyed engines, and it does not change between the steps of a request, so provider caches keep working. A session is replaced when the instructions, the memory setting or the memories no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.
+It is Codex's `baseInstructions`, and the system prompt of Claude Code, Antigravity's agent and the keyed engines, and it does not change between the steps of a request, so provider caches keep working. A session is replaced when the instructions, the memory setting or the memories no longer match what it was told, so edited and deleted text is not sent again. A memory the conversation saved itself is already in it.
 
 Every [memory change](../../crates/agent/src/run/memory.rs) passes the executor as an effect that is always asked about. Nothing is sent and the tool is not offered while memory is off. The reply's end text carries what was remembered or forgotten.
 
@@ -185,6 +186,18 @@ Some of these keys are undocumented and another CLI version may reject them. The
 ### Claude Code
 
 [The Claude Code client](../../crates/core/src/engine/claude.rs) does the same with the user's own `claude -p`, signed in with a Claude plan. Its own tools, the user's settings, MCP servers, hooks, `CLAUDE.md` and skills are switched off, and inherited keys are removed. `done` ends the turn through a hook, because an interrupt would tell the model that the user refused its last call. After an upgrade run `cargo test installed_claude -- --ignored`.
+
+### Antigravity
+
+[The Antigravity client](../../crates/core/src/engine/antigravity.rs) runs the user's own `agy acp`, signed in with Google, over the [Agent Client Protocol](https://agentclientprotocol.com).
+
+- **Only our tools.** It gets a folder of its own (`--gemini-dir`) with one agent in it, which leaves out Antigravity's tools, prompt, rules and the user's MCP servers. A call for any other tool ends the task.
+- **Tools over MCP.** ACP has no tools of the client's, so [door.rs](../../crates/core/src/engine/antigravity/door.rs) serves them on a loopback port with a secret made for the conversation.
+- **The view.** Antigravity saves a picture in a tool result to a file and tells the model only its name ([issue 1828](https://github.com/google-antigravity/antigravity-cli/issues/1828)). So the view goes in a message sent while the turn runs, and the result waits until the program has taken it. When that issue is fixed, send the picture with the result.
+- **Refusals.** It reports some, such as a used-up quota, as a message that begins with "⚠".
+- `done` leaves the model its last words, which the next request passes over: a cancelled turn would read as a refusal.
+
+The agent loop stays Antigravity's, which is what Google's terms ask for: do not turn this into single model requests.
 
 ## Spend
 

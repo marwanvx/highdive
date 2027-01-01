@@ -8,7 +8,7 @@ While **Settings → Voice and microphone** is open, Highdive looks for speech m
 
 ## Your provider
 
-Choose it in **Settings → AI provider and key**. The ChatGPT plan goes through the signed-in Codex program on your computer and the Claude plan through the signed-in Claude Code; the others go to the chosen provider's API or your own server. A saved key goes only to the provider or server it was [saved for](CONFIGURATION.md#providers), and redirects are not followed. A request can contain:
+Choose it in **Settings → AI provider and key**. The ChatGPT plan goes through the signed-in Codex program on your computer the Claude plan through the signed-in Claude Code and the Google plan through the signed-in Antigravity CLI; the others go to the chosen provider's API or your own server. A saved key goes only to the provider or server it was [saved for](CONFIGURATION.md#providers), and redirects are not followed. A request can contain:
 
 - what you typed or said, as text, and the conversation so far;
 - your computer's local date, time and UTC offset;
@@ -26,7 +26,7 @@ Choose it in **Settings → AI provider and key**. The ChatGPT plan goes through
 
 Your desktop's screen-sharing sign can stay on between tasks. Pictures go to the provider only during a task or a live talk. The provider receives **no microphone audio**, unless you choose [to speak to it directly](#speaking-to-the-ai-model-directly) or use a [live model](#live-models).
 
-Listing models also contacts the provider. With an API-key provider, so does opening the bar's text box or pressing the talk key after a first request: this opens a connection with a request that has no key and no content. With ChatGPT through Codex, doing either before the first request starts Codex, which checks your sign-in and lists the models with OpenAI. The Claude plan does the same with Claude Code and Anthropic. Nothing you typed or said, no picture of your screen and none of your instructions or memories goes with it.
+Listing models also contacts the provider. With an API-key provider, so does opening the bar's text box or pressing the talk key after a first request: this opens a connection with a request that has no key and no content. With ChatGPT through Codex, doing either before the first request starts Codex, which checks your sign-in and lists the models with OpenAI. The Claude plan does the same with Claude Code and Anthropic, and the Google plan with Antigravity and Google. Nothing you typed or said, no picture of your screen and none of your instructions or memories goes with it.
 
 ## Speaking to the AI model directly
 
@@ -85,6 +85,7 @@ Each service has its own terms. Check them for your account before sharing.
 |---|---|
 | ChatGPT plan via Codex | Your ChatGPT account and workspace data controls. |
 | Claude plan via Claude Code | The [privacy settings](https://code.claude.com/docs/en/data-usage) of your Claude account. |
+| Google plan via Antigravity | The [terms](https://antigravity.google/terms) and your Antigravity settings, which say whether Google may use what you send. Highdive switches off the program's own telemetry. |
 | [OpenAI API](https://developers.openai.com/api/docs/guides/your-data) | Highdive sets `store=false` on each request. That does not govern all provider logs; check your project's data controls. |
 | [Claude API](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) | The API retention terms and any agreement for your organization. |
 | [Gemini API](https://ai.google.dev/gemini-api/terms) | The data-use terms for your account tier and region. |
@@ -151,7 +152,7 @@ To delete it, turn it off and delete the `debug-*.jsonl` files. Turning it off a
 
 - Custom instructions are plain text in the config file. Memories are in `memory.json` in the state folder, readable by your user account alone. **Neither is encrypted.** Turning memory off keeps the file but stops sending it; delete memories in **Settings → Memory** or with `highdive memory clear`. What a provider already received stays under its retention terms.
 - API keys saved in Settings are in the system keyring (Secret Service; Credential Manager on Windows), never in the config file.
-- Screen images and audio are not written to disk.
+- Screen images and audio are not written to disk, with one exception. Antigravity keeps what it is sent, pictures too, in a folder Highdive makes for each conversation and deletes after it. On Linux that folder is in memory. **On Windows it is on your disk**, in `%LOCALAPPDATA%\highdive`; if Highdive is killed, it goes at the next start.
 - Words are written to disk only as [saved chats](#saved-chats). The spending record holds daily cost and counts, and `highdive timing` lists steps and times, not what you asked.
 - `highdive ask` prints what a task reads from your screen or files in your terminal, and `HIGHDIVE_BENCH_TRACE` can save screenshots to a folder. Treat both outputs as sensitive.
 

@@ -12,8 +12,8 @@ Column {
     visible: ["ai", "providers", "model"].includes(controller.view)
     spacing: 22
 
-    // The table starts with the five most people have; the others wait behind "More providers" until they are used.
-    readonly property int common: 5
+    // The table starts with the six most people have; the others wait behind "More providers" until they are used.
+    readonly property int common: 6
     readonly property var used: Object.assign({}, cfg.saved_models, cfg.saved_addresses)
     property bool allShown: false
     readonly property var cfg: controller.config
@@ -29,21 +29,21 @@ Column {
         && (!keySaved || controller.modelState === "error")
     readonly property bool connected: controller.chosen
         && (!usesKey || keySaved || controller.environmentKeyInBar || (!controller.needsKey && cfg.base_url !== ""))
-    // The user's own program that answers on their plan: "Codex", "Claude Code" or none.
+    // The user's own program that answers on their plan: "Codex", "Claude Code", "Antigravity" or none.
     readonly property string program: controller.provider.program || ""
-    readonly property string programAccount: program === "Codex" ? "ChatGPT" : qsTr("your Claude plan")
+    readonly property string programAccount: program === "Codex" ? "ChatGPT" : program === "Antigravity" ? "Google" : qsTr("your Claude plan")
     // It says it works only by listing its models, and takes no other.
     readonly property bool listShown: connected && (free || controller.modelState === "ready")
     readonly property bool programMissing: program !== "" && (controller.modelsProblem || "").indexOf("not found; install") >= 0
     readonly property bool programSignedOut: program !== "" && (controller.modelsProblem || "").indexOf("sign in to " + program) >= 0
-    // `highdive setup codex` or `claude`: the program's own sign-in, which the user finishes in the browser.
+    // `highdive setup codex`, `claude` or `antigravity`: the program's own sign-in, which the user finishes in the browser.
     property bool signingIn: false
     property string signInProblem: ""
     function signIn() {
         if (signingIn) { programLogin.cancelDownload("login"); return }
         signingIn = true
         signInProblem = ""
-        programLogin.download("login", JSON.stringify([program === "Codex" ? "codex" : "claude"]))
+        programLogin.download("login", JSON.stringify([({ "Codex": "codex", "Claude Code": "claude" })[program] ?? "antigravity"]))
     }
     Preferences {
         id: programLogin
@@ -398,8 +398,11 @@ Column {
         visible: root.controller.view === "ai" && root.controller.chosen
         x: 16
         width: parent.width - 32
-        text: qsTr("Your requests, screenshots and what Highdive reads for you go to %1. None of it is kept on this computer’s disk.")
-            .arg(root.program === "Codex" ? "OpenAI" : root.program !== "" ? "Anthropic" : root.providerTitle)
+        text: qsTr("Your requests, screenshots and what Highdive reads for you go to %1.")
+                .arg(({ "Codex": "OpenAI", "Claude Code": "Anthropic", "Antigravity": "Google" })[root.program] ?? root.providerTitle)
+            + " " + (root.program === "Antigravity" && Qt.platform.os === "windows"
+                ? qsTr("Antigravity keeps a copy on this computer’s disk until the conversation ends.")
+                : qsTr("None of it is kept on this computer’s disk."))
         color: "#7d8593"
         font.pixelSize: 12
         lineHeight: 1.2
