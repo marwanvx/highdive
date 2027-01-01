@@ -217,6 +217,10 @@ enum Request {
     Open {
         page: Page,
     },
+    /// From a Highdive just started as administrator: one with normal rights ends and leaves it its
+    /// place.
+    #[cfg(windows)]
+    Replace {},
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,11 +248,15 @@ pub(crate) async fn serve(
         click_only: AtomicBool::new(false),
         viewed: tokio::sync::Mutex::new(None),
         paused: AtomicBool::new(false),
+        replaced: tokio::sync::Notify::new(),
         speech,
     });
     let history = Arc::new(Mutex::new(History::default()));
     loop {
-        let (stream, pid) = listener.accept().await?;
+        let (stream, pid) = tokio::select! {
+            client = listener.accept() => client?,
+            () = events.replaced.notified() => return Ok(()),
+        };
         let client = pid.map(Client::new);
         let (history, events, jobs) = (history.clone(), events.clone(), jobs.clone());
         tokio::spawn(async move {
@@ -446,6 +454,14 @@ async fn handle(
                 }
             }
             Ok(Request::Open { page }) => events.open(page),
+            #[cfg(windows)]
+            Ok(Request::Replace {}) if crate::elevated() == Some(true) => STAYS,
+            #[cfg(windows)]
+            Ok(Request::Replace {}) => {
+                writer.write_all(LEAVES.as_bytes()).await?;
+                events.replaced.notify_one();
+                return Ok(());
+            }
             Ok(Request::Capture {}) => {
                 timing = serde_json::to_string(&crate::capture_stats::summary())? + "\n";
                 &timing
@@ -493,6 +509,12 @@ const STALE: &str = "{\"answered\":false}\n";
 const OPENED: &str = "{\"opened\":true}\n";
 
 const NOT_OPENED: &str = "{\"opened\":false}\n";
+
+#[cfg(windows)]
+const LEAVES: &str = "{\"leaves\":true}\n";
+
+#[cfg(windows)]
+const STAYS: &str = "{\"leaves\":false}\n";
 
 const ACTING: &str = "{\"acting\":true}\n";
 
@@ -744,6 +766,8 @@ struct VoiceBus {
     viewed: tokio::sync::Mutex<Option<std::time::Instant>>,
     /// The bar was last told that a task is paused.
     paused: AtomicBool,
+    /// Another Highdive takes this one's place: the daemon ends.
+    replaced: tokio::sync::Notify,
 }
 
 /// Requests in flight: the running task plus one waiting behind it. More are refused, so
@@ -1464,6 +1488,38 @@ pub fn open(page: Page) -> io::Result<bool> {
     Ok(query(Request::Open { page })? == OPENED.as_bytes())
 }
 
+/// Started as administrator: a Highdive that runs with normal rights ends first. Otherwise this start
+/// would only open that one's text box, and it cannot control an administrator's windows.
+#[cfg(windows)]
+pub fn replace_normal() -> io::Result<()> {
+    if crate::elevated() != Some(true) {
+        return Ok(());
+    }
+    replace_at(&crate::daemon::runtime_dir()?.join("control.sock"))
+}
+
+#[cfg(windows)]
+#[tokio::main(flavor = "current_thread")]
+async fn replace_at(path: &Path) -> io::Result<()> {
+    let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+    match timeout(CONFIRM, exchange(path, Request::Replace {})).await {
+        Ok(Err(e)) if gone(&e) => return Ok(()),
+        Ok(Ok(reply)) if reply != LEAVES.as_bytes() => return Ok(()),
+        // No answer: it may be closing already, as after "Restart as administrator".
+        _ => {}
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < until {
+        if ipc::connect(path).await.is_err_and(|e| gone(&e)) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err(io::Error::other(
+        "it is still running with normal rights. Quit it, then try again.",
+    ))
+}
+
 /// Answer the prompt with this id (the bar's Allow and Deny, the user's spoken yes or no). True when
 /// it was the open prompt; a late or repeated answer is refused.
 pub fn answer(id: u64, yes: bool) -> io::Result<bool> {
@@ -1965,6 +2021,7 @@ mod tests {
             click_only: AtomicBool::new(false),
             viewed: tokio::sync::Mutex::new(None),
             paused: AtomicBool::new(false),
+            replaced: tokio::sync::Notify::new(),
             speech: None,
         };
         let mut bar = bus.tx.subscribe();
@@ -2015,6 +2072,7 @@ mod tests {
             click_only: AtomicBool::new(false),
             viewed: tokio::sync::Mutex::new(None),
             paused: AtomicBool::new(false),
+            replaced: tokio::sync::Notify::new(),
             speech: None,
         })
     }
@@ -2270,6 +2328,39 @@ mod tests {
             r#"{"event":"open","page":"text"}"#
         );
         assert!(serde_json::from_str::<Request>(r#"{"command":"open","page":"shell"}"#).is_err());
+    }
+
+    /// CI runs this both as administrator and as a standard user.
+    #[cfg(windows)]
+    #[test]
+    fn a_start_as_administrator_replaces_only_a_daemon_with_normal_rights() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sock");
+        replace_at(&path).unwrap();
+        let (ended, end) = std::sync::mpsc::channel();
+        let (bound, ready) = std::sync::mpsc::channel();
+        let daemon = path.clone();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let served = runtime.block_on(async {
+                let listener = ipc::Listener::bind(&daemon).unwrap();
+                bound.send(()).unwrap();
+                let (jobs, _worker) = mpsc::unbounded_channel();
+                serve(listener, jobs, Supervisor::default(), None).await
+            });
+            drop(runtime);
+            let _ = ended.send(served);
+        });
+        ready.recv().unwrap();
+        replace_at(&path).unwrap();
+        if crate::elevated() == Some(true) {
+            assert!(end.recv_timeout(Duration::from_millis(300)).is_err());
+        } else {
+            end.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        }
     }
 
     #[test]

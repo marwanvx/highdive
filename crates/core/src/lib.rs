@@ -53,6 +53,8 @@ pub mod folders;
 pub mod timeline;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use control::replace_normal;
 #[cfg(any(target_os = "linux", windows))]
 pub use control::{
     Channel, Feedback, InputContext, Page, Said, VoiceEvent, answer, answer_at, ask, ask_at,

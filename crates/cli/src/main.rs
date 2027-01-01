@@ -214,6 +214,8 @@ fn launch() -> std::io::Result<()> {
     if setup {
         bar.arg("--setup");
     }
+    #[cfg(windows)]
+    core::replace_normal()?;
     let page = if setup {
         core::Page::Settings
     } else {
