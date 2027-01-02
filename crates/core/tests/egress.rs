@@ -1,7 +1,7 @@
 //! Where a byte can leave the machine. Reflexes, local speech-to-text, input and capture must have no way
 //! to reach the network at all, so the places that can are a short list, and each is inspected by
 //! its own tests: model downloads (a GET of public files, nothing of the user's) plus opt-in Flux audio and the key-based
-//! engines (the payload tests in `crates/agent/src/engine/keyed`). The Codex route is a child process.
+//! engines (the payload tests in `crates/agent/src/engine/keyed`). The Codex, Claude Code and Antigravity routes are child processes.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -40,6 +40,10 @@ const ALLOWED: &[&str] = &[
     // answer of OpenAI's fixed host. rtc_tests.rs serves it on 127.0.0.1.
     "crates/voice/src/live/rtc.rs",
     "crates/voice/src/live/rtc_tests.rs",
+    // Listens on 127.0.0.1 for the user's own Antigravity, which has to know a secret. It opens no
+    // connection itself.
+    "crates/core/src/engine/antigravity/door.rs",
+    "crates/core/src/engine/antigravity/door/tests.rs",
     // An ignored test: a stand-in model provider that listens on 127.0.0.1 only.
     "crates/core/src/engine/claude/tests/installed.rs",
     "crates/core/src/engine/codex/tests/installed.rs",

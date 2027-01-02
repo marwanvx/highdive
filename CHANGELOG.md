@@ -4,9 +4,13 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
-### Windows
+## [0.6.0] - 2027-01-02
 
-- **Highdive can now control apps that run as administrator.** With such an app in front, the bar offers **Restart as administrator**; before, the installed version never showed it. Starting Highdive with **Run as administrator** now also works while it is already running; before, that only opened the text box of the one without the rights.
+- **Use your Google plan, without an API key.** Choose **Google plan** under **Settings → AI provider and key**. It runs the Antigravity CLI you are signed in to, on its free quota or a paid plan. Tried on Linux only, with the free quota. [Read Google's rules first](https://github.com/marwanvx/highdive/blob/main/docs/CONFIGURATION.md#the-google-plan).
+- **On Windows, Highdive can now control apps that run as administrator.** With such an app in front, the bar offers **Restart as administrator**; before, the installed version never showed it. Starting Highdive with **Run as administrator** now also works while it is already running; before, that only opened the text box of the one without the rights. Nobody has tried it on a real Windows PC yet.
+- **Providers you have used stay in the main list.** One you picked under **More providers** now stands beside ChatGPT, Claude and the others, so you can switch back in one click.
+- **Replies stand close under the bar.** Before, there was a wide gap between "Done" and the words, kept for buttons that show only when you point at the bar.
+- The Claude plan and Anthropic have their logo in the list of providers.
 
 ## [0.5.0] - 2027-01-01
 
@@ -278,7 +282,8 @@ The first release.
 - Runs on X11 and GNOME Wayland, with a `.deb` for Ubuntu 24.04 and 26.04 on Intel, AMD and ARM.
 - Includes an untested preview for Windows 10 and 11, as an installer.
 
-[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/marwanvx/highdive/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/marwanvx/highdive/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/marwanvx/highdive/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/marwanvx/highdive/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/marwanvx/highdive/compare/v0.3.0...v0.3.1

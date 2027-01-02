@@ -56,7 +56,7 @@ pub struct Tokens {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Billing {
-    /// The user's ChatGPT or Claude plan, or a server on this computer: no money moves, so
+    /// The user's ChatGPT, Claude or Google plan, or a server on this computer: no money moves, so
     /// requests are counted, never priced.
     Plan,
     Paid {

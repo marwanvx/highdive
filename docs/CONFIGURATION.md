@@ -24,7 +24,7 @@ What a daily limit covers:
 - It is checked before each request against spend already recorded, so the last request can go over. Your provider's bill is the authority.
 - Most providers are counted with the prices from [models.dev](https://models.dev) that came with your version of Highdive. A model that is not listed is counted at that provider's highest listed rate.
 - OpenRouter, Vercel AI Gateway, OpenCode Go, Ollama Cloud, Poe and your own server are counted only by the cost a reply reports. OpenRouter and Vercel document that they report it. **A reply that reports none adds nothing, so the cap never stops it.** Set a limit with that company too. Servers on this computer are not capped.
-- With the ChatGPT or Claude plan the limit stops nothing; your plan's own limits apply.
+- With the ChatGPT, Claude or Google plan the limit stops nothing; your plan's own limits apply.
 - The limit does not cover Deepgram, which charges for speech itself.
 
 ### Providers
@@ -33,6 +33,7 @@ What a daily limit covers:
 |---|---|---|---|
 | `codex` | Codex's own | none | The `codex` program, on your ChatGPT plan |
 | `claude-code` | Claude Code's own | none | The `claude` program, on your Claude plan, found on `PATH` or in the usual install folders |
+| `antigravity` | Antigravity's own | none | The `agy` program, on your Google plan, found the same way. See [the Google plan](#the-google-plan) |
 | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` | OpenAI Responses |
 | `anthropic` | `claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `gemini` | `gemini-helium` | `GEMINI_API_KEY` | Gemini |
@@ -46,7 +47,7 @@ What a daily limit covers:
 | `compatible` | pick one | `HIGHDIVE_COMPATIBLE_API_KEY` | Chat completions at `base_url` + `/chat/completions` |
 | `compatible-anthropic` | pick one | `HIGHDIVE_ANTHROPIC_COMPATIBLE_API_KEY` | Anthropic Messages at `base_url` + `/v1/messages` |
 
-More than 200 other services from [models.dev](https://models.dev) are under **More providers** in Settings, each with the address your key and screen pictures go to. In the file, `engine` is the service's id there; the model is yours to pick, and [models.tsv](../crates/core/src/providers/models.tsv) has the id, address and key variable of each. **Highdive has not reviewed these companies or tried them with real accounts**: choose one you trust.
+More than 200 other services from [models.dev](https://models.dev) are under **More providers** in Settings (one you have used stands beside the common ones), each with the address your key and screen pictures go to. In the file, `engine` is the service's id there; the model is yours to pick, and [models.tsv](../crates/core/src/providers/models.tsv) has the id, address and key variable of each. **Highdive has not reviewed these companies or tried them with real accounts**: choose one you trust.
 
 - The model must accept pictures and use tools. The model list leaves out those a provider says cannot, says how many and why, and says when a provider does not tell. You can type the id of one that is not listed.
 - "Compatible" means the same request shapes, not the same behaviour. A model or server can ignore or refuse parts of a request.
@@ -54,6 +55,14 @@ More than 200 other services from [models.dev](https://models.dev) are under **M
 - Google Cloud takes an [API key of its Gemini platform](https://docs.cloud.google.com/gemini/platform/models/start/express-mode), and Google chooses the region. Highdive offers its own list of models, because Google does not list them to a key. It has not been tried with a real account.
 - For Databricks, paste your workspace's address and a [personal access token](https://docs.databricks.com/aws/en/dev-tools/auth/pat). Choose a Claude or Gemini model: Databricks lets its [newer GPT models](https://docs.databricks.com/aws/en/machine-learning/foundation-model-apis/supported-models) use tools only through another API, which Highdive does not speak to it. It has not been tried with a real workspace.
 - [OpenCode describes Go](https://opencode.ai/v2/docs/console/go/) as made for coding agents and monitors its use. Check that your use is allowed before choosing it.
+
+### The Google plan
+
+It uses the [Antigravity CLI](https://antigravity.google/docs/install) you installed and signed in to, on the free quota or a paid Google AI plan. Your Antigravity chats, settings, rules and MCP servers are not used or changed.
+
+- **Google decides who may use it.** Its [terms](https://antigravity.google/terms) (read 2027-01-02) allow other apps to run the unmodified program, as Highdive does, but not to use it as a bare model behind an app's own agent. If Google sees it otherwise it can suspend your access to Antigravity; it says the rest of your Google account is not affected. To be sure, use a Gemini API key instead.
+- Antigravity is not offered in every country, and its models differ between plans.
+- It has been tried on Linux only.
 
 ### Behaviour
 
@@ -116,7 +125,7 @@ Run them as `highdive <command>`. From a checkout, use `./run <command>` (builds
 | `listen` | Run the voice client in the terminal. It uses the microphone. |
 | `doctor` | Read-only health check. Opens no permission dialog. |
 | `doctor --gnome-bridge` | Check the GNOME extension and the saved screen access. |
-| `setup codex`, `setup claude` | Open the own sign-in of Codex or Claude Code in the browser. |
+| `setup codex`, `setup claude`, `setup antigravity` | Open the own sign-in of Codex, Claude Code or Antigravity in the browser. |
 | `setup extension` | Turn on the GNOME extension. If GNOME loads it only at a login, its log out dialog opens, and Highdive opens once after that login. |
 | `setup screen` | Ask GNOME Wayland for screen, pointer and keyboard access. |
 | `setup controls [on\|off]` | Turn the desktop's accessibility support on or off, so that apps list their buttons and share their text. Without a word: print which it is. |

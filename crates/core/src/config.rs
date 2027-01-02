@@ -1,5 +1,5 @@
 use crate::{
-    engine::{Program, claude, codex, plan},
+    engine::{Program, antigravity, claude, codex, plan},
     folders::config_home,
     providers,
     subtitle::{StylePatch, SubtitleStyle},
@@ -126,7 +126,9 @@ fn switch_engine(doc: &mut toml_edit::DocumentMut, new: &str) -> io::Result<()> 
             .entry(table)
             .or_insert_with(|| toml_edit::value(toml_edit::InlineTable::new()));
         if let Some(saved) = item.as_table_like_mut() {
-            if value.is_empty() {
+            // Left at its default model it has nothing to keep, but Settings lists it as used.
+            let used = providers::find(engine).is_some_and(|p| !p.model.is_empty());
+            if value.is_empty() && !used {
                 saved.remove(engine);
             } else {
                 saved.insert(engine, toml_edit::value(value));
@@ -341,6 +343,7 @@ impl Config {
                 plan::Consent::Codex(codex::Consent::granted(path, model))
             }
             Program::Claude => plan::Consent::Claude(claude::Consent { model }),
+            Program::Antigravity => plan::Consent::Antigravity(antigravity::Consent { model }),
         })
     }
 
@@ -940,11 +943,15 @@ pub fn plan_audio_models() -> io::Result<Vec<String>> {
 
 /// The program's own sign-in in the browser.
 pub fn sign_in(program: Program) -> io::Result<()> {
-    if program == Program::Claude {
-        return claude::sign_in();
+    match program {
+        Program::Codex => {
+            let path =
+                Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
+            codex::sign_in(path.as_deref())
+        }
+        Program::Claude => claude::sign_in(),
+        Program::Antigravity => antigravity::sign_in(),
     }
-    let path = Some(PathBuf::from(load()?.codex_path)).filter(|p| !p.as_os_str().is_empty());
-    codex::sign_in(path.as_deref())
 }
 
 /// An unreadable config leaves English only.
@@ -1474,6 +1481,13 @@ mod tests {
             claude.plan_consent(),
             Some(plan::Consent::Claude(claude::Consent { model }))
         );
+        let google = Config::parse("engine = 'antigravity'").unwrap();
+        assert_eq!(
+            google.plan_consent(),
+            Some(plan::Consent::Antigravity(antigravity::Consent {
+                model: None
+            }))
+        );
     }
 
     #[test]
@@ -1535,6 +1549,12 @@ mod tests {
             chosen(&[("engine", "compatible-anthropic")]),
             is("c", "https://claude.example")
         );
+        // Settings lists those used before, also one left at its default model.
+        chosen(&[("engine", "deepseek")]);
+        assert_eq!(chosen(&[("engine", "codex")]).0, "");
+        let used = load_from(home.path()).unwrap().saved_models;
+        assert!(used.contains_key("deepseek") && used.contains_key("openrouter"));
+        assert_eq!(chosen(&[("engine", "deepseek")]).0, "");
     }
 
     #[test]
@@ -1736,6 +1756,7 @@ mod tests {
         for (engine, model) in [
             ("codex", ""),
             ("claude-code", ""),
+            ("antigravity", ""),
             ("openai", ""),
             ("anthropic", ""),
             ("gemini", ""),

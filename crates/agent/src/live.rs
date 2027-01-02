@@ -914,6 +914,8 @@ pub(crate) fn picture_limit(consent: &Consent) -> Option<Limit> {
                 ..limit
             })
         }
+        // Google names none, and it aims within 2 pixels on a 1920x1080 picture.
+        Consent::Antigravity(_) => None,
     }
 }
 
