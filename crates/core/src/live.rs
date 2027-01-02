@@ -17,10 +17,14 @@ pub struct Model {
     pub minute_screen: u64,
     /// Whether it takes pictures, so the screen can be shared.
     pub screen: bool,
+    /// The one size every picture must have, in pixels, for a model whose video may not change
+    /// resolution during a session; None when any size goes.
+    pub frame: Option<(u32, u32)>,
 }
 
-/// From the makers' pricing pages, read on 2026-12-28 (USD).
-pub const MODELS: [Model; 4] = [
+/// From the makers' pricing pages, read on 2026-12-28 and 2027-01-02. ModelBest prices in credits
+/// and does not publish their value in money; its row takes a note where it assumes one.
+pub const MODELS: [Model; 5] = [
     Model {
         id: "gemini-live-1",
         name: "Gemini Live",
@@ -32,6 +36,7 @@ pub const MODELS: [Model; 4] = [
         minute: 23_000_000,
         minute_screen: 38_000_000,
         screen: true,
+        frame: None,
     },
     Model {
         id: "gemini-4-live",
@@ -43,6 +48,7 @@ pub const MODELS: [Model; 4] = [
         minute: 23_000_000,
         minute_screen: 38_000_000,
         screen: true,
+        frame: None,
     },
     Model {
         id: "gpt-live-1.2",
@@ -54,6 +60,7 @@ pub const MODELS: [Model; 4] = [
         minute: 50_000_000,
         minute_screen: 70_000_000,
         screen: true,
+        frame: None,
     },
     Model {
         id: "gemini-live-duplex-1",
@@ -65,12 +72,32 @@ pub const MODELS: [Model; 4] = [
         minute: 90_000_000,
         minute_screen: 105_000_000,
         screen: true,
+        frame: None,
+    },
+    Model {
+        id: "minicpm-o-5.5",
+        name: "MiniCPM-o 5.5",
+        maker: "ModelBest",
+        provider: "modelbest",
+        env_key: "MODELBEST_API_KEY",
+        price: "0.3 credits a minute while the session is open (0.45 with the screen). ModelBest does not publish what a credit costs.",
+        // ModelBest bills by the session in credits (0.3 and 0.45 a minute) and does not publish
+        // their value in money. One credit is taken here to be one cent, the common credit unit:
+        // a guess, to be confirmed with a real account before anyone relies on the daily limit
+        // for this model.
+        minute: 3_000_000,
+        minute_screen: 4_500_000,
+        screen: true,
+        // Its video is one frame a second at a fixed resolution for the whole session: 640x360,
+        // which keeps a 16:9 screen without stretching it. Small text is read with the tools.
+        frame: Some((640, 360)),
     },
 ];
 
 impl Model {
     /// Google's Live Duplex: it sends sound without a break, takes only video and was seen to
-    /// call a thing done which was not.
+    /// call a thing done which was not. MiniCPM-o 5.5 listens while it speaks too, but none of
+    /// those were seen of it, so it is not one of these.
     pub fn duplex(&self) -> bool {
         self.id.contains("duplex")
     }
