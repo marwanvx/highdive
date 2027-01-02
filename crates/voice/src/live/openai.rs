@@ -153,8 +153,8 @@ impl Protocol for GptLive {
         vec![json!({"type": "session.start", "event_id": event_id, "session": session}).to_string()]
     }
 
-    fn audio(&mut self, pcm: &[i16]) -> String {
-        json!({"type": "session.input_audio.append", "audio": pcm_base64(pcm)}).to_string()
+    fn audio(&mut self, pcm: &[i16]) -> Option<String> {
+        Some(json!({"type": "session.input_audio.append", "audio": pcm_base64(pcm)}).to_string())
     }
 
     fn encode(&mut self, command: &Command) -> Vec<String> {

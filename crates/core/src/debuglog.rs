@@ -111,6 +111,10 @@ pub enum Entry {
         code: Option<u16>,
         #[serde(skip_serializing_if = "Option::is_none")]
         last: Option<&'static str>,
+        /// The maker's id of the connection, for reporting a problem to it: checked, never its
+        /// words. Only on the line that says the connection was made.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request: Option<Id>,
     },
     TaskEnd {
         task: u64,
@@ -529,7 +533,12 @@ mod tests {
 
     #[test]
     fn only_plain_ids_and_kinds_get_through() {
-        for plain in ["gpt-5.5", "meta-llama/llama-3:free", "openrouter"] {
+        for plain in [
+            "gpt-5.5",
+            "meta-llama/llama-3:free",
+            "openrouter",
+            "req_abc123",
+        ] {
             assert_eq!(Id::new(plain).0, plain);
         }
         for content in [

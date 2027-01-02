@@ -143,6 +143,26 @@ pub fn fit_jpeg(jpeg: &[u8], most: usize, side: u32) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A JPEG at exactly `to` pixels, however it came: a model whose video is one fixed resolution for
+/// the whole session needs every frame at that size. Here for the same reason.
+pub fn fixed_jpeg(jpeg: &[u8], to: (u32, u32)) -> io::Result<Vec<u8>> {
+    let picture = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map_err(io::Error::other)?
+        .into_rgb8();
+    let (width, height) = picture.dimensions();
+    let rgb = if (width, height) == to {
+        picture.into_raw()
+    } else {
+        // Sharp, as for reading: the frame is small and text on it is read by eye.
+        shrink(width, height, picture.as_raw(), to, true)?
+    };
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 75)
+        .encode(&rgb, to.0, to.1, image::ExtendedColorType::Rgb8)
+        .map_err(io::Error::other)?;
+    Ok(bytes)
+}
+
 /// A JPEG as planar 4:2:0 video, in the studio range an H.264 decoder assumes: at most `most` pixels
 /// and `side` on either side, both even. Gives the Y, U and V planes in one buffer, and the size.
 /// Here for the same reason.
@@ -280,6 +300,27 @@ pub struct Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fixed_frame_jpeg_is_exactly_the_size_asked() {
+        use image::GenericImageView as _;
+        let noise: Vec<u8> = (0..1280 * 720 * 3usize)
+            .map(|n| (n.wrapping_mul(2654435761) >> 24) as u8)
+            .collect();
+        let whole = bgr_to_jpeg(1280, 720, &noise).unwrap();
+        let size = |jpeg: &[u8]| {
+            image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+                .unwrap()
+                .dimensions()
+        };
+        assert_eq!(size(&whole), (1280, 720));
+        let fixed = fixed_jpeg(&whole, (640, 360)).unwrap();
+        assert_eq!(size(&fixed), (640, 360));
+        // One already at the size is kept, not resampled again.
+        let once = fixed_jpeg(&fixed, (640, 360)).unwrap();
+        assert_eq!(size(&once), (640, 360));
+        assert!(fixed_jpeg(b"no picture", (640, 360)).is_err());
+    }
 
     #[test]
     fn a_jpeg_becomes_video_planes_of_an_even_size_that_fits() {

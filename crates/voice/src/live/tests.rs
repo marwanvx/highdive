@@ -384,6 +384,29 @@ async fn a_screen_that_cannot_be_shown_is_said_and_is_not_paid_for() {
     rig.end().await;
 }
 
+#[tokio::test]
+async fn a_model_with_a_fixed_frame_gets_every_picture_at_that_size() {
+    // MiniCPM-o 5.5's video is one fixed resolution for the whole session: whatever the screen
+    // is, the frame is 640x360, however small the capture already is.
+    let (_dir, daemon, _) = daemon_showing(super::wire_tests::busy_screen());
+    let opts = Opts {
+        daemon,
+        model: "minicpm-o-5.5",
+        screen: true,
+        ..Opts::default()
+    };
+    let mut rig = start(opts);
+    rig.send(Event::Ready).await;
+    let command = rig.told().await;
+    let Command::Picture(jpeg) = command else {
+        panic!("{command:?}");
+    };
+    let (_, width, height) =
+        highdive_desktop::capture::jpeg_to_i420(&jpeg, u32::MAX, u32::MAX).unwrap();
+    assert_eq!((width, height), (640, 360));
+    rig.end().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_first_words_go_out_before_the_session_is_ready_and_ungated() {
     let mut rig = start(Opts::default());

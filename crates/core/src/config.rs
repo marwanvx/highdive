@@ -374,9 +374,12 @@ impl Config {
             ));
         }
         if !config.live_model.is_empty() && crate::live::model(&config.live_model).is_none() {
-            return Err(io::Error::other(
-                "live_model must be empty or gemini-live-1, gemini-4-live, gpt-live-1.2 or gemini-live-duplex-1",
-            ));
+            // Built from the list, so the message cannot drift from it.
+            let ids: Vec<_> = crate::live::MODELS.iter().map(|m| m.id).collect();
+            return Err(io::Error::other(format!(
+                "live_model must be empty or {}",
+                ids.join(", ")
+            )));
         }
         if !config.voice_language.is_empty()
             && crate::language::find(&config.voice_language).is_none()

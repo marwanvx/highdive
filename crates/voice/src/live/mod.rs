@@ -8,6 +8,7 @@ pub mod bidi;
 pub mod devices;
 pub mod echo;
 pub mod gemini;
+pub mod minicpm;
 pub mod openai;
 pub mod prompt;
 pub mod rtc;
@@ -218,6 +219,10 @@ const CODES: &[(&str, Failure)] = &[
     ("invalid_request_error", Failure::Rejected),
     ("invalid_argument", Failure::Rejected),
     ("parameter_unknown", Failure::Rejected),
+    // ModelBest's realtime errors.
+    ("worker_busy", Failure::Busy),
+    ("init_timeout", Failure::Rejected),
+    ("input_mode_error", Failure::Rejected),
 ];
 
 /// A maker's code as our own copy of the word.
@@ -305,6 +310,7 @@ pub(crate) fn record(what: &'static str, failed: Option<Failed>) {
         error: failed.and_then(|f| f.code),
         code: failed.and_then(|f| f.number),
         last: failed.and_then(|f| f.last),
+        request: None,
     });
 }
 
@@ -346,7 +352,9 @@ pub trait Protocol: Send {
     fn socket(&self) -> (String, Vec<(&'static str, String)>);
     /// Sent as soon as the socket is open.
     fn opening(&mut self) -> Vec<String>;
-    fn audio(&mut self, pcm: &[i16]) -> String;
+    /// The message for a chunk of microphone audio, or None when the adapter holds the chunk for
+    /// now: MiniCPM sends a whole second of sound at a time, not every 20 ms piece.
+    fn audio(&mut self, pcm: &[i16]) -> Option<String>;
     fn encode(&mut self, command: &Command) -> Vec<String>;
     fn decode(&mut self, frame: &str) -> Vec<Decoded>;
     fn closing(&mut self) -> Vec<String>;
@@ -396,20 +404,24 @@ pub fn open(
         let gpt = openai::GptLive::new(model.id, key, setup, base);
         rtc::open(gpt, video::fetch)
     } else {
-        socket::open(protocol(model, key, setup, base))
+        socket::open(protocol(model, key, setup, screen, base))
     }
 }
 
 /// The model of a setting, ready to connect with `key`. `base` replaces the maker's address in
-/// tests, and only with a made-up key.
+/// tests, and only with a made-up key. `screen` is whether the screen is to be shared: MiniCPM's
+/// mode is fixed at the connection, so it must know now.
 pub fn protocol(
     model: &highdive_core::live::Model,
     key: String,
     setup: Setup,
+    screen: bool,
     base: Option<&str>,
 ) -> Box<dyn Protocol> {
     if model.provider == "openai" {
         Box::new(openai::GptLive::new(model.id, key, setup, base))
+    } else if model.provider == "modelbest" {
+        Box::new(minicpm::MiniCPM::new(key, setup, screen, base))
     } else if model.id == "gemini-4-live" {
         Box::new(bidi::GeminiBidi::new(model.id, key, setup, base))
     } else {

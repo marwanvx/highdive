@@ -194,6 +194,16 @@ const OWN: &[Provider] = &[
         ..NONE
     },
     Provider {
+        id: "modelbest",
+        name: "ModelBest",
+        about: "MiniCPM-o 5.5's maker, with an API key. It serves a live model only.",
+        protocol: Protocol::Chat,
+        address: "https://api.modelbest.ai",
+        env_key: "MODELBEST_API_KEY",
+        key_page: "https://platform.modelbest.ai",
+        ..NONE
+    },
+    Provider {
         id: "opencode-go",
         list: "opencode-go",
         plan: true,

@@ -1,0 +1,1 @@
+{"type": "response.tool_call.done", "tool_call_id": "tc_000003", "error": "the arguments are not valid JSON"}

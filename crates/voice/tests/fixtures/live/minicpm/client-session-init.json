@@ -1,0 +1,1 @@
+{"type": "session.init", "payload": {"fc_duplex": true, "generate_audio": true, "system": {"segments": [{"kind": "text", "text": "You are..."}]}, "tools": [{"type": "function", "function": {"name": "get_weather", "description": "...", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]}}

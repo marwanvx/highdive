@@ -46,7 +46,8 @@ fn the_shipped_list_reads_whole_and_every_address_is_safe_for_a_key() {
             p.id
         );
         assert!(p.key_page.starts_with("https://"), "{}", p.id);
-        assert!(!p.list.is_empty() && !models(p.list).is_empty(), "{}", p.id);
+        // A maker of a live model only lists no models: `models.tsv` is for turn-based ones.
+        assert!(p.list.is_empty() || !models(p.list).is_empty(), "{}", p.id);
         assert!(p.model.is_empty() || p.known(p.model).is_some(), "{}", p.id);
     }
 }

@@ -232,8 +232,8 @@ impl Protocol for Gemini {
         vec![json!({"event_type": "interaction.connect", "id": self.interaction}).to_string()]
     }
 
-    fn audio(&mut self, pcm: &[i16]) -> String {
-        json!({"event_type": "input.audio.append", "data": pcm_base64(pcm)}).to_string()
+    fn audio(&mut self, pcm: &[i16]) -> Option<String> {
+        Some(json!({"event_type": "input.audio.append", "data": pcm_base64(pcm)}).to_string())
     }
 
     fn encode(&mut self, command: &Command) -> Vec<String> {
