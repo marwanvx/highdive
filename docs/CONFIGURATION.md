@@ -95,7 +95,7 @@ Live models:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2` or `gemini-live-duplex-1`. Settings sets it when you pick a live model under **Model**. While it is set, its maker is the provider, whatever `engine` says: it uses the key saved for Gemini or OpenAI, or `GEMINI_API_KEY` / `OPENAI_API_KEY`, and counts against the daily limit. |
+| `live_model` | `""` | `""` (off), `gemini-live-1`, `gemini-4-live`, `gpt-live-1.2`, `gemini-live-duplex-1` or `minicpm-o-5.5`. Settings sets it when you pick a live model under **Model**. While it is set, its maker is the provider, whatever `engine` says: it uses the key saved for that maker — Gemini, OpenAI or ModelBest — or `GEMINI_API_KEY` / `OPENAI_API_KEY` / `MODELBEST_API_KEY`, and counts against the daily limit. |
 | `live_screen` | `false` | `true` lets the live model see the window in front while you talk. Picking a live model in Settings sets it to `true`; the switch there changes it. For GPT-Live, Highdive downloads Cisco's [video library](USING.md#live-models) by itself. |
 
 `highdive setup live-check` opens a session with the chosen model, closes it at once and prints `Ready` or why not.

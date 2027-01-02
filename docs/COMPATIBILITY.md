@@ -70,7 +70,7 @@ Processors without AVX2 are tested only by emulating one in CI, not on a real ol
 
 ## Live models
 
-Automated tests use local servers that imitate Google's and OpenAI's, and made-up audio devices. Gemini Live and Gemini 4 Live have also been used for real on Linux; GPT-Live and Gemini Live Duplex never, and no live model on Windows.
+Automated tests use local servers that imitate Google's, OpenAI's and ModelBest's, and made-up audio devices. Gemini Live and Gemini 4 Live have also been used for real on Linux. GPT-Live, Gemini Live Duplex and MiniCPM-o 5.5 never: MiniCPM-o 5.5 has been tested only against a local imitation of its service, never the real one, because no key exists yet; and no live model on Windows.
 
 GPT-Live sees the screen over WebRTC, which needs outgoing UDP: no proxy or relay carries it. It was tested only against a peer on the same computer. Of Cisco's OpenH264 builds, only the x86-64 Linux one has been run.
 

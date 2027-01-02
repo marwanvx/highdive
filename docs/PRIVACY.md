@@ -42,7 +42,7 @@ To end an active stream, turn the microphone off. To remove the saved key, use *
 
 ## Live models
 
-This applies only if you pick a live model under **Model**. While you talk to it (from the mic button until the talk ends), everything the microphone hears is streamed to Google or OpenAI, the maker of the chosen live model, including other people and sounds nearby. The model's page in Settings says what it gets; picking a live model turns **Let it see your screen** on, and nothing is sent before you talk or type. No other provider gets anything.
+This applies only if you pick a live model under **Model**. While you talk to it (from the mic button until the talk ends), everything the microphone hears is streamed to Google, OpenAI or ModelBest, the maker of the chosen live model, including other people and sounds nearby. The model's page in Settings says what it gets; picking a live model turns **Let it see your screen** on, and nothing is sent before you talk or type. No other provider gets anything.
 
 With **Let it see your screen** on:
 

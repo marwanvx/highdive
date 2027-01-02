@@ -39,7 +39,7 @@ Change your mind while it works: "no, the other one", or "also add the weight". 
 
 - **Works in the apps you already have.** Browser, files, documents, settings: it uses the screen, mouse and keyboard as you do, so an app needs no plugin.
 - **Your choice of AI.** Your ChatGPT, Claude or Google plan, or a key for OpenAI, Claude, Gemini, DeepSeek, OpenRouter and more, or a model on your own computer.
-- **Type, talk, or have a conversation.** Speech can be turned into text on your own computer. Pick a **live** Gemini or OpenAI model and it listens, answers, sees your screen and does the work while you talk.
+- **Type, talk, or have a conversation.** Speech can be turned into text on your own computer. Pick a **live** Gemini, OpenAI or ModelBest model and it listens, answers, sees your screen and does the work while you talk.
 - **It shows you, too.** It can point and draw on your screen to explain where something is.
 - **Small and native.** Written in Rust and Qt, with no browser inside. The Windows installer is about 22 MB, and Highdive is made to run on older 64-bit computers too.
 - **Private by design.** No Highdive account and no tracking. Keys you save go into your system's own key store and are sent only to the company or server they are for. Chats are [saved on your computer](docs/PRIVACY.md#saved-chats), and you can switch that off.

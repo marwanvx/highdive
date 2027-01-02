@@ -4,6 +4,8 @@ Highdive follows [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 
 ## [Unreleased]
 
+- **MiniCPM-o 5.5 is a live model.** Pick it under **Settings → Model**; it needs a ModelBest API key. It hears you, answers aloud, watches the screen and works while it talks, like the other live models. Tried only against a local imitation of its service; the real one has never been tried.
+
 ## [0.6.0] - 2027-01-02
 
 - **Use your Google plan, without an API key.** Choose **Google plan** under **Settings → AI provider and key**. It runs the Antigravity CLI you are signed in to, on its free quota or a paid plan. Tried on Linux only, with the free quota. [Read Google's rules first](https://github.com/marwanvx/highdive/blob/main/docs/CONFIGURATION.md#the-google-plan).

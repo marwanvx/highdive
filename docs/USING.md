@@ -114,15 +114,15 @@ Replies are spoken if the `piper` program (from the PyPI package `piper-tts`) an
 
 A live model hears you, answers aloud and can watch your screen while you talk. It does tasks like any other model, and the same risky actions wait for your click on **Allow**. Saying yes does not approve one.
 
-1. In Settings, open **Model** and pick one. With Google Gemini as your provider there are Gemini Live, Gemini 4 Live and Gemini Live Duplex; with OpenAI there is GPT-Live. It uses the key you already saved for that provider.
+1. In Settings, open **Model** and pick one. With Google Gemini as your provider there are Gemini Live, Gemini 4 Live and Gemini Live Duplex; with OpenAI there is GPT-Live; with ModelBest there is MiniCPM-o 5.5. It uses the key you saved for that provider under **AI provider and key**.
 2. Press the microphone button on the bar and talk, or press the talk key once (no need to hold it). You can talk over the model. Press the button again, or **Stop**, or Escape twice, to end.
-3. Or type, as always. Gemini Live and Gemini 4 Live take what you type too, with the microphone closed. Gemini Live Duplex and GPT-Live take no typed text, so the usual model of the same provider does it. GPT-Live cannot use a computer itself, so it hands that model everything you ask it to do.
+3. Or type, as always. Gemini Live, Gemini 4 Live and MiniCPM-o 5.5 take what you type too, with the microphone closed. Gemini Live Duplex and GPT-Live take no typed text, so the usual model of the same provider does it. GPT-Live cannot use a computer itself, so it hands that model everything you ask it to do.
 
 The page of the model says what it costs; [privacy](PRIVACY.md#live-models) says what it sends. Talking costs money by the minute and counts toward your daily spending limit. Google's free plan allows only a few talks a day, reconnections included.
 
 The bar shows the model's name, whether it is listening, speaking or which step it is on, and **Sees screen** when pictures are sent. Its light moves with your voice; if the microphone gives no sound at all, the bar says so. The model's words are on the screen too; to only read them, switch off **Read replies aloud** under Settings → Voice and microphone (from the next talk).
 
-It sees the window in front and knows the names of the other open apps, so you can ask for one of those. If the connection is lost, the bar says so and Highdive connects again by itself; what you say meanwhile is not heard. A talk needs a steady upload of about 50 KB a second. It ends by itself after two quiet minutes, and never starts by itself.
+It sees the window in front and knows the names of the other open apps, so you can ask for one of those. If the connection is lost, the bar says so and Highdive connects again by itself; what you say meanwhile is not heard. A talk needs a steady upload of about 50 KB a second, or about 150 KB with MiniCPM-o 5.5 watching the screen. It ends by itself after two quiet minutes, and never starts by itself.
 
 GPT-Live gets the screen as video, through Cisco's OpenH264 library, which Highdive downloads by itself (about 630 KB) at the first talk that needs it. OpenH264 Video Codec provided by Cisco Systems, Inc., under [its licence](http://www.openh264.org/BINARY_LICENSE.txt); the screen switch turns its use on and off. If the library cannot be downloaded or the video connection cannot be made, GPT-Live says so and goes on with sound only.
 
