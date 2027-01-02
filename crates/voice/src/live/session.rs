@@ -309,6 +309,8 @@ struct State {
     known: bool,
     /// Steps the model may give one `do`.
     most_steps: usize,
+    /// The one size every picture must have, for a model whose video may not change resolution.
+    fixed_frame: Option<(u32, u32)>,
     /// Since the user last began to speak: lost answers asked again, and whether anything ran.
     retries: u8,
     acted: bool,
@@ -415,6 +417,7 @@ impl Session {
             hushed: 0,
             unbroken,
             most_steps: super::prompt::steps(self.model),
+            fixed_frame: self.model.frame,
             known: false,
             retries: 0,
             acted: false,
@@ -1179,6 +1182,56 @@ impl State {
             .map_or_else(String::new, |news| format!("\n{news}"))
     }
 
+    fn picture(&mut self, want: Want, after: Duration) {
+        self.pictures += 1;
+        let ticket = self.pictures;
+        let (daemon, notes) = (self.daemon.clone(), self.notes.clone());
+        let fresh = !after.is_zero() || self.acted_at.is_some_and(|at| at.elapsed() < FRAME);
+        let line = self.link.line.clone();
+        let frame = self.fixed_frame;
+        self.jobs.spawn(async move {
+            sleep(after).await;
+            let mut picture = highdive_core::picture_at(&daemon, fresh)
+                .await
+                .ok()
+                .flatten();
+            // A model whose video may not change resolution gets every picture at its one size,
+            // however small it already is, so that no frame ever differs from the last.
+            if let Some(frame) = frame {
+                if let Some((number, jpeg, apps, controls)) = picture {
+                    let smaller = tokio::task::spawn_blocking(move || {
+                        highdive_desktop::capture::fixed_jpeg(&jpeg, frame).unwrap_or(jpeg)
+                    });
+                    picture = smaller
+                        .await
+                        .ok()
+                        .map(|jpeg| (number, jpeg, apps, controls));
+                }
+            } else {
+                let room = line.room.load(Ordering::Relaxed);
+                let (most, side) = match want {
+                    Want::Video => (room, VIDEO_SIDE),
+                    Want::Silent => (room, SHARP_SIDE),
+                    _ => ((room * 3).max(SHARP_LEAST), SHARP_SIDE),
+                };
+                if room > 0
+                    && let Some((number, jpeg, apps, controls)) =
+                        picture.take_if(|(_, jpeg, ..)| jpeg.len() > most)
+                {
+                    // Not on the thread that carries the voice.
+                    let smaller = tokio::task::spawn_blocking(move || {
+                        highdive_desktop::capture::fit_jpeg(&jpeg, most, side).unwrap_or(jpeg)
+                    });
+                    picture = smaller
+                        .await
+                        .ok()
+                        .map(|jpeg| (number, jpeg, apps, controls));
+                }
+            }
+            let _ = notes.send(Note::Picture(picture, want, ticket));
+        });
+    }
+
     /// One frame of video.
     fn video(&mut self, picture: Option<Seen>, ticket: u64) -> bool {
         let Some((number, jpeg, ..)) = picture else {
@@ -1244,41 +1297,6 @@ impl State {
         let daemon = self.daemon.clone();
         self.jobs.spawn(async move {
             let _ = highdive_core::halt_at(&daemon, false).await;
-        });
-    }
-
-    fn picture(&mut self, want: Want, after: Duration) {
-        self.pictures += 1;
-        let ticket = self.pictures;
-        let (daemon, notes) = (self.daemon.clone(), self.notes.clone());
-        let fresh = !after.is_zero() || self.acted_at.is_some_and(|at| at.elapsed() < FRAME);
-        let line = self.link.line.clone();
-        self.jobs.spawn(async move {
-            sleep(after).await;
-            let mut picture = highdive_core::picture_at(&daemon, fresh)
-                .await
-                .ok()
-                .flatten();
-            let room = line.room.load(Ordering::Relaxed);
-            let (most, side) = match want {
-                Want::Video => (room, VIDEO_SIDE),
-                Want::Silent => (room, SHARP_SIDE),
-                _ => ((room * 3).max(SHARP_LEAST), SHARP_SIDE),
-            };
-            if room > 0
-                && let Some((number, jpeg, apps, controls)) =
-                    picture.take_if(|(_, jpeg, ..)| jpeg.len() > most)
-            {
-                // Not on the thread that carries the voice.
-                let smaller = tokio::task::spawn_blocking(move || {
-                    highdive_desktop::capture::fit_jpeg(&jpeg, most, side).unwrap_or(jpeg)
-                });
-                picture = smaller
-                    .await
-                    .ok()
-                    .map(|jpeg| (number, jpeg, apps, controls));
-            }
-            let _ = notes.send(Note::Picture(picture, want, ticket));
         });
     }
 

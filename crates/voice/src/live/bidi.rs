@@ -165,9 +165,9 @@ impl Protocol for GeminiBidi {
         vec![setup.to_string()]
     }
 
-    fn audio(&mut self, pcm: &[i16]) -> String {
+    fn audio(&mut self, pcm: &[i16]) -> Option<String> {
         let audio = json!({"data": pcm_base64(pcm), "mimeType": "audio/pcm;rate=16000"});
-        json!({"realtimeInput": {"audio": audio}}).to_string()
+        Some(json!({"realtimeInput": {"audio": audio}}).to_string())
     }
 
     fn encode(&mut self, command: &Command) -> Vec<String> {

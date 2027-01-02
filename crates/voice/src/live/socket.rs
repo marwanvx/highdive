@@ -6,6 +6,7 @@ use super::{
     session::{Line, Link},
 };
 use futures_util::{SinkExt, StreamExt};
+use highdive_core::debuglog::{self, Entry};
 use serde_json::Value;
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -354,19 +355,34 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
         value.set_sensitive(true);
         request.headers_mut().insert(name, value);
     }
-    let mut socket = match timeout(CONNECT, connect_async_with_config(request, None, true)).await {
-        Ok(Ok((socket, _))) => socket,
-        Ok(Err(error)) => {
-            let why = refused(error);
-            return if matches!(why.why, Failure::Network | Failure::Busy) {
-                Left::Lost(why)
-            } else {
-                Left::Failed(why)
-            };
-        }
-        Err(_) => return Left::Lost(Failure::Network.into()),
-    };
-    record("connected", None);
+    let (mut socket, response) =
+        match timeout(CONNECT, connect_async_with_config(request, None, true)).await {
+            Ok(Ok((socket, response))) => (socket, response),
+            Ok(Err(error)) => {
+                let why = refused(error);
+                return if matches!(why.why, Failure::Network | Failure::Busy) {
+                    Left::Lost(why)
+                } else {
+                    Left::Failed(why)
+                };
+            }
+            Err(_) => return Left::Lost(Failure::Network.into()),
+        };
+    // The platform's request id of this connection (ModelBest sends one): checked, and kept for
+    // the debug log to report a problem with, never shown to the user.
+    let asked = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .map(debuglog::Id::new);
+    debuglog::record(Entry::Live {
+        what: "connected",
+        why: None,
+        error: None,
+        code: None,
+        last: None,
+        request: asked,
+    });
     // The newest picture that has not gone yet, those on their way, and when the next may go.
     let mut waiting: Option<Command> = None;
     let mut sending: Option<Sending> = None;
@@ -515,9 +531,11 @@ async fn connection(protocol: &mut dyn Protocol, wire: &mut Wire, started: &mut 
             audio = wire.audio.recv(), if ready => {
                 // The sender is gone with the session.
                 let Some(audio) = audio else { break };
-                let text = protocol.audio(&audio);
-                wire.last = "audio";
-                send!(Message::Text(text.into()));
+                // None: the adapter holds the chunk, as MiniCPM does until a whole Unit is there.
+                if let Some(text) = protocol.audio(&audio) {
+                    wire.last = "audio";
+                    send!(Message::Text(text.into()));
+                }
                 continue;
             }
             _ = ping.tick() => {

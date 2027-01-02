@@ -1,0 +1,1 @@
+{"type": "response.spoken.end", "reason": "turn_eos", "steps": [{"kind": "text", "text": "Hello"}], "full_text": "Hello"}

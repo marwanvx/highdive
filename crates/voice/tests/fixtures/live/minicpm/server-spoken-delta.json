@@ -1,0 +1,1 @@
+{"type": "response.spoken.delta", "steps": [{"kind": "text", "text": "Hello"}], "audio": "AACAPw==", "sample_rate": 24000}

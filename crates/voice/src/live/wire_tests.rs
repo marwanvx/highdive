@@ -140,6 +140,7 @@ impl Server {
 
 fn is_audio(m: &Value) -> bool {
     m["type"] == "session.input_audio.append"
+        || m["type"] == "input.append"
         || m["event_type"] == "input.audio.append"
         || m["realtimeInput"]["audio"].is_object()
 }
@@ -185,7 +186,7 @@ pub(super) async fn talk(
     told: &mut mpsc::UnboundedReceiver<Say>,
 ) {
     let mut opened = None;
-    let look = |request: &Request, response: Response| {
+    let look = |request: &Request, mut response: Response| {
         let headers = (request.headers().iter())
             .map(|(n, v)| (n.to_string(), v.to_str().unwrap_or_default().to_owned()))
             .collect();
@@ -193,6 +194,10 @@ pub(super) async fn talk(
             path: request.uri().path().to_owned(),
             headers,
         });
+        // As ModelBest answers: the platform's request id of the connection.
+        if let Ok(value) = "req_test123".parse() {
+            response.headers_mut().insert("x-request-id", value);
+        }
         Ok(response)
     };
     let Ok(mut socket) = accept_hdr_async(stream, look).await else {
@@ -263,7 +268,13 @@ fn strict(sent: &Value, examples: &[&str], also: &[&str], required: &[&str]) {
 
 fn model(id: &str, base: &str) -> Box<dyn Protocol> {
     let model = highdive_core::live::model(id).unwrap();
-    protocol(model, KEY.into(), setup(model), Some(base))
+    protocol(model, KEY.into(), setup(model), false, Some(base))
+}
+
+/// MiniCPM-o 5.5, with the screen shared or not: the mode is fixed at the connection.
+fn minicpm(screen: bool, base: &str) -> Box<dyn Protocol> {
+    let model = highdive_core::live::model("minicpm-o-5.5").unwrap();
+    protocol(model, KEY.into(), setup(model), screen, Some(base))
 }
 
 async fn event(link: &mut Link) -> Event {
@@ -912,6 +923,318 @@ async fn gemini_duplex_takes_low_thinking_and_no_text_mid_session() {
     assert_eq!(body["generation_config"]["thinking_level"], "low");
 }
 
+/// MiniCPM-o 5.5: FC duplex over ModelBest's realtime socket.
+async fn minicpm_live(screen: bool) -> (Server, Link) {
+    let mut server = Server::start(None).await;
+    let mut link = open(minicpm(screen, &server.base));
+    let Saw::Socket { path, headers } = server.next().await else {
+        panic!("the socket");
+    };
+    assert_eq!(path, "/v1/realtime");
+    assert!(headers.contains(&("authorization".into(), format!("Bearer {KEY}"))));
+    let init = server.message().await;
+    strict(
+        &init,
+        &[fixture!("minicpm/client-session-init.json")],
+        &[],
+        &[
+            ".type",
+            ".payload.fc_duplex",
+            ".payload.generate_audio",
+            ".payload.system.segments",
+            ".payload.system.segments.kind",
+            ".payload.system.segments.text",
+            ".payload.tools",
+            ".payload.tools.type",
+            ".payload.tools.function.name",
+            ".payload.tools.function.description",
+            ".payload.tools.function.parameters",
+        ],
+    );
+    assert_eq!(init["payload"]["fc_duplex"], true);
+    // Ours, look and stop.
+    assert_eq!(init["payload"]["tools"].as_array().unwrap().len(), 3);
+    server.say(fixture!("minicpm/server-session-created.json"));
+    assert_eq!(event(&mut link).await, Event::Ready);
+    (server, link)
+}
+
+/// The address, the key in a header and never in it, and the mode, fixed at the connection.
+#[test]
+fn minicpm_connects_in_one_mode_or_the_other() {
+    let (url, _) = minicpm(false, "ws://x").socket();
+    assert_eq!(url, "ws://x/v1/realtime?model=MiniCPM-o-5.5&mode=audio");
+    let (url, _) = minicpm(true, "ws://x").socket();
+    assert_eq!(url, "ws://x/v1/realtime?model=MiniCPM-o-5.5&mode=omni");
+    let model = highdive_core::live::model("minicpm-o-5.5").unwrap();
+    let (url, headers) = protocol(model, KEY.into(), setup(model), false, None).socket();
+    assert_eq!(
+        url,
+        "wss://api.modelbest.ai/v1/realtime?model=MiniCPM-o-5.5&mode=audio"
+    );
+    assert_eq!(headers, vec![("authorization", format!("Bearer {KEY}"))]);
+}
+
+/// One Unit is one second of 16 kHz: 16,000 samples of float32 LE, base64, and nothing else in
+/// the message.
+#[test]
+fn minicpm_sends_whole_units_of_16_000_samples() {
+    use base64::Engine as _;
+    let mut live = minicpm(false, "ws://x");
+    for _ in 0..49 {
+        assert!(live.audio(&vec![1; 320]).is_none());
+    }
+    let first = live
+        .audio(&vec![1; 320])
+        .expect("the fiftieth chunk fills the Unit");
+    let first: Value = serde_json::from_str(&first).unwrap();
+    strict(
+        &first,
+        &[fixture!("minicpm/client-input-append.json")],
+        &[],
+        &[".type", ".input_id", ".audio_base64"],
+    );
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(first["audio_base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(bytes.len(), 16_000 * 4, "float32, one second, no header");
+    let sample = f32::from_le_bytes(bytes[..4].try_into().unwrap());
+    assert!((sample - 1.0 / 32768.0).abs() < 1e-9);
+    // The next Unit starts fresh, and its id goes on.
+    for _ in 0..49 {
+        assert!(live.audio(&vec![2; 320]).is_none());
+    }
+    let second = live.audio(&vec![2; 320]).expect("the next Unit");
+    let second: Value = serde_json::from_str(&second).unwrap();
+    assert_ne!(second["input_id"], first["input_id"]);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(second["audio_base64"].as_str().unwrap())
+        .unwrap();
+    let sample = f32::from_le_bytes(bytes[..4].try_into().unwrap());
+    assert!((sample - 2.0 / 32768.0).abs() < 1e-9);
+}
+
+/// Omni needs exactly one frame per Unit: the first Unit waits for the first picture, the last
+/// picture goes again when no newer one has come, a newer one replaces it, and what is held past
+/// a second drops to the present rather than a backlog.
+#[test]
+fn minicpm_omni_sends_one_frame_per_unit_and_resends_the_last() {
+    use base64::Engine as _;
+    let mut live = minicpm(true, "ws://x");
+    // No picture yet: the Unit waits, however full it is. The sound held is old: 150 chunks of
+    // zero, then 120 of seven, and what goes must be the seven, not the zero.
+    for _ in 0..150 {
+        assert!(live.audio(&vec![0; 320]).is_none());
+    }
+    for _ in 0..120 {
+        assert!(live.audio(&vec![7; 320]).is_none());
+    }
+    assert!(
+        live.encode(&Command::Picture(vec![0xff, 0xd8, 0xfd]))
+            .is_empty()
+    );
+    let first = live
+        .audio(&vec![7; 320])
+        .expect("the Unit goes with its frame");
+    let first: Value = serde_json::from_str(&first).unwrap();
+    strict(
+        &first,
+        &[
+            fixture!("minicpm/client-input-append.json"),
+            fixture!("minicpm/client-input-append.video.json"),
+        ],
+        &[],
+        &[".type", ".input_id", ".audio_base64", ".video_frames"],
+    );
+    assert_eq!(first["video_frames"].as_array().unwrap().len(), 1);
+    assert_eq!(first["video_frames"][0], "/9j9");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(first["audio_base64"].as_str().unwrap())
+        .unwrap();
+    let sample = f32::from_le_bytes(bytes[..4].try_into().unwrap());
+    assert_eq!(
+        sample,
+        7.0 / 32768.0,
+        "the held backlog was sent, not dropped"
+    );
+    // No newer picture: the last goes again.
+    for _ in 0..49 {
+        assert!(live.audio(&vec![7; 320]).is_none());
+    }
+    let again = live.audio(&vec![7; 320]).unwrap();
+    let again: Value = serde_json::from_str(&again).unwrap();
+    assert_eq!(again["video_frames"][0], "/9j9");
+    // A newer picture replaces it.
+    assert!(live.encode(&Command::Picture(vec![0x01])).is_empty());
+    for _ in 0..49 {
+        assert!(live.audio(&vec![7; 320]).is_none());
+    }
+    let newer = live.audio(&vec![7; 320]).unwrap();
+    let newer: Value = serde_json::from_str(&newer).unwrap();
+    assert_eq!(newer["video_frames"][0], "AQ==");
+}
+
+/// The whole way through: a Unit of sound, a call and its result, spoken words, thinking that is
+/// never the answer, typed words, and the close.
+#[tokio::test]
+async fn minicpm_from_start_to_close() {
+    use base64::Engine as _;
+    let (mut server, mut link) = minicpm_live(false).await;
+    // A whole Unit is 16,000 samples: 50 chunks of 20 ms, and nothing before the fiftieth.
+    for _ in 0..50 {
+        link.audio.send(vec![1; 320]).await.unwrap();
+    }
+    let Saw::Message(audio) = server.next().await else {
+        panic!("the Unit");
+    };
+    assert_eq!(audio["type"], "input.append");
+    assert!(
+        audio.get("video_frames").is_none(),
+        "audio mode carries no frame"
+    );
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(audio["audio_base64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(bytes.len(), 16_000 * 4);
+
+    // A call, assembled over begin, delta and done, answered with its result; the Unit that took
+    // it acknowledges, and what follows still flows.
+    server.say(fixture!("minicpm/server-unit-started.json"));
+    server.say(fixture!("minicpm/server-tool-call-begin.json"));
+    server.say(fixture!("minicpm/server-tool-call-delta.json"));
+    server.say(fixture!("minicpm/server-tool-call-done.json"));
+    let Event::Call(call) = event(&mut link).await else {
+        panic!("the call");
+    };
+    assert_eq!(
+        (call.id.as_str(), call.name.as_str()),
+        ("tc_000002", "get_weather")
+    );
+    assert_eq!(call.args["city"], "Paris");
+    link.commands.send(result("sunny", call)).unwrap();
+    let sent = server.message().await;
+    strict(
+        &sent,
+        &[fixture!("minicpm/client-tool-result.json")],
+        &[],
+        &[".type", ".tool_call_id", ".content"],
+    );
+    assert_eq!(
+        (
+            sent["type"].as_str(),
+            sent["tool_call_id"].as_str(),
+            sent["content"].as_str()
+        ),
+        (Some("input.tool_result"), Some("tc_000002"), Some("sunny"))
+    );
+    server.say(fixture!("minicpm/server-unit-committed.json"));
+
+    // Spoken words: the sound, then the text.
+    server.say(fixture!("minicpm/server-spoken-delta.json"));
+    assert!(matches!(event(&mut link).await, Event::Audio(pcm) if pcm == vec![32767]));
+    assert_eq!(event(&mut link).await, Event::Said("Hello".into()));
+    server.say(fixture!("minicpm/server-spoken-end.json"));
+
+    // Thinking is never the answer: what comes next is the next real words, sound and text. A
+    // thought shown as words would come first and fail this.
+    server.say(fixture!("minicpm/server-think-delta.json"));
+    server.say(fixture!("minicpm/server-think-end.json"));
+    server.say(fixture!("minicpm/server-non-spoken-end.json"));
+    server.say(fixture!("minicpm/server-spoken-delta.json"));
+    assert!(matches!(event(&mut link).await, Event::Audio(_)));
+    assert_eq!(event(&mut link).await, Event::Said("Hello".into()));
+
+    // Typed words travel as an external event, the documents' channel for injecting content.
+    link.commands
+        .send(Command::Show {
+            jpeg: None,
+            text: "open firefox".into(),
+            silent: false,
+        })
+        .unwrap();
+    let typed = server.message().await;
+    strict(
+        &typed,
+        &[fixture!("minicpm/client-standalone-event.json")],
+        &[],
+        &[".type", ".event_id", ".content"],
+    );
+    assert_eq!(
+        (typed["type"].as_str(), typed["content"].as_str()),
+        (Some("input.standalone_event"), Some("open firefox"))
+    );
+
+    // Whatever is new or odd passes by.
+    for other in [
+        fixture!("minicpm/server-session-queue-done.json"),
+        r#"{"type":"something.new","x":1}"#,
+        "not json",
+    ] {
+        server.say(other);
+    }
+
+    link.commands.send(Command::End).unwrap();
+    let close = server.message().await;
+    strict(
+        &close,
+        &[fixture!("minicpm/client-session-close.json")],
+        &[],
+        &[".type"],
+    );
+    assert_eq!(close["type"], "session.close");
+    server.say(fixture!("minicpm/server-session-closed.json"));
+    assert_eq!(link.done.await.unwrap(), Ok(()));
+}
+
+/// The maker's error codes map onto our failures.
+#[test]
+fn minicpm_errors_map_onto_our_failures() {
+    let mut live = minicpm(false, "ws://x");
+    let mut why = |frame: &str| match live.decode(frame).pop() {
+        Some(super::Decoded::Trouble(failed)) => failed.why,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        why(fixture!("minicpm/server-error-worker-busy.json")),
+        Failure::Busy
+    );
+    assert_eq!(
+        why(fixture!("minicpm/server-error-init-timeout.json")),
+        Failure::Rejected
+    );
+    assert_eq!(
+        why(fixture!("minicpm/server-error-input-mode.json")),
+        Failure::Rejected
+    );
+}
+
+/// A call the server could not parse is not answered, and never made a call of ours.
+#[test]
+fn minicpm_a_call_that_does_not_parse_is_not_answered() {
+    let mut live = minicpm(false, "ws://x");
+    live.decode(fixture!("minicpm/server-tool-call-begin.json"));
+    live.decode(fixture!("minicpm/server-tool-call-delta.json"));
+    assert!(
+        live.decode(fixture!("minicpm/server-tool-call-done.error.json"))
+            .is_empty()
+    );
+    // One that does parse is.
+    live.decode(fixture!("minicpm/server-tool-call-begin.json"));
+    live.decode(fixture!("minicpm/server-tool-call-delta.json"));
+    match live
+        .decode(fixture!("minicpm/server-tool-call-done.json"))
+        .pop()
+    {
+        Some(super::Decoded::Event(Event::Call(call))) => {
+            assert_eq!(
+                (call.id.as_str(), call.name.as_str()),
+                ("tc_000002", "get_weather")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn gpt_live_from_start_to_close() {
     let (mut server, mut link) = gpt().await;
@@ -1022,15 +1345,16 @@ async fn a_refusal_at_the_door_is_one_of_our_sentences() {
         (404, "model_not_found", Failure::Model),
         (429, "rate_limit_exceeded", Failure::Limit),
         (429, "insufficient_quota", Failure::Credit),
+        (503, "service_unavailable", Failure::Busy),
     ] {
-        for id in ["gemini-live-1", "gpt-live-1.2"] {
+        for id in ["gemini-live-1", "gpt-live-1.2", "minicpm-o-5.5"] {
             let server = Server::start(Some(Refuse(status, code))).await;
             let link = open(model(id, &server.base));
             assert_eq!(failed(link).await, why, "{id} {status} {code}");
         }
     }
     // No network: nobody listens there.
-    for id in ["gemini-live-1", "gpt-live-1.2"] {
+    for id in ["gemini-live-1", "gpt-live-1.2", "minicpm-o-5.5"] {
         let link = open(model(id, "ws://127.0.0.1:1"));
         assert_eq!(failed(link).await, Failure::Network);
     }
@@ -1202,7 +1526,7 @@ async fn slow_line(server: std::net::SocketAddr, rate: u64, stalled: Arc<AtomicB
 }
 
 /// A screen with enough on it to make a JPEG as large as a real one.
-fn busy_screen() -> Vec<u8> {
+pub(super) fn busy_screen() -> Vec<u8> {
     let (width, height) = (1600, 900);
     let mut seed = 1u32;
     let bgr: Vec<u8> = (0..width * height * 3)
@@ -1239,7 +1563,7 @@ async fn gemini_4_over_a_line(
     let base = slow_line(address, rate, stalled.clone()).await;
     let model = highdive_core::live::model("gemini-4-live").unwrap();
     let setup = setup(model);
-    let link = open(protocol(model, KEY.into(), setup, Some(&base)));
+    let link = open(protocol(model, KEY.into(), setup, false, Some(&base)));
     while !matches!(seen.recv().await.unwrap(), Saw::Message(_)) {}
     (link, seen, say, stalled)
 }

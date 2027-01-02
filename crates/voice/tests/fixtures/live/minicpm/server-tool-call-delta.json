@@ -1,0 +1,1 @@
+{"type": "response.tool_call.delta", "tool_call_id": "tc_000002", "call": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}

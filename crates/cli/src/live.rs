@@ -79,7 +79,7 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 pub fn check() -> Result<()> {
-    let Some(LiveSettings { model, .. }) = highdive_core::live_settings()? else {
+    let Some(LiveSettings { model, screen }) = highdive_core::live_settings()? else {
         return Err("Choose a live model first.".into());
     };
     // Fetched now so that the first talk with the screen shared does not wait for it.
@@ -91,7 +91,7 @@ pub fn check() -> Result<()> {
     }
     let mut charge = charge(Spend::from_config()?, model);
     charge(0)?;
-    let adapter = protocol(model, key(model)?, setup(model)?, None);
+    let adapter = protocol(model, key(model)?, setup(model)?, screen, None);
     let cost = runtime()?
         .block_on(socket::check(adapter))
         .map_err(|why| why.sentence(model.maker))?;
@@ -128,6 +128,7 @@ fn record(what: &'static str) {
         error: None,
         code: None,
         last: None,
+        request: None,
     });
 }
 
